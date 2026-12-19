@@ -370,3 +370,281 @@ Findings (raw data in the session's scratch files, not kept):
 - **The glass.** Tisbe are on the pane at noon from day 4 to day 15 (4 to 11 at a time) and not
   after; amphipods were seen once (2, midnight of day 7, unfed). Two looks a day are a thin
   sample of a night-time animal.
+
+## Patch 3: cause search (2026-12-13, run once)
+
+The four runs of the handoff (`docs/handoff-stage3-patch4.md`, section 1), approved by the owner
+on 2026-12-11 as a one-off exception to CLAUDE.md, each run once. Program at 8331f60 (3b with the
+solved hiding rates of the amphipods and Tisbe). Default tank (`reef new --seed 7 --start-unix
+0`), fed 0.18 g a day, lamp 1000. All four runs closed their books (drift under 5e-12).
+
+Tanks, made with `make_variant` (rock POM at day 0 as printed, against the handoff's table):
+
+| tank | `DEAD_C_SCALE` | worms and amphipods | rock POM at day 0 (mol C) | table | days |
+|---|---|---|---|---|---|
+| `now` | 1.0 | seeded | 0.2922 | 0.292 | 60 |
+| `noeat-full` | 1.0 | none | 0.4344 | 0.434 | 30 |
+| `noeat-reduced` | 0.6727 | none | 0.2912 | 0.291 | 30 |
+| `eat-full` | 1.327 | seeded | 0.4352 | 0.435 | 30 |
+
+```bash
+for v in now:1.0:1 noeat-full:1.0:0 noeat-reduced:0.6727:0 eat-full:1.327:1; do IFS=: read n s e <<< "$v"; OUT=$R/$n.world DEAD_C_SCALE=$s WORMS=$e AMPHIPODS=$e cargo test -p reef-core --release --test detritus_probe -- --ignored --nocapture make_variant; done
+# each tank, all four at once; d = 60 for now, 30 for the others
+RAYON_NUM_THREADS=3 WORLD=$R/$n.world DAYS=$d FEED=0.18 LAMP=1000 nice -n 10 cargo test -p reef-core --release --test detritus_probe -- --ignored --nocapture detritus_probe > $R/$n.log 2>&1
+```
+
+Machine: the owner's desktop, AMD Ryzen 5 7600 (6 cores, 12 threads), 30 GB, Fedora. Four runs
+at once, `RAYON_NUM_THREADS=3` each (12 threads in all), at `nice 10`; a game used about 5 cores
+for at least the first hours, so the times are not a speed measure.
+
+| tank | wall time | test time (harness) |
+|---|---|---|
+| `now` (60 days) | 19,195 s (5 h 20 min) | 15,372 s (4 h 16 min); the machine was suspended from 18:34 to about 19:38, the run went on after it |
+| `noeat-full` | 9,350 s (2 h 36 min) | 9,350 s |
+| `noeat-reduced` | 7,822 s (2 h 10 min) | 7,822 s |
+| `eat-full` | 9,347 s (2 h 36 min) | 9,347 s |
+
+Midnights (day x.00); carbon in mol, phosphate in µM. The tank before 3a is the "base fed" run
+of the patch 3b check above.
+
+| day | tank | Tisbe (% out) | worms (% out) | amphipods (% out) | grazer C, rock surface | film C, rock surface | POM C, rock | PO4 | drift |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | `now` | 9,723 | 1,945 | 1,250 | 2.97e-4 | 1.77e-2 | 0.292 | 0.50 | 0 |
+| 0 | `noeat-full` | 9,723 | – | – | 2.97e-4 | 1.77e-2 | 0.434 | 0.50 | 0 |
+| 0 | `noeat-reduced` | 9,723 | – | – | 2.97e-4 | 1.77e-2 | 0.291 | 0.50 | 0 |
+| 0 | `eat-full` | 9,723 | 1,945 | 1,250 | 2.97e-4 | 1.77e-2 | 0.435 | 0.50 | 0 |
+| 10 | `now` | 3,431 (24.0) | 954 (5.1) | 1,175 (3.1) | 1.70e-4 | 6.13e-2 | 0.125 | 4.33 | 4e-13 |
+| 10 | `noeat-full` | 16,949 (11.5) | – | – | 1.70e-4 | 6.34e-2 | 0.179 | 5.05 | 4e-13 |
+| 10 | `noeat-reduced` | 17,911 (12.1) | – | – | 1.70e-4 | 6.71e-2 | 0.125 | 3.25 | 1e-13 |
+| 10 | `eat-full` | 3,178 (26.5) | 983 (4.7) | 1,187 (3.0) | 1.70e-4 | 6.08e-2 | 0.179 | 6.05 | 2e-13 |
+| 20 | `now` | 9,592 (12.8) | 543 (3.1) | 1,398 (1.4) | 1.06e-4 | 1.32e-1 | 0.072 | 0.85 | 5e-13 |
+| 20 | `noeat-full` | 84,610 (5.7) | – | – | 1.46e-4 | 1.39e-1 | 0.098 | 1.13 | 2e-13 |
+| 20 | `noeat-reduced` | 11,957 (13.2) | – | – | 1.04e-4 | 1.27e-1 | 0.076 | 0.45 | 2e-13 |
+| 20 | `eat-full` | 55,068 (4.8) | 659 (3.3) | 1,519 (2.1) | 1.12e-4 | 1.37e-1 | 0.094 | 1.85 | 1e-13 |
+| 30 | `now` | 10,387 (25.9) | 14,241 (2.8) | 2,376 (5.8) | 4.57e-4 | 1.47e-1 | 0.062 | 0.009 | 6e-13 |
+| 30 | `noeat-full` | 25,758 (25.2) | – | – | 2.72e-3 | 1.61e-1 | 0.084 | 0.008 | 1e-13 |
+| 30 | `noeat-reduced` | 6,415 (24.5) | – | – | 2.58e-4 | 1.40e-1 | 0.067 | 0.005 | 1e-13 |
+| 30 | `eat-full` | 18,429 (26.5) | 17,456 (2.9) | 3,003 (5.8) | 2.19e-3 | 1.64e-1 | 0.078 | 0.012 | 3e-13 |
+| 40 | `now` | 9,438 (20.4) | 12,228 (4.7) | 2,717 (4.4) | 1.19e-3 | 1.46e-1 | 0.065 | 0.086 | 6e-13 |
+| 50 | `now` | 5,644 (12.1) | 7,243 (4.3) | 3,146 (2.7) | 1.53e-3 | 1.46e-1 | 0.071 | 0.080 | 3e-12 |
+| 60 | `now` | 5,429 (24.1) | 5,266 (4.2) | 3,839 (4.8) | 1.97e-3 | 1.48e-1 | 0.075 | 0.092 | 5e-12 |
+
+Tisbe peaks (over all reports, noon and midnight): `noeat-full` 84,610 at day 20; `eat-full`
+55,068 at day 20; `now` 24,614 at day 22; `noeat-reduced` 19,169 at day 10.5. Base fed (before
+3a): 94,890 at day 20.
+
+Mean share outside after day 0, noon against midnight (%):
+
+| tank | Tisbe | worms | amphipods |
+|---|---|---|---|
+| `now` (60 days) | 19.8 / 20.0 | 4.2 / 3.9 | 0.93 / 4.25 |
+| `noeat-full` | 16.6 / 16.7 | – | – |
+| `noeat-reduced` | 18.7 / 18.7 | – | – |
+| `eat-full` | 17.5 / 17.7 | 4.0 / 3.7 | 0.94 / 4.18 |
+
+Findings, as evidence for the owner (no value was changed for them):
+
+- **Tisbe boom with the code changes alone.** `noeat-full` (no worms or amphipods, the full
+  store) goes from about 3 k at day 7 to 17 k at day 10, 85 k at day 20 and 26 k at day 30.
+  Base fed: 4.2 k, 95 k, 28 k. The boom is the size of the tank before 3a; it starts about two
+  days earlier (day 8 to 9) and has two steps (17 to 29 k over days 10 to 17, then 41 to 85 k
+  over days 18 to 20). Neighbourhood mating and the other code changes of 3a and 3b do not stop
+  the boom. Note: the hiding rates solved after the 3b check are among these code changes.
+- **The smaller store holds Tisbe down.** `noeat-full` against `noeat-reduced`: peak 85 k at day 20
+  against 19 k at day 10.5; 26 k against 6.4 k at day 30. With the eaters, `eat-full` against
+  `now`: 55 k against 9.6 k at day 20 (`now` peaks at 25 k on day 22), 18 k against 10 k at day
+  30. The smaller store also has less phosphate during the run-in (day 10: 3.25 against
+  5.05 µM without eaters, 4.33 against 6.05 with them), and the grazers bloom less by day 30
+  (2.6e-4 against 2.7e-3; 4.6e-4 against 2.2e-3).
+- **The eaters at an equal store delay the Tisbe boom and lower it with the full store.**
+  `noeat-full` against `eat-full`: Tisbe 17 k against 3.2 k at day 10, 85 k against 55 k at day
+  20, 26 k against 18 k at day 30. Without eaters Tisbe jump from day 8 to 10; with them they rise
+  slowly over days 10 to 14 (to about 11.6 k) and jump from day 17 to 18. `noeat-reduced` against
+  `now`: the same delay (jump from day 8 to 10 against a slow rise to 11.6 k by day 14 and a jump
+  from day 21 to 22). The peak is not lower (19 k against 25 k), and `now` has more Tisbe at day 30 (10 k against
+  6.4 k). The rock POM is nearly the same with and without eaters (day 30: 0.078 against 0.084,
+  0.062 against 0.067).
+- **Most of the drop from about 85 k to about 10 k comes from the store.** The store alone
+  (`noeat-full` to `noeat-reduced`) cuts the peak from 85 k to 19 k. The eaters alone
+  (`noeat-full` to `eat-full`) cut it to 55 k and delay the jump by about 9 days. Caveat from the
+  handoff: scaling `live_rock.dead_c` also scales the nitrogen and phosphorus the run-in starts
+  with, so the store's effect includes that of the nutrients.
+- **The worms do not settle by day 60 in `now`.** They fall to 543 at day 20, rise to a peak of
+  17.6 k at day 33.5 and then fall every day: 12.2 k at day 40, 7.2 k at day 50, 5.3 k at day 60,
+  still about −3 % a day at the end (5,430 to 5,266 over day 59 to 60). `eat-full` follows the
+  same course to day 30 (low 603 at day 19, 17.5 k at day 30 and rising).
+- **In `now` the amphipods are still rising at day 60** (1,250; low about 1,120 at day 13; 2,376
+  at day 30; 3,839 at day 60, about +1.3 % a day at the end). Tisbe in `now` swing between
+  5 k and 10 k after day 30 (9.4 k at day 40, 5.6 k at day 50, 5.4 k at day 60). Surface grazer
+  carbon still rises at day 60 (1.97e-3); surface film carbon is flat at about 0.147 from day 30;
+  phosphate is drawn to 0.009 µM by day 28 and is back to about 0.09 µM from day 40.
+- **The hiding fix is seen for the amphipods and not for Tisbe.** Amphipods: 0.93 % out at noon,
+  4.25 % at midnight (`now`); 0.94 and 4.18 % (`eat-full`), as solved (1 and 5 %). Tisbe: 17 to
+  20 % out on average, the same at noon and midnight in all four tanks. That is more than the 2
+  to 8 % of the 3b check with the former rates. The share goes with the population: 24 to 31 %
+  while it falls (days 3 to 9, 33 to 36), 4 to 6 % at the peak of a boom.
+- **The worms are still flat:** 4.2 against 3.9 % (`now`) and 4.0 against 3.7 % (`eat-full`), noon
+  against midnight (their rates were not changed).
+- **The glass.** Tisbe are on the front pane at noon from day 3.5 to 11.5 in the two `noeat`
+  tanks (up to 45 and 64 at a time), and never in the two tanks with eaters. No amphipod or worm
+  was seen on the glass in any report; a trochus now and then.
+
+### Follow-up (2026-12-13)
+
+**Why Tisbe do not hide.** A diagnostic of less than one tank day on the `now` tank (scratch test,
+not kept) counted where the Tisbe outside stand. At noon of day 0.5, 570 of the 619 outside stood
+on a **side pane** (the left and right glass, at every height, in the rock and front layers),
+and 49 on a pooled rock surface. A side pane counts as a surface (`Spot::Surface` with slot
+`usize::MAX`) but has no pool, and it is not the front glass (`on_glass` is false). The hiding step
+(`World::pools_turn_with_o2`, step 3) needs a pool of the species at the animal's slot, so a
+copepod on a side pane can never hide. At midnight all the Tisbe outside were off the surface
+(rising in the water), as designed. The amphipods outside all stood on pooled surfaces. With the
+former rates (emerging 17 times slower) fewer copepods came out to reach the panes, hence 2 to
+8 % out in the 3b check. Owner, 2026-12-13: **panes are real** (copepods on aquarium glass are a
+common sight); the 1 % by day target is dropped for Tisbe and nothing is changed. It stays for
+the amphipods, which meet it.
+
+**The store (owner, 2026-12-13: "the approach which best reflects reality").** A new tank's
+animals now come on top of `live_rock.dead_c` instead of being paid from it (params changelog,
+2026-12-13). The `eat-full` tank above is the preview of this rule.
+
+## Patch 4: speed (2026-12-19)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads
+(`RAYON_NUM_THREADS=2`, `--threads 2`), `nice -n 10`, `reef bench`, one after another on this
+session's machine (AMD Ryzen AI 7 350, 16 threads, 30 GB). Base is 98856fb (the stage before
+patch 4's code: docs only after 8e68828); patch 4 is 5d06c73. The seeded tank has the 3 adult
+polyps its live rock brings; the outbreak tank is that tank with `World::seed_rock_polyps(300,
+false)` (303 polyps), made by a scratch test that was deleted afterwards. Machine load: another
+project's Gradle build ran during the 780-step runs (load average 4 to 6.5, a Java process at
+about 3.5 cores); the tank-day runs had a load average of about 2 to 3.5.
+
+| tank | program | 780 steps, ms a step | one tank day (8,640 steps), ms a step | wall time a tank day |
+|---|---|---|---|---|
+| default, no polyps | base 98856fb | 13.70, 13.82 | 16.83, 17.37 | 146 s, 150 s |
+| default, 3 seeded polyps | patch 4 | 13.91, 17.11 (under the Gradle build) | 16.69, 16.64 | 144 s, 144 s |
+| the same with 303 polyps | patch 4 | 16.01, 22.52 (under the Gradle build) | 15.73, 15.67 | 136 s, 136 s |
+
+Cost per tank day on 2 threads: about **144 s with the seeded polyps against 148 s at the base
+(0.98)**, and about **136 s with 303 polyps (0.92)**; gate 1.5×. The 780-step runs were taken
+under the other build's load and spread too widely to read a cost from; the tank-day runs agree
+within 3 % pairwise. That the outbreak tank steps a little faster was not looked into; its
+polyps live and tear through the day (a one-day `coral_probe` on it: 303 adults and 96 fresh
+pieces at day 1, books closed, drift 1e-13). For scale, patch 3b's head measured 16.57 ms a
+step over 780 steps on the cloud machine (about 143 s a tank day there).
+
+Both normal suites together after patch 4 (5d06c73 with the `coral_probe` options below): **3 min
+57 s** wall time with builds (core 92 s, 1,006 tests; reef 145 s, 502 Rust tests), all pass; the
+page's node tests (`client_unit_tests_pass`) pass, `rockform`'s timing test included.
+
+### The one multi-day check: prepared, not yet run
+
+What it measures (design, section 8): Aiptasia's spread with and without feeding, its effect on
+corals within reach, and its bleaching under the tank's lamp. Tool: `coral_probe`
+(`crates/reef-core/tests/coral_probe.rs`, `#[ignore]`d), given options for this check:
+`NEAR_FRAGS=species` sets before the run one frag (stock network 0) beside each polyp, as near as
+a frag may stand, and `FAR_FRAGS=n` sets n more at least 60 fine cells (18 cm) from every polyp,
+as the control. Each day it prints per species (Aiptasia's line: polyps alive, host and symbiont
+carbon, symbionts per host carbon, pigment, light stress, share bleaching), the polyps by stage
+(piece, young, adult, adrift), how many have a coral in reach, the span of their feet, each frag's
+tissue, symbionts, stress and distance to the nearest polyp, and the drift of the books.
+
+A frag cannot be set within reach at the start: a frag is refused within 2 fine cells of another
+colony, and the polyp stings 1 cell beyond its crown. On the seed-7 tank the nearest legal frags
+stand 5.0, 11.2 and 14.1 fine cells (1.5, 3.4 and 4.2 cm) from the three polyps; reach comes only
+as a polyp creeps (about 1 cm a week fed) or a piece settles near, or as the coral grows. The
+probe reports whether and when that happens.
+
+Two tanks, both from the patch 4 program, run at once, 30 tank days each, lamp 1000 (the tank's
+default), fed 0.18 g a day (two meals) and unfed:
+
+```bash
+R=/tmp/claude-1000/s/055960414217/scratchpad/check   # outside git
+mkdir -p $R && ./target/release/reef new --seed 7 --start-unix 0 --out $R/tank.world
+for f in 0.18 0; do
+  RAYON_NUM_THREADS=2 WORLD=$R/tank.world NEAR_FRAGS=pocillopora_damicornis FAR_FRAGS=3 \
+    LAMP=1000 FEED=$f DAYS=30 nice -n 10 cargo test -p reef-core --release --test coral_probe \
+    -- --ignored --nocapture > $R/feed-$f.log 2>&1 &
+done; wait
+```
+
+Expected wall time: 30 × about 144 s = about 1.2 h per tank at the cost of a new tank; a tank
+gets costlier as its animals multiply (patch 3's 30-day runs took 2.2 to 2.6 h on 3 threads
+beside a game), so **about 1.5 to 3 h** for both at once.
+
+## Patch 4: the 30-day side-world check (2026-12-19, run once)
+
+Approved by the owner (2026-12-19) as prepared above, without a placement override. Program at
+b720faf (patch 4 with the `coral_probe` options). One tank from `reef new --seed 7 --start-unix
+0` (3 adult polyps), copied into two runs at once, 30 tank days each, lamp 1000, fed 0.18 g a day
+(two meals) and unfed, `NEAR_FRAGS=pocillopora_damicornis FAR_FRAGS=3`, `RAYON_NUM_THREADS=2`
+each, `nice -n 10`. Logs and tank outside git (session scratch, not kept). Wall time: fed 5,237 s
+(1 h 27 min), unfed 5,078 s (1 h 25 min), about 170 s a tank day; a normal test suite ran on the
+machine for a few minutes in the middle. Both runs passed; the books' drift was at most 1.4e-13 (fed, day 7).
+
+Six Pocillopora frags (stock network 0) were set before day 0: frags 4, 5 and 16 beside the
+polyps (11.2, 5.0 and 14.1 fine cells from them, the nearest legal spots), frags 17, 18 and 19 as
+controls 69 to 147 fine cells from every polyp. The same frags stood in both runs.
+
+**Spread** (polyps standing, by stage; none adrift in any report):
+
+| day | fed: all (piece, young, adult) | unfed: all (piece, young, adult) |
+|---|---|---|
+| 0 | 3 (0, 0, 3) | 3 (0, 0, 3) |
+| 5 | 9 (6, 0, 3) | 9 (6, 0, 3) |
+| 10 | 13 (4, 6, 3) | 14 (5, 6, 3) |
+| 15 | 19 (7, 9, 3) | 16 (3, 10, 3) |
+| 20 | 21 (4, 14, 3) | 20 (4, 13, 3) |
+| 25 | 22 (2, 17, 3) | 24 (4, 17, 3) |
+| 30 | 25 (4, 18, 3) | 26 (4, 19, 3) |
+
+Aiptasia's carbon in all polyps (host + symbionts; mol C): day 0 1.89e-3 in both; day 30 3.40e-3
+fed (+80 %) and 2.92e-3 unfed (+55 %); reserve 2.7e-3 fed against 1.5e-3 unfed at day 30 (unfed
+6e-5 to 7e-5 over days 5 to 10, fed about 4e-4).
+
+- The three adults tore 22 (fed) and 23 (unfed) pieces in 30 days: about 1.7 and 1.8 a week
+  per adult. The design's rule gives 1.63 fed and 2.53 starved.
+- The polyp count never fell in a daily report: no polyp died, or none that was seen.
+- Pieces became young polyps after about 7 days, as set (`young_at_days`). **No young became an
+  adult in 30 days**: the adults stay the three of day 0. (An adult holds 6.3e-4 mol C,
+  `adult_at_c`; all young together hold at most about 1.5e-3 fed if the adults kept their own.)
+- The clones stay at their parents: the feet span x 134 to 271 fine cells at day 30 against 134
+  to 265 at day 0.
+
+**Corals within reach.** Frag 5 came within 1 fine cell of a polyp (the sting's reach) on day 13
+(fed) and day 10 (unfed) and stayed there to day 30; at most 2 polyps had a coral in reach at a
+time. Frags 4 and 16 never came within reach (11 to 14 cells). Host carbon, day 0 to day 30:
+
+| frag | where | fed | unfed |
+|---|---|---|---|
+| 5 | in reach from day 13 fed, day 10 unfed | −9.3 % | −17.3 % |
+| 4 | 11 cells, never in reach | −9.3 % | −18.3 % |
+| 16 | 12 to 14 cells, never in reach | −0.5 % | −6.1 % |
+| 17, 18, 19 | controls, far | +12.5, +14.0, +5.1 % | +5.4, 0.0, −3.1 % |
+
+While in reach, frag 5 lost 4.8 % (days 13 to 30, fed: 2.8406e-2 to 2.7050e-2 mol C) and 11.8 %
+(days 10 to 30, unfed); frag 4, never in reach, lost 3.8 % (2.5780e-2 to 2.4798e-2) and 12.2 %
+over the same days. Fed, frag 5 lost one point more than frag 4; unfed, a little less. **No sting
+damage can be told apart from what frag 4 lost beside it** (one frag in reach, a one-point
+difference of either sign). Frag 5's mean light stress was higher than the other frags' (0.005 or
+less) before any contact: 0.014 on day 1, 0.024 on day 2 and about 0.03 from day 3. No frag died; none bleached (share bleaching 0 %
+in every report).
+
+**Bleaching under the lamp.** None: Aiptasia's share bleaching stayed 0 %, its light stress p90
+at most 0.07 and max at most 0.11. Its symbionts per host carbon **rose** from 0.28 to 0.69 (fed) and
+0.72 (unfed) by day 10; fed it then eased to 0.60 by day 30, unfed it peaked at 0.739 on day 20 and
+read 0.735 on day 30; its symbionts' mean pigment share fell
+from 1.0 to 0.41 (fed) and 0.38 (unfed) by day 30, as Pocillopora's fell from 1.0 to 0.30.
+
+### For the owner
+
+- **Fed and unfed spread alike** (25 against 26 polyps; 1.7 against 1.8 pieces a week per
+  adult). The unfed polyps were hungry early (reserve a sixth of the fed ones' over days 5 to 10)
+  but their symbionts, about four times Pocillopora's per host carbon (0.74 against 0.19 at day 30), may feed them enough that hunger
+  hardly raises the tearing. Is this the intended Aiptasia, or should feeding show more?
+- **No young reaches adult in 30 days**, so all the spread comes from the three first adults and
+  grows linearly, not as an outbreak. Is that a sound pace for a month in a new tank?
+- **The sting shows no effect on the frag beside it** at 0.1 of the reached tissue a day; frag 5
+  lost no more than frag 4 at 11 cells. Keepers report damage and sometimes death (`docs/tasks/2026-12-13-aiptasia-sources.md`, section 4, item 7: the rate is an author's call). Keep, or raise?
+- **Symbionts double per host carbon in both runs** and the pigment share falls by more than half.
+  Wanted as Aiptasia's acclimation to a 1000 lamp, or a sign to look at?

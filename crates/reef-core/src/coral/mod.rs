@@ -4,6 +4,7 @@
 //! environment grid never changes for them: a coral cell is a mark in `Occupancy`, and only
 //! water can hold one. No coral cell has a slot.
 
+pub mod anemone;
 pub mod body;
 pub mod brain;
 pub mod controller;
@@ -327,7 +328,13 @@ impl Colony {
     /// The target full depth this colony reaches into its layer once its skeleton fills it:
     /// as deep as it is wide (its width in fine cells times `FINE_M`), at least the species'
     /// `depth_min_m`, at most the layer's depth.
+    /// An anemone's colony is as deep as its adult crown is wide (`anemone::depth_m`), whatever
+    /// its stage and however it stands, so that a cell holds the same tissue on a wall as on a
+    /// top.
     pub fn full_depth(&self, cfg: &WorldConfig, sp: &SpeciesDef) -> f64 {
+        if sp.plan == BodyPlan::Anemone {
+            return anemone::depth_m(sp).min(cfg.layer_depth_m(self.layer));
+        }
         let xs = || self.cells.iter().map(|c| c.x as usize);
         let width = match (xs().min(), xs().max()) {
             (Some(lo), Some(hi)) => (hi - lo + 1) as f64 * FINE_M,
@@ -494,9 +501,15 @@ impl Corals {
         e
     }
 
-    /// How many patches (cells that carry tissue) all living colonies have.
+    /// Whether the colony is the tissue half of an anemone's polyp (`BodyPlan::Anemone`).
+    pub fn is_anemone(&self, colony: &Colony) -> bool {
+        self.species.get(colony.species as usize).is_some_and(|sp| sp.plan == BodyPlan::Anemone)
+    }
+
+    /// How many patches (cells that carry tissue) all living colonies have. An anemone's cells
+    /// are not counted: `coral.max_patches` limits corals, not polyps (design, section 1).
     pub fn n_patches(&self) -> usize {
-        self.colonies.iter().filter(|c| c.alive).map(|c| c.cells.iter().filter(|x| x.host_c > 0.0).count()).sum()
+        self.colonies.iter().filter(|c| c.alive && !self.is_anemone(c)).map(|c| c.cells.iter().filter(|x| x.host_c > 0.0).count()).sum()
     }
 
     /// The fine cells a frag of species `sp` takes when it is set at (x, y) of a layer, with
@@ -647,6 +660,9 @@ impl Corals {
         let Some(sp) = self.species.get(species) else {
             return Err(format!("there is no coral species {species}"));
         };
+        if sp.plan == BodyPlan::Anemone {
+            return Err(format!("{} is not set as a frag: its polyps come in on live rock", sp.name));
+        }
         let fine = self.fine(layer, grids[layer as usize]);
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
         if !fine.in_bounds(x as i64, y as i64) {
@@ -811,7 +827,7 @@ impl Corals {
         self.can_place_beside(grids, species, layer, x, y, p, self.n_patches(), frag)?;
         let frag::FragShape { cells: taken, tips, stalks } =
             Corals::shape_of(&self.fine(layer, grid), behind, &sp, x, y, frag)?;
-        let kind = if sp.stony.is_some() { CORAL } else { SOFT };
+        let kind = if sp.plan.is_stony() { CORAL } else { SOFT };
         for (cx, cy) in &taken {
             self.occ[layer as usize].set(grid, *cx, *cy, kind);
         }
@@ -924,6 +940,13 @@ impl Corals {
             if c.form as usize >= def.forms.len() {
                 return Err(format!("colony {id} has colour form {} which {} does not have", c.form, def.name));
             }
+            // an anemone's colony runs on its polyp's outputs, and only an anemone's does
+            if (def.plan == BodyPlan::Anemone) != matches!(c.behaviour, CoralBehaviour::Polyp(_)) {
+                return Err(format!(
+                    "colony {id} of {}: only an anemone's colony runs on its polyp's outputs, and it always does",
+                    def.name
+                ));
+            }
             let layer = grids[(c.layer as usize).min(1)];
             if let Some(k) = c.stalks.iter().position(|st| {
                 st.steps.is_empty()
@@ -938,7 +961,7 @@ impl Corals {
             let want = match (def.plan, c.alive) {
                 (BodyPlan::StonyBranching | BodyPlan::StonyPlating, true) => CORAL,
                 (BodyPlan::StonyBranching | BodyPlan::StonyPlating, false) => DEAD,
-                (BodyPlan::SoftStalked, _) => SOFT,
+                (BodyPlan::SoftStalked | BodyPlan::Anemone, _) => SOFT,
             };
             let occ = &self.occ[c.layer as usize];
             for cell in &c.cells {
@@ -1229,5 +1252,82 @@ mod tests {
         assert!(broken(&|c| c.occ[1] = Occupancy::new(4, 4)).contains("do not fit"));
         assert!(broken(&|c| c.occ[0].kind[0] = 9).contains("unknown kind 9"));
         assert!(broken(&|c| c.species[0].body.assim = 2.0).contains("body.assim"));
+    }
+
+    /// The small world with a living anemone colony of 3 cells, standing on rock of the rock
+    /// layer, and its index among the species.
+    fn with_a_polyp() -> (crate::world::World, usize) {
+        let mut w = crate::testutil::small_world(3);
+        let species = w.corals.species.iter().position(|d| d.plan == BodyPlan::Anemone).unwrap();
+        // a fine cell on top of rock with three free cells above
+        let fine = w.corals.fine(Layer::Rock, &w.grid);
+        let (x, y) = (FINE..fine.occ.w - FINE)
+            .flat_map(|x| (4..fine.occ.h - 1).map(move |y| (x, y)))
+            .find(|&(x, y)| fine.is_rock(x, y + 1) && (0..6).all(|k| fine.is_water(x, y - k)))
+            .unwrap();
+        let mut c = bare_colony(&mut w.corals, Layer::Rock);
+        c.species = species as u16;
+        c.behaviour = CoralBehaviour::Polyp([0.0; crate::net::N_OUT]);
+        c.cells = (0..3).map(|k| cell(x, y - k, 1e-5, 2e-6)).collect();
+        for k in &c.cells {
+            w.corals.occ[0].set(&w.grid, k.x as usize, k.y as usize, SOFT);
+        }
+        w.corals.colonies.push(c);
+        w.corals.check([&w.grid, &w.front]).unwrap();
+        (w, species)
+    }
+
+    #[test]
+    fn anemone_cells_do_not_count_against_the_patch_limit() {
+        let (mut w, _) = with_a_polyp();
+        assert!(w.corals.is_anemone(&w.corals.colonies[0]));
+        assert_eq!(w.corals.n_patches(), 0);
+        // a coral beside it counts; the polyp still does not
+        let mut c = bare_colony(&mut w.corals, Layer::Rock);
+        let (x, y) = first(&w.grid, CellKind::Water);
+        c.cells.push(cell(x, y, 1.0, 0.1));
+        w.corals.occ[0].set(&w.grid, x, y, CORAL);
+        w.corals.colonies.push(c);
+        assert!(!w.corals.is_anemone(&w.corals.colonies[1]));
+        assert_eq!(w.corals.n_patches(), 1);
+    }
+
+    #[test]
+    fn the_shop_cannot_place_an_anemone() {
+        let w = crate::testutil::small_world(3);
+        let species = w.corals.species.iter().position(|d| d.plan == BodyPlan::Anemone).unwrap();
+        let mut corals = w.corals.clone();
+        let mut ledger = Ledger::default();
+        let p = Params::default_params();
+        let net = Net::flat([0.0; crate::net::N_OUT]);
+        for (x, y) in [(10, 40), (40, 60), (80, 70)] {
+            for frag in [frag::Frag::Small, frag::Frag::Shop] {
+                let err = corals
+                    .add_frag_of(&w.cfg, [&w.grid, &w.front], &mut ledger, species, 0, net.clone(), Layer::Rock, x, y, 0, &p, frag)
+                    .unwrap_err();
+                assert!(err.contains("is not set as a frag"), "{err}");
+            }
+        }
+        assert_eq!(corals, w.corals);
+        assert_eq!(ledger.imported, Elements::default());
+    }
+
+    #[test]
+    fn a_frag_cannot_be_set_into_a_polyp() {
+        let (w, _) = with_a_polyp();
+        let p = Params::default_params();
+        for k in &w.corals.colonies[0].cells {
+            let (x, y) = (k.x as usize, k.y as usize);
+            let err = w.corals.can_place([&w.grid, &w.front], 0, Layer::Rock, x, y, &p).unwrap_err();
+            assert!(err.contains("is not open water") || err.contains("another colony stands within 2 cells"), "{err}");
+            // nor beside it
+            for (nx, ny) in [(x + 2, y), (x.saturating_sub(2), y)] {
+                if let Err(err) = w.corals.can_place([&w.grid, &w.front], 0, Layer::Rock, nx, ny, &p) {
+                    assert!(!err.contains("as many coral patches"), "{err}");
+                } else {
+                    panic!("a frag set 2 cells from a polyp at ({nx}, {ny})");
+                }
+            }
+        }
     }
 }

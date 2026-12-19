@@ -9,7 +9,7 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 12,
+    protocol: 13,
     cell_mm: 6,
     glass_tile: 4,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
@@ -283,7 +283,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 12, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 13, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);
@@ -363,4 +363,42 @@ test("the_glass_picture_is_one_entry_per_tile_and_a_bad_one_ignored", () => {
   // a tank of 9 x 5 cells has 3 x 2 tiles
   tank.onText(hello({ width: 9, height: 5, cfg: { length_cells: 9, depth_m: 0.3, seed: 8 } }));
   assert.equal(tank.onPicture(GLASS, 3n, new Uint8Array(6 * 16).fill(255)), true);
+});
+
+test("the_polyps_picture_is_decoded_into_records", async () => {
+  const { POLYPS } = await import("../client/js/protocol.js");
+  assert.equal(POLYPS, 9);
+  const tank = new Tank();
+  assert.equal(tank.onPicture(POLYPS, 1n, new Uint8Array(4)), false, "nothing before hello");
+  tank.onText(hello());
+  // two polyps of 16 bytes each
+  const bytes = new Uint8Array(4 + 32);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(0, 2, true);
+  dv.setUint32(4, 77, true);
+  dv.setUint16(8, 12, true);
+  dv.setUint16(10, 30, true);
+  bytes.set([1, 2, 64, 255, 128, 9, 3, 0], 12); // front, adult, a quarter turn right, open, half its symbionts, 9 cells, creeping and stinging
+  dv.setUint32(20, 78, true);
+  dv.setUint16(24, 5, true);
+  dv.setUint16(26, 6, true);
+  bytes.set([0, 0, 0xc1, 0, 0, 1, 0, 0], 28); // rock, a piece, turned left (-63), closed
+  assert.equal(tank.onPicture(POLYPS, 1n, bytes), true);
+  const [a, b] = tank.polyps;
+  assert.equal(tank.polyps.length, 2);
+  assert.deepEqual([a.id, a.x, a.y, a.layer, a.stage, a.cells, a.creeping, a.stinging], [77, 12, 30, 1, 2, 9, true, true]);
+  assert.ok(Math.abs(a.normal - (64 * Math.PI) / 127) < 1e-9);
+  assert.equal(a.ext, 1);
+  assert.ok(Math.abs(a.sym - 128 / 255) < 1e-9);
+  assert.deepEqual([b.id, b.x, b.y, b.layer, b.stage, b.ext, b.creeping, b.stinging], [78, 5, 6, 0, 0, 0, false, false]);
+  assert.ok(b.normal < 0, "a signed angle");
+  // a picture of the wrong length is ignored, the last kept
+  assert.equal(tank.onPicture(POLYPS, 2n, bytes.subarray(0, 30)), false);
+  assert.equal(tank.polyps.length, 2);
+  // none at all is an empty list
+  assert.equal(tank.onPicture(POLYPS, 3n, new Uint8Array(4)), true);
+  assert.deepEqual(tank.polyps, []);
+  tank.onPicture(POLYPS, 4n, bytes);
+  tank.onText(hello({ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }));
+  assert.equal(tank.polyps, null, "another tank drops them");
 });

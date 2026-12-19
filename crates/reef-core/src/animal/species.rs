@@ -17,6 +17,11 @@ pub enum AnimalPlan {
     Swarm,
     /// Single animals, each run by its species' rule with inherited dials and explicit state.
     Forager,
+    /// An anemone's polyp (`animal::Polyp`): the animal half of a polyp whose tissue is a
+    /// colony of the coral species its file names (`AnimalDef::tissue`). It holds no matter
+    /// of its own, so its file has no body, stages or food (design
+    /// 2026-12-13-stage3-patch4-aiptasia-design.md, section 1).
+    Polyp,
 }
 
 /// One food source of a diet (cast design, section 2).
@@ -125,6 +130,43 @@ pub struct AnimalBody {
 }
 
 impl AnimalBody {
+    /// The body of a species whose animals hold no matter of their own (a polyp, whose matter
+    /// is its colony's): every number 0.
+    pub fn none() -> AnimalBody {
+        AnimalBody {
+            c_adult: 0.0,
+            c_egg: 0.0,
+            reserve_max: 0.0,
+            resp_25: 0.0,
+            q10: 0.0,
+            assim: 0.0,
+            clearance: 0.0,
+            graze_rate: 0.0,
+            speed_swim: 0.0,
+            speed_crawl: 0.0,
+            jump_mm: 0.0,
+            tan_tol: 0.0,
+            no2_tol: 0.0,
+            stress_floor: 0.0,
+            o2_min: 0.0,
+            temp_min: 0.0,
+            temp_max: 0.0,
+            lifespan_days: 0.0,
+            starve_days: 0.0,
+            anoxia_hours: 0.0,
+            harm_per_day: 0.0,
+            heal_per_day: 0.0,
+            feed_share: 0.0,
+            brood_size: 0.0,
+            brood_reserve: 0.0,
+            brood_days: 0.0,
+            sink_speed: 0.0,
+            shell_mol_per_c: 0.0,
+            female_share: 0.0,
+            broods_per_mating: 0,
+        }
+    }
+
     /// The body of one simulated animal standing for `n` real ones: the numbers that are
     /// amounts or rates per head (structural carbon, egg carbon, grazing, clearance) times `n`;
     /// shares, per-carbon rates, concentrations, speeds, times and the brood size (young per
@@ -192,7 +234,16 @@ pub struct AnimalDef {
     /// amphipod are larger than the zooplankton a Pocillopora polyp takes (detritus loop design,
     /// non-goals; review of plan 3b).
     pub coral_prey: bool,
-    /// Per simulated animal: the file's per-head numbers through `per_representative`.
+    /// Whether its animals close an anemone's polyp they stand in or beside (design
+    /// 2026-12-13-stage3-patch4-aiptasia-design.md, section 4: the larger animals only, the
+    /// trochus and the amphipod; copepods are prey, not a closing touch). The file's
+    /// `touches_anemones`, false when left out.
+    pub touches_anemones: bool,
+    /// For a polyp species, the name of the coral species its tissue is (its colony's
+    /// species); `None` for every other plan.
+    pub tissue: Option<String>,
+    /// Per simulated animal: the file's per-head numbers through `per_representative`; a
+    /// polyp species' is `AnimalBody::none()`.
     pub body: AnimalBody,
     pub stages: Vec<StageDef>,
     pub diet: Diet,
@@ -333,10 +384,15 @@ struct AnimalFile {
     walks_glass: bool,
     #[serde(default = "default_coral_prey")]
     coral_prey: bool,
-    body: AnimalBody,
-    #[serde(rename = "stage")]
+    #[serde(default)]
+    touches_anemones: bool,
+    #[serde(default)]
+    tissue: Option<String>,
+    #[serde(default)]
+    body: Option<AnimalBody>,
+    #[serde(rename = "stage", default)]
     stages: Vec<StageDef>,
-    #[serde(rename = "food")]
+    #[serde(rename = "food", default)]
     foods: Vec<FoodEntry>,
 }
 
@@ -395,6 +451,20 @@ impl AnimalDef {
                     return Err(format!("{name}: only a swarm species has a [pool] table"));
                 }
             }
+            Some("Polyp") => {
+                for (key, what) in [
+                    ("forager", "[forager]"),
+                    ("spawn", "[spawn]"),
+                    ("pool", "[pool]"),
+                    ("body", "[body]: its matter is its colony's"),
+                    ("stage", "[[stage]]: its stage is a piece, young or adult polyp"),
+                    ("food", "[[food]]: its colony feeds"),
+                ] {
+                    if table.contains_key(key) {
+                        return Err(format!("{name}: a polyp species has no {what}"));
+                    }
+                }
+            }
             Some(_) => {
                 if table.contains_key("forager") {
                     return Err(format!("{name}: only a forager species has a [forager] table"));
@@ -405,7 +475,7 @@ impl AnimalDef {
             }
             None => {}
         }
-        plain_keys(&mut table, &["scent", "body", "represents"], "")?;
+        plain_keys(&mut table, &["scent", "body", "represents", "touches_anemones", "tissue"], "")?;
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
         }
@@ -432,6 +502,11 @@ impl AnimalDef {
         if f.represents == 0 {
             return Err(format!("{}: represents must be at least 1", f.name));
         }
+        let body = match (f.plan, f.body) {
+            (AnimalPlan::Polyp, _) => AnimalBody::none(),
+            (_, Some(b)) => b.per_representative(f.represents),
+            (_, None) => return Err(format!("{}: missing [body]", f.name)),
+        };
         let def = AnimalDef {
             name: f.name,
             latin: f.latin,
@@ -457,7 +532,9 @@ impl AnimalDef {
             deposit: f.deposit,
             swarm_walks_glass: f.walks_glass,
             coral_prey: f.coral_prey,
-            body: f.body.per_representative(f.represents),
+            touches_anemones: f.touches_anemones,
+            tissue: f.tissue,
+            body,
             stages: f.stages,
             diet: Diet { foods: f.foods.into_iter().map(|e| (e.food, e.weight)).collect() },
             sheet: Sheet::default(),
@@ -494,6 +571,15 @@ impl AnimalDef {
         }
         if !self.scent.iter().all(|v| v.is_finite()) {
             return Err("scent holds a value that is no number".into());
+        }
+        if self.represents == 0 {
+            return Err("represents must be at least 1".into());
+        }
+        if self.plan == AnimalPlan::Polyp {
+            return self.validate_polyp();
+        }
+        if self.tissue.is_some() || self.rule == Some(Rule::Aiptasia) {
+            return Err("only a polyp species names a tissue or runs on the polyp's rule".into());
         }
         let b = &self.body;
         for (what, v) in [
@@ -565,12 +651,8 @@ impl AnimalDef {
         if !self.stages.last().is_some_and(|s| s.breeds) {
             return Err("the last stage must breed".into());
         }
-        if self.represents == 0 {
-            return Err("represents must be at least 1".into());
-        }
-        match (self.plan, self.rule) {
-            (_, None) => return Err("an animal species needs a rule".into()),
-            _ => {}
+        if self.rule.is_none() {
+            return Err("an animal species needs a rule".into());
         }
         match (self.plan, &self.forager) {
             (AnimalPlan::Forager, None) => return Err("a forager species needs its [forager] table".into()),
@@ -618,22 +700,7 @@ impl AnimalDef {
                 above_zero(what, v)?;
             }
         }
-        let names = self.rule.map_or(&[][..], |r| r.dial_names());
-        if self.dials.len() != names.len() || self.dials.iter().zip(names).any(|(d, n)| d.name != *n) {
-            return Err(format!("the dials must be, in this order: {}", names.join(", ")));
-        }
-        for d in &self.dials {
-            let ok = [d.start, d.min, d.max].iter().all(|v| v.is_finite())
-                && d.min > 0.0
-                && d.min <= d.start
-                && d.start <= d.max;
-            if !ok {
-                return Err(format!(
-                    "dial {}: needs 0 < min <= start <= max, has {} <= {} <= {}",
-                    d.name, d.min, d.start, d.max
-                ));
-            }
-        }
+        self.validate_dials()?;
         if self.diet.foods.is_empty() {
             return Err("diet: an animal needs at least one food".into());
         }
@@ -641,6 +708,54 @@ impl AnimalDef {
             share(&format!("diet: the weight of {food:?}"), *w)?;
         }
         Ok(())
+    }
+}
+
+impl AnimalDef {
+    /// The dials: the rule's names in its order, each `0 <= min <= start <= max` with a start
+    /// above 0 (mutation multiplies, so a dial at 0 would never move; a gain whose range
+    /// reaches 0, as the polyp's `hunger_move`, may still mutate down toward it).
+    fn validate_dials(&self) -> Result<(), String> {
+        let names = self.rule.map_or(&[][..], |r| r.dial_names());
+        if self.dials.len() != names.len() || self.dials.iter().zip(names).any(|(d, n)| d.name != *n) {
+            return Err(format!("the dials must be, in this order: {}", names.join(", ")));
+        }
+        for d in &self.dials {
+            let ok = [d.start, d.min, d.max].iter().all(|v| v.is_finite())
+                && d.min >= 0.0
+                && d.start > 0.0
+                && d.min <= d.start
+                && d.start <= d.max;
+            if !ok {
+                return Err(format!(
+                    "dial {}: needs 0 <= min <= start <= max and start above 0, has {} <= {} <= {}",
+                    d.name, d.min, d.start, d.max
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// `validate` for a polyp species: the rule `Aiptasia` and its dials, a tissue named, and
+    /// none of what a polyp does not have (a body of its own, stages, food, a forager's or a
+    /// swarm's tables).
+    fn validate_polyp(&self) -> Result<(), String> {
+        if self.rule != Some(Rule::Aiptasia) {
+            return Err("a polyp species runs on the rule Aiptasia".into());
+        }
+        if self.tissue.as_deref().is_none_or(str::is_empty) {
+            return Err("a polyp species needs its tissue: the coral species of its colony".into());
+        }
+        if self.body != AnimalBody::none() || !self.stages.is_empty() || !self.diet.foods.is_empty() {
+            return Err("a polyp has no body, stages or food of its own: its colony has".into());
+        }
+        if self.forager.is_some() || self.pool.is_some() || self.swarm_walks_glass || self.deposit {
+            return Err("a polyp species has no [forager] or [pool] table and neither walks glass nor burrows".into());
+        }
+        if !self.eats_animals.is_empty() {
+            return Err("a polyp's colony catches what it eats; the polyp names no animal".into());
+        }
+        self.validate_dials()
     }
 }
 
@@ -661,14 +776,17 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 }
 
 /// The animal species compiled into the program, with their sheets: the copepod Tisbe, the
-/// trochus snail and the bristle worm Capitella, in that order (the order `Animal::species` counts them). A file that does not
-/// fit stops the program here, named.
+/// trochus snail, the bristle worm Capitella, the amphipod Elasmopus and the glass anemone's
+/// polyp Aiptasia, in that order (the order `Animal::species` and `Polyp::species` count them;
+/// a tank file stores those indices, so a new species comes last). A file that does not fit
+/// stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 4] = [
+    let files: [(&str, &str); 5] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
         (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
         (include_str!("../../animals/elasmopus/species.toml"), include_str!("../../animals/elasmopus/sheet.toml")),
+        (include_str!("../../animals/aiptasia/species.toml"), include_str!("../../animals/aiptasia/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -702,7 +820,7 @@ mod tests {
 
     #[test]
     fn every_rule_fits_its_dials_in_the_saved_dials() {
-        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod] {
+        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod, Rule::Aiptasia] {
             assert!(rule.dial_names().len() <= crate::behaviour::N_DIALS, "{rule:?}");
         }
         let mut d = built_in_animals()[0].clone();
@@ -711,9 +829,56 @@ mod tests {
     }
 
     #[test]
-    fn built_in_animals_are_tisbe_trochus_capitella_elasmopus() {
+    fn built_in_animals_are_tisbe_trochus_capitella_elasmopus_aiptasia() {
         let names: Vec<String> = built_in_animals().into_iter().map(|d| d.name).collect();
-        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus"]);
+        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia"]);
+    }
+
+    #[test]
+    fn aiptasia_loads_as_a_polyp() {
+        let a = built_in_animals().into_iter().find(|d| d.name == "aiptasia").unwrap();
+        assert_eq!((a.plan, a.rule, a.represents), (AnimalPlan::Polyp, Some(Rule::Aiptasia), 1));
+        assert_eq!(a.tissue.as_deref(), Some("exaiptasia_diaphana"));
+        let names: Vec<&str> = a.dials.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"]);
+        assert_eq!(names, Rule::Aiptasia.dial_names());
+        // the sources' starts (docs/tasks/2026-12-13-aiptasia-sources.md, section 3.3)
+        let starts: Vec<f32> = a.dials.iter().map(|d| d.start).collect();
+        assert_eq!(starts, [0.95, 0.5, 0.05, 0.00363, 2.33, 0.0097]);
+        // a polyp holds no matter of its own: its colony does
+        assert_eq!(a.body, AnimalBody::none());
+        assert!(a.stages.is_empty() && a.diet.foods.is_empty() && a.forager.is_none() && a.pool.is_none());
+        assert!(!a.touches_anemones, "polyps do not close on polyps");
+        assert!(!a.sheet.summary.is_empty());
+        a.validate().unwrap();
+        // its tissue is an anemone that names it back
+        let tissue = crate::coral::species::built_in().into_iter().find(|d| d.name == "exaiptasia_diaphana").unwrap();
+        assert_eq!(tissue.plan, crate::coral::BodyPlan::Anemone);
+        assert_eq!(tissue.anemone.unwrap().polyp, "aiptasia");
+    }
+
+    #[test]
+    fn a_polyp_file_has_no_body_stages_or_food_and_names_its_tissue() {
+        const AIP: &str = include_str!("../../animals/aiptasia/species.toml");
+        let troch = include_str!("../../animals/trochus/species.toml");
+        let body = &troch[troch.find("[body]").unwrap()..troch.find("[forager]").unwrap()];
+        for extra in [body, "[[stage]]\nname = \"x\"\n", "[[food]]\nfood = \"Particles\"\n"] {
+            let e = AnimalDef::from_toml(&format!("{AIP}\n{extra}")).unwrap_err();
+            assert!(e.contains("polyp"), "{e}");
+        }
+        let without: String = AIP.lines().filter(|l| !l.starts_with("tissue =")).map(|l| format!("{l}\n")).collect();
+        let e = AnimalDef::from_toml(&without).unwrap_err();
+        assert!(e.contains("tissue"), "{e}");
+        let named = "plan = \"Forager\"\ntissue = { value = \"x\", unit = \"-\", source = \"s\" }";
+        let e = AnimalDef::from_toml(&troch.replacen("plan = \"Forager\"", named, 1)).unwrap_err();
+        assert!(e.contains("tissue"), "{e}");
+    }
+
+    #[test]
+    fn trochus_and_amphipods_touch_anemones_copepods_and_worms_do_not() {
+        let touch: Vec<(String, bool)> = built_in_animals().into_iter().map(|d| (d.name, d.touches_anemones)).collect();
+        let want = [("tisbe", false), ("trochus", true), ("capitella", false), ("elasmopus", true), ("aiptasia", false)];
+        assert_eq!(touch, want.map(|(n, t)| (n.to_string(), t)));
     }
 
     #[test]
@@ -830,7 +995,7 @@ mod tests {
     #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);

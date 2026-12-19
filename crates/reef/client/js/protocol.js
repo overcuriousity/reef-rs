@@ -1,10 +1,10 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 12 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 13 only.
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 import { parseAnimals } from "./animals.js";
 
-export const PROTOCOL = 12;
+export const PROTOCOL = 13;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -24,6 +24,42 @@ export const CURRENT = 5;
 export const KINDS = 6;
 export const ANIMALS = 7;
 export const GLASS = 8;
+export const POLYPS = 9;
+
+// Bytes per polyp in the polyps picture.
+export const POLYP_BYTES = 16;
+
+// The polyps picture (tag 9, the server's serve/polyps.rs) as records, one per settled polyp:
+// `{ id, x, y, layer, stage, normal, ext, sym, cells, creeping, stinging }`: `x`, `y` the
+// foot's fine cell, `layer` 0 rock or 1 front, `stage` 0 piece, 1 young, 2 adult, `normal` the
+// rock's outward normal at the foot (radians, 0 up, positive to the right), `ext` the crown's
+// mean extension and `sym` the symbionts against the full density (0 to 1), `cells` the fine
+// cells its body covers. Null when the length does not fit.
+export function parsePolyps(bytes) {
+  if (bytes.length < 4) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = dv.getUint32(0, true);
+  if (bytes.length !== 4 + n * POLYP_BYTES) return null;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const at = 4 + i * POLYP_BYTES;
+    const flags = bytes[at + 14];
+    out.push({
+      id: dv.getUint32(at, true),
+      x: dv.getUint16(at + 4, true),
+      y: dv.getUint16(at + 6, true),
+      layer: bytes[at + 8],
+      stage: bytes[at + 9],
+      normal: (dv.getInt8(at + 10) * Math.PI) / 127,
+      ext: bytes[at + 11] / 255,
+      sym: bytes[at + 12] / 255,
+      cells: bytes[at + 13],
+      creeping: (flags & 1) !== 0,
+      stinging: (flags & 2) !== 0,
+    });
+  }
+  return out;
+}
 
 // A binary message: a tag byte, the step as a little-endian u64, then the picture in zlib
 // format, left compressed in `body` (a view on `buf`, not a copy).
@@ -63,6 +99,8 @@ export class Tank {
     // the animals picture, parsed (animals.js: parseAnimals), or null until one comes
     this.animals = null;
     this.glass = null;
+    // the polyps picture, parsed (parsePolyps), or null until one comes
+    this.polyps = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -99,6 +137,7 @@ export class Tank {
         this.current = null;
         this.animals = null;
         this.glass = null;
+        this.polyps = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -123,6 +162,7 @@ export class Tank {
         this.current = null;
         this.animals = null;
         this.glass = null;
+        this.polyps = null;
         this.wentBack = false;
       }
       return "hello";
@@ -216,6 +256,12 @@ export class Tank {
       const animals = parseAnimals(bytes);
       if (animals === null) return false;
       this.animals = animals;
+      return true;
+    }
+    if (tag === POLYPS) {
+      const polyps = parsePolyps(bytes);
+      if (polyps === null) return false;
+      this.polyps = polyps;
       return true;
     }
     if (tag === GLASS) {

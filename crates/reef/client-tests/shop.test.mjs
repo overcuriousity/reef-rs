@@ -205,7 +205,7 @@ test("over_the_middle_of_a_rock_face_a_frag_goes_in_front_of_the_rock", () => {
     kinds[y * W + x] = y >= H - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
   }
   const hello = {
-    protocol: 12, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
+    protocol: 13, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
     band_centres_nm: Array.from({ length: B }, (_, b) => 390 + 20 * b), band_full_umol: new Array(B).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };
@@ -784,5 +784,5 @@ test("animalSurfaceNearby_detects_glass_and_nearby_solid_cells", () => {
   const scene = { cellsWide: 20, cellsHigh: 10, kinds };
   assert.equal(animalSurfaceNearby(scene, "glass", 0, 0), true);
   assert.equal(animalSurfaceNearby(scene, "rock", 20, 9), true);
-  assert.equal(animalSurfaceNearby(scene, "rock", 2, 2), false);
+  assert.equal(animalSurfaceNearby(scene, "rock", 8, 4), false); // away from the rock and the side panes
 });

@@ -3,6 +3,7 @@
 //! Differences from format 26:
 //! - `coral::species::Stony` had no `level_deg` and no `plate_rise_deg`: the frozen `Stony`
 //!   here, the `SpeciesDef` holding it and the `Corals` holding those (read by formats 22 to 25).
+//! - The animals and the parameters as format 26 stored them (`v26::Animals`, `v26::Params`).
 //!
 //! Upgrading format 25 -> 26 gives every stony species of the tank `level_deg` and
 //! `plate_rise_deg` 0, so its colonies grow as they did, and adds the program's species the
@@ -11,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::Animals;
+use super::v26::{Animals, Params};
 use crate::behaviour::DialDef;
 use crate::config::WorldConfig;
 use crate::coral::rule::CoralRule;
@@ -25,7 +26,6 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
@@ -124,6 +124,7 @@ impl SpeciesDef {
             body: self.body,
             stony: self.stony.map(|s| s.upgrade(hit)),
             soft: self.soft,
+            anemone: None,
             stock: self.stock,
             sheet: Default::default(),
         }
@@ -178,7 +179,8 @@ impl Corals {
 
     pub(crate) fn from_current(c: crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.iter().map(SpeciesDef::from_current).collect(),
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(SpeciesDef::from_current).collect(),
             colonies: c.colonies,
             next_id: c.next_id,
             adrift: c.adrift,
@@ -189,9 +191,13 @@ impl Corals {
     }
 }
 
-/// The species of the program that `species` does not hold, by name, in the program's order.
+/// The species of the program that `species` does not hold, by name, in the program's order,
+/// but the anemones: format 26 knew none (format 27 adds them, `v26`).
 pub(crate) fn missing_species(species: &[crate::coral::species::SpeciesDef]) -> Vec<crate::coral::species::SpeciesDef> {
-    built_in().into_iter().filter(|p| !species.iter().any(|s| s.name == p.name)).collect()
+    built_in()
+        .into_iter()
+        .filter(|p| p.plan != BodyPlan::Anemone && !species.iter().any(|s| s.name == p.name))
+        .collect()
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -225,7 +231,8 @@ pub struct World {
 }
 
 impl World {
-    /// The tank as the program holds it, which `save::upgrade_v25_to_v26` writes as format 26:
+    /// The tank as the program holds it, which `save::upgrade_v25_to_v26` writes as format 26
+    /// (`v26::World::from_world`):
     /// everything as it is, and the program's species it lacks added after its own. The light
     /// is not set: `World::from_bytes` rebuilds it, and the sheets with it.
     pub fn upgrade(self) -> (crate::world::World, Vec<String>) {
@@ -259,13 +266,13 @@ impl World {
             light_epoch: 0,
             glass_epoch: 0,
             light_profile: self.light_profile,
-            params: self.params,
+            params: self.params.upgrade(),
             growth_c: self.growth_c,
             best_amount: self.best_amount,
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals.upgrade(),
-            animals: self.animals,
+            animals: self.animals.upgrade(),
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
@@ -292,13 +299,13 @@ impl World {
             equip: w.equip,
             ledger: w.ledger,
             light_profile: w.light_profile,
-            params: w.params,
+            params: Params::from_current(&w.params),
             growth_c: w.growth_c,
             best_amount: w.best_amount,
             best_slot: w.best_slot,
             events: w.events,
             corals: Corals::from_current(w.corals),
-            animals: w.animals,
+            animals: Animals::from_current(w.animals),
             plumes: w.plumes,
             plume: w.plume,
             plume_day: w.plume_day,

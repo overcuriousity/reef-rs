@@ -492,17 +492,31 @@ impl World {
         let mut w = World::unseeded(cfg, rocks, params, start_unix_s)?;
         w.seed_swarms();
         w.seed_rock_trochus();
+        let brings = w.corals.species.iter().find_map(|s| s.anemone.as_ref()).map_or(0.0, |an| an.rock_brings);
+        w.seed_rock_polyps(brings as usize, false);
         Ok(w)
     }
 
     /// A new tank as `create` makes it, but its live rock brings no forager
-    /// (`seed_rock_trochus`), and the dead material that would have paid for one stays in the
-    /// rock: for the corals' hatchery side worlds, which hold no animal until the corals'
+    /// (`seed_rock_trochus`) and no polyp (`seed_rock_polyps`), and the dead material that would
+    /// have paid for a forager stays in the rock: for the corals' hatchery side worlds, which hold no animal until the corals'
     /// re-hatch with the cast.
     pub fn create_without_rock_foragers(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
         let rocks = Rockwork::for_length(cfg.length_cells);
         let mut w = World::unseeded(cfg, &rocks, params, start_unix_s)?;
         w.seed_swarms();
+        Ok(w)
+    }
+
+    /// A new tank as `create` makes it, but its live rock brings no polyp
+    /// (`seed_rock_polyps`): the small worlds of the unit tests (`testutil::small_world` and the
+    /// `reef` crate's), which look at one thing at a time, as their parameters bring no
+    /// copepods (`testutil::no_copepods`). Not for a keeper's tank.
+    pub fn create_without_rock_polyps(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
+        let rocks = Rockwork::for_length(cfg.length_cells);
+        let mut w = World::unseeded(cfg, &rocks, params, start_unix_s)?;
+        w.seed_swarms();
+        w.seed_rock_trochus();
         Ok(w)
     }
 
@@ -604,6 +618,253 @@ impl World {
         cells as f64 * CELL_M * CELL_M * self.cfg.layer_depth_m(Layer::Rock) * 1000.0
     }
 
+    /// The index in `animals.polyps` of the polyp whose tissue is the colony (or the piece
+    /// adrift) of id `colony_id`.
+    pub fn polyp_of_colony(&self, colony_id: u32) -> Option<usize> {
+        self.animals.polyps.iter().position(|p| p.colony == colony_id)
+    }
+
+    /// Makes a polyp of animal species `species` (plan `Polyp`) with its foot on fine cell
+    /// `foot` of `layer`, its column standing out along `normal`: a colony of the species'
+    /// tissue holding `host_c` and `sym_c` (mol C) in a body of the shape that tissue fills
+    /// (`coral::anemone::body_cells`, `reshape`) and `reserve_c` (mol C) in reserve, running on
+    /// the outputs of a closed polyp (`polyp::CLOSED`) until its rule decides; and the polyp,
+    /// with `dials` and `stage`, linked to it. Returns the polyp's id. Books nothing: the
+    /// caller books the matter it gives (a piece moves it from its parent, live rock imports
+    /// it). Nothing changes if the species is no polyp's, an amount is no quantity, or the
+    /// foot cannot be held.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_polyp(
+        &mut self,
+        species: u16,
+        layer: Layer,
+        foot: (usize, usize),
+        normal: f32,
+        host_c: f64,
+        sym_c: f64,
+        reserve_c: f64,
+        dials: crate::behaviour::Dials,
+        stage: u8,
+    ) -> Result<u64, String> {
+        let id = self.place_polyp(species, layer, foot, normal, host_c, sym_c, reserve_c, dials, stage)?;
+        self.shape_changed(layer, &[]);
+        Ok(id)
+    }
+
+    /// `new_polyp` without telling the world that a shape changed (`shape_changed`, which
+    /// works out the light anew): for a caller that makes several polyps, or changes other
+    /// shapes too, and tells it once.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn place_polyp(
+        &mut self,
+        species: u16,
+        layer: Layer,
+        foot: (usize, usize),
+        normal: f32,
+        host_c: f64,
+        sym_c: f64,
+        reserve_c: f64,
+        dials: crate::behaviour::Dials,
+        stage: u8,
+    ) -> Result<u64, String> {
+        use crate::animal::polyp::{CLOSED, Polyp, PolypState, STAGE_ADULT};
+        use crate::animal::species::AnimalPlan;
+        use crate::coral::controller::CoralBehaviour;
+        use crate::coral::{BodyPlan, CoralCell, SOFT, anemone};
+        let Some(def) = self.animals.defs.get(species as usize) else {
+            return Err(format!("there is no animal species {species}"));
+        };
+        if def.plan != AnimalPlan::Polyp {
+            return Err(format!("{} is no polyp species", def.name));
+        }
+        let tissue = def.tissue.as_deref().unwrap_or("");
+        let Some(csp) = self.corals.species.iter().position(|d| d.name == tissue && d.plan == BodyPlan::Anemone) else {
+            return Err(format!("{}'s tissue {tissue:?} is no anemone species of the tank", def.name));
+        };
+        let sp = &self.corals.species[csp];
+        let Some(an) = sp.anemone.as_ref() else {
+            return Err(format!("{} has no [anemone] numbers", sp.name));
+        };
+        if stage > STAGE_ADULT {
+            return Err(format!("a polyp has no stage {stage}"));
+        }
+        let amounts = [host_c, sym_c, reserve_c];
+        if amounts.iter().any(|v| !v.is_finite() || *v < 0.0) || host_c + sym_c <= 0.0 {
+            return Err("a polyp needs tissue, and every amount must be a quantity".into());
+        }
+        if !normal.is_finite() || !dials.is_finite() {
+            return Err("the normal or a dial is not a number".into());
+        }
+        let grid = match layer {
+            Layer::Rock => &self.grid,
+            Layer::Front => &self.front,
+        };
+        let occ = &self.corals.occ[layer as usize];
+        let fine = Fine { grid, occ };
+        let none = std::collections::HashSet::new();
+        if anemone::body_cells(&fine, occ, foot, normal, 1, &none, an).is_empty() {
+            return Err(format!("a polyp's foot cannot stand at ({}, {}) of the {layer:?} layer", foot.0, foot.1));
+        }
+        // the colony: its tissue on the foot, then spread over the body it fills
+        let mut colony = Colony {
+            id: self.corals.next_id,
+            species: csp as u16,
+            form: 0,
+            parent: None,
+            born_step: self.step,
+            layer,
+            behaviour: CoralBehaviour::Polyp(CLOSED),
+            cells: vec![CoralCell {
+                x: foot.0 as u16,
+                y: foot.1 as u16,
+                host_c,
+                sym_c,
+                ext: 0.0,
+                touch: 0.0,
+                stress: 0.0,
+                light_mean: 0.0,
+                pulse: 0.0,
+                pigment: 1.0,
+            }],
+            tips: Vec::new(),
+            stalks: Vec::new(),
+            depth_m: 0.0,
+            reserve_c,
+            skeleton_mol: 0.0,
+            alive: true,
+            last_spawn_step: 0,
+        };
+        colony.set_depth(&self.cfg, sp);
+        let colony_id = colony.id;
+        self.corals.next_id += 1;
+        self.corals.occ[layer as usize].set(grid, foot.0, foot.1, SOFT);
+        self.corals.colonies.push(colony);
+        let i = self.corals.colonies.len() - 1;
+        anemone::reshape(&mut self.corals, i, [&self.grid, &self.front], foot, normal);
+        let id = self.animals.next_id;
+        self.animals.next_id += 1;
+        self.animals.polyps.push(Polyp {
+            id,
+            species,
+            colony: colony_id,
+            layer,
+            foot: (foot.0 as u16, foot.1 as u16),
+            normal,
+            stage,
+            age_s: 0.0,
+            dials,
+            state: PolypState::default(),
+            adrift: false,
+        });
+        Ok(id)
+    }
+
+    /// What polyp `i` (an index into `animals.polyps`) senses now (`animal::polyp::PolypSenses`),
+    /// from its colony's cells: the light on them (`face_light`) and whether a coral stands in
+    /// their reach (`Corals::reaches_another`). `None` for a polyp adrift or whose colony is
+    /// gone or dead.
+    pub fn polyp_senses(&self, i: usize) -> Option<crate::animal::polyp::PolypSenses> {
+        let ci = self.polyp_colony_index(i)?;
+        let light = self.face_light(ci);
+        Some(self.polyp_senses_with(ci, &light, self.corals.reaches_another(ci)))
+    }
+
+    /// The index in `corals.colonies` of polyp `i`'s living colony; `None` while it is adrift
+    /// or its colony is gone or dead.
+    fn polyp_colony_index(&self, i: usize) -> Option<usize> {
+        let p = &self.animals.polyps[i];
+        if p.adrift {
+            return None;
+        }
+        self.corals.colonies.iter().position(|c| c.id == p.colony && c.alive)
+    }
+
+    /// `polyp_senses` for colony `ci` (an anemone's), given the light on its cells (`light`,
+    /// per cell, as `face_light`) and whether a coral stands in its reach. Light, remembered
+    /// light and the blue share are its crown's (`coral::anemone::below_crown`: the cells past
+    /// the foot and the column; all its cells while it has no crown), as the corals' inputs
+    /// read them (`coral::brain::patch_inputs`); stress and touch are its cells' highest.
+    fn polyp_senses_with(&self, ci: usize, light: &[[f32; N_BANDS]], coral_in_reach: bool) -> crate::animal::polyp::PolypSenses {
+        use crate::coral::brain::log_scaled;
+        let c = &self.corals.colonies[ci];
+        let sp = &self.corals.species[c.species as usize];
+        let below = sp.anemone.as_ref().map_or(0, crate::coral::anemone::below_crown);
+        let crown: Vec<usize> = if c.cells.len() > below { (below..c.cells.len()).collect() } else { (0..c.cells.len()).collect() };
+        let n = crown.len().max(1) as f32;
+        let light_in: f32 = crown.iter().map(|&k| log_scaled(LightField::par(&light[k]), 10.0)).sum::<f32>() / n;
+        let light_mean: f32 = crown.iter().map(|&k| log_scaled(c.cells[k].light_mean as f64, 100.0)).sum::<f32>() / n;
+        // the photons of the bands below 500 nm against all the crown's photons
+        let (mut blue, mut all) = (0.0f64, 0.0f64);
+        for &k in &crown {
+            for (b, v) in light[k].iter().enumerate() {
+                all += *v as f64;
+                if crate::light::band_centre_nm(b) < 500.0 {
+                    blue += *v as f64;
+                }
+            }
+        }
+        crate::animal::polyp::PolypSenses {
+            light: light_in,
+            light_mean,
+            blue_share: if all > 0.0 { (blue / all) as f32 } else { 0.0 },
+            hunger: crate::animal::polyp::hunger(c, &sp.body),
+            stress: c.cells.iter().map(|k| k.stress).fold(0.0, f32::max),
+            touch: c.cells.iter().map(|k| k.touch).fold(0.0, f32::max),
+            coral_in_reach,
+        }
+    }
+
+    /// Checks that every polyp and its tissue find each other (`check_shape`): a polyp's
+    /// colony is a living anemone colony of its layer whose first cell is its foot, or, while
+    /// it is adrift, an anemone's piece adrift; every living anemone colony and every anemone
+    /// piece adrift has exactly one polyp. Names the first fault.
+    fn check_polyps(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.animals.polyps {
+            let at = |what: &str| format!("polyp {}: {what}", p.id);
+            if p.id >= self.animals.next_id || !seen.insert(p.id) {
+                return Err(at("its id is taken or was never given"));
+            }
+            if p.adrift {
+                let Some(piece) = self.corals.adrift.iter().find(|q| q.id == p.colony) else {
+                    return Err(at(&format!("adrift, but no piece {} is", p.colony)));
+                };
+                let anemone = self.corals.species.get(piece.species as usize).is_some_and(|d| d.anemone.is_some());
+                if !anemone {
+                    return Err(at(&format!("its piece {} is no anemone's", p.colony)));
+                }
+                continue;
+            }
+            let Some(c) = self.corals.colonies.iter().find(|c| c.id == p.colony && c.alive) else {
+                return Err(at(&format!("there is no living colony {}", p.colony)));
+            };
+            if !self.corals.is_anemone(c) {
+                return Err(at(&format!("its colony {} is no anemone", c.id)));
+            }
+            if c.layer != p.layer {
+                return Err(at(&format!("it is in the {:?} layer, its colony {} in the {:?}", p.layer, c.id, c.layer)));
+            }
+            if c.cells.first().map(|k| (k.x, k.y)) != Some(p.foot) {
+                return Err(at(&format!("its foot {:?} is not the first cell of its colony {}", p.foot, c.id)));
+            }
+        }
+        let polyps_of = |id: u32| self.animals.polyps.iter().filter(|p| p.colony == id).count();
+        for c in self.corals.colonies.iter().filter(|c| c.alive && self.corals.is_anemone(c)) {
+            let n = polyps_of(c.id);
+            if n != 1 {
+                return Err(format!("colony {} is an anemone's with {n} polyps, not one", c.id));
+            }
+        }
+        for piece in &self.corals.adrift {
+            let anemone = self.corals.species.get(piece.species as usize).is_some_and(|d| d.anemone.is_some());
+            let n = polyps_of(piece.id);
+            if anemone && n != 1 {
+                return Err(format!("the piece adrift {} is an anemone's with {n} polyps, not one", piece.id));
+            }
+        }
+        Ok(())
+    }
+
     /// The free water fine cells of the rock layer beside rock, row by row from the top: where
     /// animals of the rock are put.
     pub fn rock_sites(&self) -> Vec<(usize, usize)> {
@@ -635,23 +896,25 @@ impl World {
 
     /// Puts the swarm animals a new tank's live rock brings into their pools
     /// (`seed_species`): of every swarm species that hides in pools and has a density in the
-    /// parameters (`swarm_density`), that many real animals per litre of rock.
+    /// parameters (`swarm_density`), that many real animals per litre of rock, on top of the
+    /// rock's dead material (owner, 2026-12-13: the animals that survive shipping are not part
+    /// of the die-off `live_rock.dead_c` stands for; a new tank's books start after it is made).
     fn seed_swarms(&mut self) {
-        self.seed_species(|name, a| swarm_density(name, a));
+        self.seed_species(|name, a| swarm_density(name, a), false);
     }
 
     /// Puts `share` of the bristle worms a new tank's live rock brings into the tank's rock and
     /// sand (`seed_species`), and no other animal: what a tank carried over from a format
     /// without worms gets (`save::v23`).
     pub(crate) fn seed_worms_share(&mut self, share: f64) {
-        self.seed_species(|name, a| if name == "capitella" { Some(share * a.worms_per_l_rock) } else { None });
+        self.seed_species(|name, a| if name == "capitella" { Some(share * a.worms_per_l_rock) } else { None }, true);
     }
 
     /// Puts `share` of the amphipods a new tank's live rock brings into the tank's rock
     /// (`seed_species`), and no other animal: what a tank carried over from a format without
     /// amphipods gets (`save::v24`).
     pub(crate) fn seed_amphipods_share(&mut self, share: f64) {
-        self.seed_species(|name, a| if name == "elasmopus" { Some(share * a.amphipods_per_l_rock) } else { None });
+        self.seed_species(|name, a| if name == "elasmopus" { Some(share * a.amphipods_per_l_rock) } else { None }, true);
     }
 
     /// Seeds every swarm species with a pool for which `per_l` gives a density (real animals per
@@ -659,12 +922,13 @@ impl World {
     /// in equal shares as adults, each with a quarter of its full reserve. A species that hides
     /// on surfaces (`Reach::Surface`) goes to the rock layer's rock surface slots, else its sand
     /// ones; one that burrows (`Reach::Burrow`) to the rock layer's rock insides and sand slots.
-    /// All are paid together from the dead material in the pores, in proportion to what each
-    /// slot can give at the animals' ratios of carbon, nitrogen and phosphorus, never more than
-    /// half of it: if they ask more, every species is cut by the same share, so
-    /// the order of the species does not change who is seeded. A pool already held at a slot
-    /// takes its share in.
-    fn seed_species(&mut self, per_l: impl Fn(&str, &crate::params::AnimalParams) -> Option<f64>) {
+    /// With `pay` (a running tank's migration, whose books must close) all are paid together
+    /// from the dead material in the pores, in proportion to what each slot can give at the
+    /// animals' ratios of carbon, nitrogen and phosphorus, never more than half of it: if they
+    /// ask more, every species is cut by the same share, so the order of the species does not
+    /// change who is seeded. Without `pay` (a new tank) they come in full and the pores keep
+    /// their dead material. A pool already held at a slot takes its share in.
+    fn seed_species(&mut self, per_l: impl Fn(&str, &crate::params::AnimalParams) -> Option<f64>, pay: bool) {
         use crate::animal::Layer3;
         use crate::animal::pool::{Heads, Pool, surface_cells};
         use crate::animal::species::{AnimalPlan, Reach};
@@ -729,7 +993,7 @@ impl World {
             .collect();
         let dead: f64 = can.iter().sum();
         let asked: f64 = wants.iter().map(|(_, _, real, c, reserve)| real * (c + reserve)).sum();
-        let cut = if asked > 0.5 * dead { 0.5 * dead / asked } else { 1.0 };
+        let cut = if pay && asked > 0.5 * dead { 0.5 * dead / asked } else { 1.0 };
         if cut.is_nan() || cut <= 0.0 {
             return;
         }
@@ -760,7 +1024,7 @@ impl World {
         }
         all.sort_by_key(|p| (p.slot, p.species));
         self.animals.pools = all;
-        if paid <= 0.0 {
+        if !pay || paid <= 0.0 {
             return;
         }
         for (slot, &here) in can.iter().enumerate() {
@@ -1314,6 +1578,118 @@ impl World {
         }
     }
 
+    /// Puts up to `count` adult Aiptasia polyps on lit live rock (design 2026-12-13, section 6):
+    /// of the first animal species of plan `Polyp` whose tissue is an anemone species of the
+    /// tank, each on a distinct rock surface cell (`rock_sites`) drawn by the seed
+    /// (`SALT_ROCK_POLYP`, draw `k`), with tissue at `adult_at_c`, its symbionts in the share
+    /// `sym_c_m2` has of the tissue per area, a reserve of `reserve_start` of the tissue, and
+    /// starting dials. Lit means light above 0 on the cell under the lamp at noon; while the
+    /// tank has no light field yet (a tank being carried over), the cells in the top half of
+    /// the rock stand for the lit ones. A cell where the polyp cannot stand is passed over.
+    ///
+    /// Without `pay` (a new tank) they come in on top: the tank's books start after it is made.
+    /// With `pay` (a running tank's migration, whose books must close) each is paid from the
+    /// dead particles in the pores, its tissue at the biomass ratios of carbon, nitrogen and
+    /// phosphorus and its reserve as carbon, from each slot in proportion to what the slot can
+    /// give at those ratios (`seed_species`), and never more than half of that: one that cannot
+    /// be paid is not placed. Returns the number placed.
+    pub(crate) fn seed_rock_polyps(&mut self, count: usize, pay: bool) -> usize {
+        use crate::animal::species::AnimalPlan;
+        use crate::coral::BodyPlan;
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        if count == 0 {
+            return 0;
+        }
+        let found = self.animals.defs.iter().enumerate().find_map(|(sp, d)| {
+            let tissue = d.tissue.as_deref()?;
+            let sp_c = self.corals.species.iter().find(|s| s.name == tissue && s.plan == BodyPlan::Anemone)?;
+            (d.plan == AnimalPlan::Polyp).then(|| (sp as u16, sp_c.clone()))
+        });
+        let Some((species, csp)) = found else { return 0 };
+        let Some(an) = csp.anemone.as_ref() else { return 0 };
+        let b = &csp.body;
+        let tissue = an.adult_at_c;
+        let per_m2 = b.host_c_m2 + b.sym_c_m2;
+        if !(tissue > 0.0 && per_m2 > 0.0) {
+            return 0;
+        }
+        let sym = tissue * b.sym_c_m2 / per_m2;
+        let host = tissue - sym;
+        let reserve = b.reserve_start * tissue;
+        let mut sites = self.lit_rock_sites();
+        let dials = crate::behaviour::starting_dials(&self.animals.defs[species as usize].dials);
+        let (pom, pn, pp) = (Field::PomC as usize, Field::PomN as usize, Field::PomP as usize);
+        let tries = count + sites.len();
+        let mut placed = 0;
+        for k in 0..tries {
+            if placed == count || sites.is_empty() {
+                break;
+            }
+            // what each slot can give at the tissue's ratios, and all of it
+            let can: Vec<f64> = (0..self.pore.f[pom].len())
+                .map(|s| {
+                    let f = &self.pore.f;
+                    f[pom][s].min(f[pn][s] / BIOMASS_N_PER_C).min(f[pp][s] / BIOMASS_P_PER_C).max(0.0)
+                })
+                .collect();
+            let dead: f64 = can.iter().sum();
+            if pay && !(tissue + reserve <= 0.5 * dead) {
+                break;
+            }
+            let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_ROCK_POLYP, 0, k as u64);
+            let foot = sites.remove((rng.next_u64() % sites.len() as u64) as usize);
+            let occ = &self.corals.occ[Layer::Rock as usize];
+            if occ.get(foot.0, foot.1) != crate::coral::FREE {
+                continue;
+            }
+            let Some(normal) = crate::coral::soft::way_out(foot.0 as i64, foot.1 as i64, occ, &self.grid, None) else {
+                continue;
+            };
+            if self.place_polyp(species, Layer::Rock, foot, normal, host, sym, reserve, dials.clone(), crate::animal::polyp::STAGE_ADULT).is_err() {
+                continue;
+            }
+            placed += 1;
+            if !pay {
+                continue;
+            }
+            for (slot, &here) in can.iter().enumerate() {
+                if here <= 0.0 {
+                    continue;
+                }
+                let share = here / dead;
+                self.pore.f[pom][slot] -= (tissue + reserve) * share;
+                self.pore.f[pn][slot] -= tissue * share * BIOMASS_N_PER_C;
+                self.pore.f[pp][slot] -= tissue * share * BIOMASS_P_PER_C;
+            }
+        }
+        if placed > 0 {
+            self.shape_changed(Layer::Rock, &[]);
+        }
+        placed
+    }
+
+    /// The rock surface cells (`rock_sites`) a polyp of the rock may be put on: those with
+    /// light above 0 under the lamp at noon, or, while the tank has no light field yet, those
+    /// in the top half of the rock.
+    fn lit_rock_sites(&self) -> Vec<(usize, usize)> {
+        let sites = self.rock_sites();
+        let fw = self.grid.w * FINE;
+        if self.light.cell.len() != fw * self.grid.h * FINE {
+            let rows: Vec<usize> = (0..self.grid.h)
+                .filter(|&y| (0..self.grid.w).any(|x| self.grid.kind(x, y) == CellKind::Rock))
+                .collect();
+            let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else { return Vec::new() };
+            let middle = (top * FINE + (bottom + 1) * FINE) / 2;
+            return sites.into_iter().filter(|&(_, y)| y < middle).collect();
+        }
+        let noon = self.equip.lamp_output(43_200, self.clock.unix_s(self.step));
+        let pool_m3 = self.volumes().pool_m3;
+        let conc = self.pool.map(|a| a / pool_m3);
+        let profile = row_profile_under(HEIGHT_FINE, &noon, &conc, &self.params, self.cfg.top_m());
+        let field = light_from_profile(&self.fine(Layer::Rock), &profile, self.params.light.scatter);
+        sites.into_iter().filter(|&(x, y)| LightField::par(&field.cell[y * fw + x]) > 0.0).collect()
+    }
+
     /// Water volumes at the current water level.
     pub fn volumes(&self) -> Volumes {
         Volumes::with_front(&self.cfg, &self.grid, &self.front, &self.params, self.volume_factor)
@@ -1603,6 +1979,7 @@ impl World {
             return Err("the front layer is not the sand bed the slice's sand gives".into());
         }
         self.corals.check([g, &self.front])?;
+        self.check_polyps()?;
         let cells = g.w * g.h;
         let n = self.n_slots();
         let blocks = n.div_ceil(BLOCK);
@@ -1730,6 +2107,9 @@ impl World {
                 self.glass_epoch += 1;
             }
             Command::RemoveCoral { id } => {
+                if self.animals.polyps.iter().any(|p| p.colony == id) {
+                    return Err(CommandError::Refused(format!("colony {id} is a polyp's tissue: remove the animal")));
+                }
                 let Some((layer, cells, elements)) = self.corals.remove([&self.grid, &self.front], id) else {
                     return Err(CommandError::Refused(format!("there is no colony {id}")));
                 };
@@ -1755,6 +2135,11 @@ impl World {
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
                 self.events.push(Event::AnimalAdded { id, step: self.step, species });
+            }
+            Command::RemoveAnimal { id } if self.animals.polyps.iter().any(|p| p.id == id) => {
+                let k = self.animals.polyps.iter().position(|p| p.id == id).expect("the polyp is there");
+                self.remove_polyp(k);
+                self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
             Command::RemoveAnimal { id } => {
                 let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
@@ -2353,8 +2738,13 @@ impl World {
         let sp = &self.corals.species[c.species as usize];
         let fine = self.fine(c.layer);
         let area = c.patch_area_m2(sp);
-        // a soft coral's polyps add tissue area to its stalks' top rows
-        let crowns = sp.soft.as_ref().map(|so| crown_areas(c, so));
+        // a soft coral's polyps add tissue area to its stalks' top rows, an anemone's tentacles
+        // to its crown cells
+        let crowns = sp
+            .soft
+            .as_ref()
+            .map(|so| crown_areas(c, so))
+            .or_else(|| sp.anemone.as_ref().map(|an| crate::coral::anemone::crown_areas(c, an)));
         let half = c.depth_m / 2.0 / self.cfg.depth_m;
         let middle = crate::config::DRAW_DEPTH[c.layer as usize];
         let span = (middle - half, middle + half);
@@ -2437,11 +2827,16 @@ impl World {
                 shapes_changed |= self.spawn_corals(sensed);
             }
         }
-        // 5d. Pieces of soft coral adrift, every step.
+        // 5d. Pieces of soft coral and polyps adrift, every step; then the polyps follow
+        // their pieces.
         if !self.corals.adrift.is_empty() {
+            let events_from = self.events.len();
             for (layer, cells) in crate::coral::drift::drift_step(self) {
                 self.shape_changed(layer, &cells);
                 shapes_changed = true;
+            }
+            if !self.animals.polyps.is_empty() {
+                self.polyps_after_drift(events_from);
             }
         }
         shapes_changed
@@ -2509,8 +2904,22 @@ impl World {
     /// breeds (`breed`); its young stand right after it in the list. The animals together
     /// breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by what
     /// each asks.
-    /// Last, on the body steps, the open water's gametes and larvae (`water_turn`).
-    pub(crate) fn animals_turn(&mut self, cache: &Cache) {
+    /// Last, on the body steps, the open water's gametes and larvae (`water_turn`). The
+    /// polyps come first: they age, are touched and decide every step, and once an hour, with
+    /// the corals' growth (`step % GROW_EVERY == 2`), they creep, tear, grow and let go
+    /// (`polyps_hour`). Returns whether a shape changed (the caller drops its cache).
+    pub(crate) fn animals_turn(&mut self, cache: &Cache) -> bool {
+        let mut shapes_changed = false;
+        if !self.animals.polyps.is_empty() {
+            for p in &mut self.animals.polyps {
+                p.age_s += DT_S;
+            }
+            self.touch_polyps();
+            self.polyps_turn(cache);
+            if self.step % GROW_EVERY == 2 {
+                shapes_changed = self.polyps_hour();
+            }
+        }
         let dt_s = COR_EVERY as f64 * DT_S;
         let o2_share = if self.step % COR_EVERY == 2 { self.open_water_o2_share(dt_s) } else { 1.0 };
         self.swarm_turn(cache, o2_share);
@@ -2521,6 +2930,487 @@ impl World {
         if self.step % COR_EVERY == 2 {
             self.water_turn(cache.vol.pool_m3, o2_share);
         }
+        shapes_changed
+    }
+
+    /// The larger animals touch the anemones they stand beside (design section 4, the owner
+    /// 2026-12-13: an amphipod, a trochus, later a crab; copepods are prey, not a touch). Every
+    /// animal of `list` and `foragers` whose species `touches_anemones`, standing in a coral
+    /// layer (on the rock's front face counts as the front layer, as in `catch_animals`; the
+    /// back layer holds no corals), touches every living anemone colony with a cell in the
+    /// 3 × 3 fine cells around its own: `touch = 1` on all that colony's cells (an anemone
+    /// closes as a whole). No tissue is lost. Every step, before the polyps decide.
+    fn touch_polyps(&mut self) {
+        use crate::animal::{Animal, Layer3};
+        // the anemones' living cells, by layer and fine cell: the colony's index
+        let mut cells: std::collections::HashMap<(usize, usize, usize), usize> = Default::default();
+        for (i, c) in self.corals.colonies.iter().enumerate() {
+            if c.alive && self.corals.is_anemone(c) {
+                for k in &c.cells {
+                    cells.insert((c.layer as usize, k.x as usize, k.y as usize), i);
+                }
+            }
+        }
+        if cells.is_empty() {
+            return;
+        }
+        let defs = &self.animals.defs;
+        let touches = |a: &Animal| defs.get(a.species as usize).is_some_and(|d| d.touches_anemones);
+        let animals = self.animals.list.iter().chain(self.animals.foragers.iter().map(|f| &f.a)).filter(|a| touches(a));
+        let mut touched: std::collections::BTreeSet<usize> = Default::default();
+        for a in animals {
+            let layer = match (a.on_face, a.layer) {
+                (true, _) | (false, Layer3::Front) => Layer::Front,
+                (false, Layer3::Rock) => Layer::Rock,
+                (false, Layer3::Back) => continue,
+            };
+            let (fx, fy) = crate::animal::senses::fine_cell(self, a.x, a.y);
+            for y in fy.saturating_sub(1)..=fy + 1 {
+                for x in fx.saturating_sub(1)..=fx + 1 {
+                    if let Some(&i) = cells.get(&(layer as usize, x, y)) {
+                        touched.insert(i);
+                    }
+                }
+            }
+        }
+        for i in touched {
+            for k in &mut self.corals.colonies[i].cells {
+                k.touch = 1.0;
+            }
+        }
+    }
+
+    /// The polyps' rule, every step (author's call, plan Task 4: so that a touch closes a polyp
+    /// within a step): each polyp on the rock senses (`polyp_senses`, its colony's light and
+    /// reach from the step's `cache` while they fit its cells), decides
+    /// (`animal::polyp::decide`) and writes its outputs into its state and its colony's
+    /// `CoralBehaviour::Polyp`, which the corals' step applies to all its cells from the next
+    /// step on. A polyp touched in this step (a touch of 1 on its cells) counts its time since
+    /// the touch from 0. A creeping polyp is held partly closed (`polyp::while_creeping`).
+    fn polyps_turn(&mut self, cache: &Cache) {
+        use crate::coral::controller::CoralBehaviour;
+        for i in 0..self.animals.polyps.len() {
+            let Some(ci) = self.polyp_colony_index(i) else { continue };
+            let cells = self.corals.colonies[ci].cells.len();
+            let fresh;
+            let light: &[[f32; N_BANDS]] = match cache.face_light.get(ci) {
+                Some(l) if l.len() == cells => l,
+                _ => {
+                    fresh = self.face_light(ci);
+                    &fresh
+                }
+            };
+            let in_reach = match cache.foreign.get(ci) {
+                Some(f) if f.len() == cells => f.iter().any(|v| *v > 0.0),
+                _ => self.corals.reaches_another(ci),
+            };
+            let senses = self.polyp_senses_with(ci, light, in_reach);
+            let body = &self.corals.species[self.corals.colonies[ci].species as usize].body;
+            let p = &self.animals.polyps[i];
+            let mut out = crate::animal::polyp::decide(&senses, &p.dials, body, self.params.coral.touch_close_at as f32);
+            if p.state.creep_left > 0.0 {
+                out = crate::animal::polyp::while_creeping(out, &p.dials);
+            }
+            let p = &mut self.animals.polyps[i];
+            p.state.out = out;
+            p.state.since_touch_s = if senses.touch >= 1.0 { 0.0 } else { p.state.since_touch_s + DT_S };
+            self.corals.colonies[ci].behaviour = CoralBehaviour::Polyp(out);
+        }
+    }
+
+    /// The polyps' hour (design sections 4 and 5; the owner's answers of 2026-12-18), once an
+    /// hour with the corals' growth, in the polyps' order, each from the world as the polyps
+    /// before it left it. Each polyp on the rock, with its colony living:
+    ///
+    /// 1. lets go of the rock with its tissue's `let_go_per_day` over the day's hours
+    ///    (`coral::drift::lets_go`) and then does nothing else this hour; it lets go after the
+    ///    others' turns (`coral::drift::let_go_whole`) and is marked adrift;
+    /// 2. if it is not creeping, starts a move with the chance `polyp::move_chance_per_h`
+    ///    (one draw keyed by `SALT_POLYP_MOVE`, the step and its id): `move_cells` to go, away
+    ///    from the light (`creep_direction`); a creeping polyp's foot advances up to
+    ///    `creep_cells_per_h` cells along the rock (`creep`);
+    /// 3. if it is an adult (owner, 2026-12-19), tears a piece off its foot with the chance
+    ///    `polyp::tear_chance_per_h` (one draw keyed by `SALT_POLYP_TEAR`), whether or not it
+    ///    moves (`tear`);
+    /// 4. grows: its body is rebuilt from its foot when its tissue fills another number of
+    ///    cells (`coral::anemone::cells_for`, `reshape`);
+    /// 5. comes of age: a piece gets its tentacles (young) at `young_at_days` of age, by age
+    ///    and not by growth (owner, 2026-12-18; Clayton 1985, Mar. Ecol. Prog. Ser. 21:75: a
+    ///    lacerate became a juvenile in 7.07 days without gaining weight); a young polyp is an
+    ///    adult once its tissue holds `adult_at_c`. A stage is never lost.
+    ///
+    /// Pieces torn in the hour wait for the next. Returns whether a shape changed.
+    pub(crate) fn polyps_hour(&mut self) -> bool {
+        use crate::animal::polyp::{STAGE_ADULT, STAGE_PIECE, STAGE_YOUNG, move_cells, move_chance_per_h, tear_chance_per_h};
+        let (seed, step) = (self.cfg.seed, self.step);
+        // the living colonies by id, once for the hour (pieces torn in it are added at the end)
+        let index: std::collections::HashMap<u32, usize> =
+            self.corals.colonies.iter().enumerate().filter(|(_, c)| c.alive).map(|(i, c)| (c.id, i)).collect();
+        let mut changed = false;
+        let mut letting_go = Vec::new();
+        for i in 0..self.animals.polyps.len() {
+            let p = &self.animals.polyps[i];
+            if p.adrift {
+                continue;
+            }
+            let Some(&ci) = index.get(&p.colony) else { continue };
+            let csp = self.corals.colonies[ci].species as usize;
+            let Some(an) = self.corals.species[csp].anemone.clone() else { continue };
+            let (pid, colony_id) = (p.id, p.colony);
+            if crate::coral::drift::lets_go(an.let_go_per_day, seed, colony_id, step) {
+                letting_go.push(i);
+                continue;
+            }
+            let light = self.face_light(ci);
+            let senses = self.polyp_senses_with(ci, &light, false);
+            // 2. moving
+            let mut rng = crate::rng::Rng::new(seed ^ SALT_POLYP_MOVE, step, pid);
+            let p = &self.animals.polyps[i];
+            if p.state.creep_left <= 0.0 && rng.unit() < move_chance_per_h(&senses, &p.dials, &an) {
+                let dir = self.creep_direction(i, &an, &mut rng);
+                let p = &mut self.animals.polyps[i];
+                (p.state.creep_dir, p.state.creep_left) = (dir, move_cells(senses.hunger, &an));
+            }
+            let mut left = None;
+            if self.animals.polyps[i].state.creep_left > 0.0 {
+                let (moved, from) = self.creep(i, ci, &an);
+                changed |= moved;
+                left = from;
+            }
+            // 3. tearing: adults only (owner, 2026-12-19: the 1.63 lacerates a week of Bedgood et
+            // al. 2020 were measured on adult anemones; pieces and young polyps do not tear, so a
+            // piece never splits into ever smaller pieces). The draw stays keyed by the polyp.
+            let p = &self.animals.polyps[i];
+            let draw = crate::rng::Rng::new(seed ^ SALT_POLYP_TEAR, step, pid).unit();
+            if p.stage == STAGE_ADULT && draw < tear_chance_per_h(senses.hunger, &p.dials, &an) {
+                changed |= self.tear(i, ci, left, &an);
+            }
+            // 4. growing
+            let p = &self.animals.polyps[i];
+            let (foot, normal) = ((p.foot.0 as usize, p.foot.1 as usize), p.normal);
+            let c = &self.corals.colonies[ci];
+            if crate::coral::anemone::cells_for(c.tissue_c(), &self.corals.species[csp]) != c.cells.len() {
+                let (freed, taken) = crate::coral::anemone::reshape(&mut self.corals, ci, [&self.grid, &self.front], foot, normal);
+                changed |= !freed.is_empty() || !taken.is_empty();
+            }
+            // 5. the stages
+            let tissue = self.corals.colonies[ci].tissue_c();
+            let p = &mut self.animals.polyps[i];
+            if p.stage == STAGE_PIECE && p.age_s >= an.young_at_days * 86_400.0 {
+                p.stage = STAGE_YOUNG;
+            }
+            if p.stage == STAGE_YOUNG && tissue >= an.adult_at_c {
+                p.stage = STAGE_ADULT;
+            }
+        }
+        // 1. letting go, last: it takes a colony out of the list
+        for i in letting_go {
+            let colony_id = self.animals.polyps[i].colony;
+            let Some(ci) = self.corals.colonies.iter().position(|c| c.id == colony_id && c.alive) else { continue };
+            let grids = [&self.grid, &self.front];
+            if let Some((piece, _, _)) = crate::coral::drift::let_go_whole(&mut self.corals, ci, grids, step) {
+                let p = &mut self.animals.polyps[i];
+                p.adrift = true;
+                p.state.creep_left = 0.0;
+                self.events.push(Event::PieceLetGo { parent: colony_id, piece, step });
+                changed = true;
+            }
+        }
+        if changed {
+            self.shape_changed(Layer::Rock, &[]);
+        }
+        changed
+    }
+
+    /// The light (PAR, µmol photons per m² per s) on the crown of a polyp whose foot would be
+    /// `foot` of `layer`, standing out along `normal` (`coral::anemone::crown_spot`), as its
+    /// cells get it (`face_light`).
+    pub(crate) fn crown_light(&self, layer: Layer, foot: (usize, usize), normal: f32, an: &crate::coral::species::Anemone) -> f64 {
+        let fine = self.fine(layer);
+        let (x, y) = crate::coral::anemone::crown_spot(&fine, foot, normal, an);
+        let light = match layer {
+            Layer::Rock => self.light.at_face(&fine, &self.light_profile, x, y, &self.params),
+            Layer::Front => self.held_on_face(x, y, self.light_front.at_face(&fine, &self.light_profile, x, y, &self.params)),
+        };
+        LightField::par(&light)
+    }
+
+    /// The layer's grid and, for the front layer, the rock layer's grid behind it, as the
+    /// corals' feet use them (`coral::soft::feet_along_surface`, `way_out`).
+    fn grids_of(&self, layer: Layer) -> (&Grid, Option<&Grid>) {
+        match layer {
+            Layer::Rock => (&self.grid, None),
+            Layer::Front => (&self.front, Some(&self.grid)),
+        }
+    }
+
+    /// Which way polyp `i` sets out on a move: away from the light along the rock (negative
+    /// phototaxis; design section 4, Sci. Rep. 2023, PMC10587101), towards the free foot beside
+    /// its own (`feet_along_surface`, one cell) under the least crown light (`crown_light`; the
+    /// first among equals), if that is less than on its own crown; else a random direction
+    /// from `rng`. Radians, 0 up and positive to the right.
+    fn creep_direction(&self, i: usize, an: &crate::coral::species::Anemone, rng: &mut crate::rng::Rng) -> f32 {
+        let p = &self.animals.polyps[i];
+        let (layer, foot) = (p.layer, (p.foot.0 as usize, p.foot.1 as usize));
+        let (grid, behind) = self.grids_of(layer);
+        let own = self.crown_light(layer, foot, p.normal, an);
+        let feet = crate::coral::soft::feet_along_surface(&self.corals.occ[layer as usize], grid, behind, foot, 1);
+        let mut best: Option<((usize, usize), f64)> = None;
+        for (cell, angle, _) in feet {
+            let l = self.crown_light(layer, cell, angle, an);
+            if best.is_none_or(|(_, b)| l < b) {
+                best = Some((cell, l));
+            }
+        }
+        match best {
+            Some((cell, l)) if l < own => direction(foot, cell),
+            _ => ((rng.unit() * 2.0 - 1.0) * std::f64::consts::PI) as f32,
+        }
+    }
+
+    /// One hour of polyp `i`'s creep (its colony is `ci`): its foot steps up to
+    /// `creep_cells_per_h` cells (the creep's cells still to go, rounded) along the rock
+    /// surface (`feet_along_surface`, one cell a step), each step to the free foot most nearly
+    /// ahead (`creep_dir`, which then turns to the step taken, so the creep follows the rock
+    /// round corners), and its body is rebuilt there (`coral::anemone::reshape`), standing out
+    /// along that foot's way out. Its tissue and reserve do not change. A step with no foot
+    /// ahead, or onto a foot where its body would have fewer cells than it has (a coral or a
+    /// polyp in the way), is blocked, and the creep ends. Returns whether it moved and the
+    /// cell its foot left last.
+    fn creep(&mut self, i: usize, ci: usize, an: &crate::coral::species::Anemone) -> (bool, Option<(usize, usize)>) {
+        let p = &self.animals.polyps[i];
+        let layer = p.layer;
+        let (mut foot, mut normal, mut dir) = ((p.foot.0 as usize, p.foot.1 as usize), p.normal, p.state.creep_dir);
+        let this_hour = p.state.creep_left.min(an.creep_cells_per_h as f32);
+        let mut left = None;
+        let mut blocked = false;
+        for _ in 0..this_hour.round() as usize {
+            let (grid, behind) = self.grids_of(layer);
+            let occ = &self.corals.occ[layer as usize];
+            let (dx, dy) = (dir.sin(), -dir.cos());
+            let mut ahead: Option<(f32, (usize, usize), f32)> = None;
+            for (cell, angle, _) in crate::coral::soft::feet_along_surface(occ, grid, behind, foot, 1) {
+                let (ex, ey) = (cell.0 as f32 - foot.0 as f32, cell.1 as f32 - foot.1 as f32);
+                let dot = (ex * dx + ey * dy) / (ex * ex + ey * ey).sqrt();
+                if dot > 1e-3 && ahead.is_none_or(|(best, _, _)| dot > best) {
+                    ahead = Some((dot, cell, angle));
+                }
+            }
+            let Some((_, cell, angle)) = ahead else {
+                blocked = true;
+                break;
+            };
+            let c = &self.corals.colonies[ci];
+            let want = crate::coral::anemone::cells_for(c.tissue_c(), &self.corals.species[c.species as usize]);
+            let own: std::collections::HashSet<(usize, usize)> = c.cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+            let fine = Fine { grid, occ };
+            let fits = crate::coral::anemone::body_cells(&fine, occ, cell, angle, want, &own, an).len();
+            if fits < want.min(c.cells.len()) {
+                blocked = true;
+                break;
+            }
+            crate::coral::anemone::reshape(&mut self.corals, ci, [&self.grid, &self.front], cell, angle);
+            left = Some(foot);
+            dir = direction(foot, cell);
+            (foot, normal) = (cell, angle);
+        }
+        let p = &mut self.animals.polyps[i];
+        p.foot = (foot.0 as u16, foot.1 as u16);
+        p.normal = normal;
+        p.state.creep_dir = dir;
+        let to_go = p.state.creep_left - this_hour;
+        p.state.creep_left = if blocked || to_go < 1e-6 { 0.0 } else { to_go };
+        (left.is_some(), left)
+    }
+
+    /// Polyp `i` (its colony `ci`) tears a piece off its foot (pedal laceration): a new polyp
+    /// in the piece stage (`STAGE_PIECE`) with `piece_share` of the parent's host tissue,
+    /// symbionts and reserve, taken from each of its cells in proportion, and the parent's
+    /// dials mutated (`Dials::mutated`, `animal.mutation_sigma`; one draw keyed by
+    /// `SALT_POLYP_DIALS`). It is left at `left`, the cell the creeping foot left this hour,
+    /// if that is given, else at the first free rock-surface cell beside the foot
+    /// (`feet_along_surface`, one cell): the edge of the pedal disc (Bedgood et al. 2020). If
+    /// the cell cannot hold it, nothing is torn. Matter only moves. Returns whether it tore.
+    fn tear(&mut self, i: usize, ci: usize, left: Option<(usize, usize)>, an: &crate::coral::species::Anemone) -> bool {
+        use crate::animal::polyp::STAGE_PIECE;
+        let p = &self.animals.polyps[i];
+        let (layer, foot, pid, species) = (p.layer, (p.foot.0 as usize, p.foot.1 as usize), p.id, p.species);
+        let (grid, behind) = self.grids_of(layer);
+        let occ = &self.corals.occ[layer as usize];
+        let spot = match left {
+            Some(at) if occ.get(at.0, at.1) == crate::coral::FREE => {
+                crate::coral::soft::way_out(at.0 as i64, at.1 as i64, occ, grid, behind).map(|angle| (at, angle))
+            }
+            Some(_) => None,
+            None => crate::coral::soft::feet_along_surface(occ, grid, behind, foot, 1).first().map(|&(cell, angle, _)| (cell, angle)),
+        };
+        let Some((at, normal)) = spot else { return false };
+        let share = an.piece_share;
+        let c = &self.corals.colonies[ci];
+        let (parent_colony, host, sym, reserve) = (
+            c.id,
+            c.cells.iter().map(|k| k.host_c * share).sum::<f64>(),
+            c.cells.iter().map(|k| k.sym_c * share).sum::<f64>(),
+            c.reserve_c * share,
+        );
+        let sigma = self.params.animal.mutation_sigma as f32;
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_POLYP_DIALS, self.step, pid);
+        let dials = p.dials.mutated(&self.animals.defs[species as usize].dials, &mut rng, sigma);
+        let Ok(piece) = self.place_polyp(species, layer, at, normal, host, sym, reserve, dials, STAGE_PIECE) else {
+            return false;
+        };
+        // the matter moves from the parent; nothing is made
+        let c = &mut self.corals.colonies[ci];
+        for k in &mut c.cells {
+            k.host_c -= k.host_c * share;
+            k.sym_c -= k.sym_c * share;
+        }
+        c.reserve_c -= reserve;
+        if let Some(made) = self.corals.colonies.last_mut() {
+            made.parent = Some(parent_colony);
+        }
+        let real = u64::from(self.animals.defs[species as usize].represents);
+        self.animals.today.born += real;
+        self.animals.species_today_mut(species).born += real;
+        self.events.push(Event::PolypTorn { parent: pid, piece, step: self.step });
+        true
+    }
+
+    /// After the corals' body step: every polyp on the rock whose colony died in it (or is no
+    /// more) is removed. Its matter already left as a dead colony's does (`coral_step`).
+    fn polyps_after_corals(&mut self) {
+        if self.animals.polyps.is_empty() {
+            return;
+        }
+        let living: std::collections::HashSet<u32> = self.corals.colonies.iter().filter(|c| c.alive).map(|c| c.id).collect();
+        let mut died = Vec::new();
+        self.animals.polyps.retain(|p| {
+            let stays = p.adrift || living.contains(&p.colony);
+            if !stays {
+                died.push((p.id, p.species));
+            }
+            stays
+        });
+        for (id, species) in died {
+            let real = self.animals.defs.get(species as usize).map_or(1, |d| u64::from(d.represents));
+            self.animals.today.died += real;
+            self.animals.species_today_mut(species).died += real;
+            self.events.push(Event::PolypDied { id, step: self.step });
+        }
+    }
+
+    /// After the pieces adrift moved (`coral::drift::drift_step`): every polyp adrift whose
+    /// piece settled stands on its colony's foot again (its first cell, the rock's way out
+    /// there its normal); one whose piece is no more (neither a colony nor a piece of its id)
+    /// is removed: it left through the overflow (counted as exported) or died adrift (counted
+    /// as died, `Event::PolypDied`), as the piece's `Event::PieceLost` since `events_from` says.
+    fn polyps_after_drift(&mut self, events_from: usize) {
+        let mut gone = Vec::new();
+        for i in 0..self.animals.polyps.len() {
+            let p = &self.animals.polyps[i];
+            if !p.adrift {
+                continue;
+            }
+            if let Some(c) = self.corals.colonies.iter().find(|c| c.id == p.colony && c.alive)
+                && let Some(foot) = c.cells.first()
+            {
+                let (layer, foot) = (c.layer, (foot.x as usize, foot.y as usize));
+                let (grid, behind) = self.grids_of(layer);
+                let normal = crate::coral::soft::way_out(foot.0 as i64, foot.1 as i64, &self.corals.occ[layer as usize], grid, behind)
+                    .unwrap_or(0.0);
+                let p = &mut self.animals.polyps[i];
+                (p.adrift, p.layer, p.foot, p.normal) = (false, layer, (foot.0 as u16, foot.1 as u16), normal);
+                p.state.creep_left = 0.0;
+            } else if !self.corals.adrift.iter().any(|q| q.id == p.colony) {
+                gone.push(i);
+            }
+        }
+        for i in gone.into_iter().rev() {
+            let p = self.animals.polyps.remove(i);
+            let real = self.animals.defs.get(p.species as usize).map_or(1, |d| u64::from(d.represents));
+            let overflow = self.events[events_from..].iter().any(|e| {
+                matches!(e, Event::PieceLost { id, how: crate::dynamics::Lost::Overflow, .. } if *id == p.colony)
+            });
+            if overflow {
+                self.animals.today.exported += real;
+                self.animals.species_today_mut(p.species).exported += real;
+            } else {
+                self.animals.today.died += real;
+                self.animals.species_today_mut(p.species).died += real;
+                self.events.push(Event::PolypDied { id: p.id, step: self.step });
+            }
+        }
+    }
+
+    /// `Command::RemoveAnimal` for polyp `k` (an index into `animals.polyps`; design section
+    /// 5): its colony is taken out (`Corals::remove`), or its piece if it is adrift, and all it
+    /// held is booked as exported. Then, with its tissue's `regrow_chance` (one draw keyed by
+    /// `SALT_POLYP_REGROW`, the step and its id), and only for a polyp on the rock whose foot
+    /// is still a free cell on the rock, a piece of its foot stays (keepers: "Even a tiny speck
+    /// that you might miss will likely survive and recover", TFH, read 2026-12-18):
+    /// `piece_share` of its host, symbionts and reserve, which are not exported, as a new polyp
+    /// in the piece stage with its dials mutated (`Dials::mutated`, a draw keyed by
+    /// `SALT_POLYP_REGROW_DIALS`). A piece that cannot stand is exported with the rest.
+    fn remove_polyp(&mut self, k: usize) {
+        use crate::animal::polyp::STAGE_PIECE;
+        let p = self.animals.polyps.remove(k);
+        if p.adrift {
+            if let Some(j) = self.corals.adrift.iter().position(|q| q.id == p.colony) {
+                let piece = self.corals.adrift.remove(j);
+                self.ledger.exported.add(piece.elements());
+            }
+            return;
+        }
+        let Some(ci) = self.corals.colonies.iter().position(|c| c.id == p.colony) else { return };
+        let an = self.corals.species[self.corals.colonies[ci].species as usize].anemone.clone();
+        let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_POLYP_REGROW, self.step, p.id).unit();
+        let regrows = an.as_ref().is_some_and(|an| draw < an.regrow_chance);
+        let mut kept = (0.0, 0.0, 0.0);
+        if let (true, Some(an)) = (regrows, &an) {
+            let share = an.piece_share;
+            let c = &mut self.corals.colonies[ci];
+            kept = (
+                c.cells.iter().map(|k| k.host_c * share).sum::<f64>(),
+                c.cells.iter().map(|k| k.sym_c * share).sum::<f64>(),
+                c.reserve_c * share,
+            );
+            for cell in &mut c.cells {
+                cell.host_c -= cell.host_c * share;
+                cell.sym_c -= cell.sym_c * share;
+            }
+            c.reserve_c -= kept.2;
+        }
+        let (layer, cells, elements) = self.corals.remove([&self.grid, &self.front], p.colony).expect("the colony is there");
+        self.ledger.exported.add(elements);
+        if !regrows {
+            self.shape_changed(layer, &cells);
+            return;
+        }
+        let foot = (p.foot.0 as usize, p.foot.1 as usize);
+        let (grid, behind) = self.grids_of(layer);
+        let occ = &self.corals.occ[layer as usize];
+        let normal = (occ.get(foot.0, foot.1) == crate::coral::FREE)
+            .then(|| crate::coral::soft::way_out(foot.0 as i64, foot.1 as i64, occ, grid, behind))
+            .flatten();
+        let (host, sym, reserve) = kept;
+        // its dials inherited with mutation, as a torn piece's (design section 4)
+        let sigma = self.params.animal.mutation_sigma as f32;
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_POLYP_REGROW_DIALS, self.step, p.id);
+        let dials = p.dials.mutated(&self.animals.defs[p.species as usize].dials, &mut rng, sigma);
+        let made = normal.and_then(|n| self.place_polyp(p.species, layer, foot, n, host, sym, reserve, dials, STAGE_PIECE).ok());
+        match made {
+            Some(_) => {
+                if let Some(c) = self.corals.colonies.last_mut() {
+                    c.parent = Some(p.colony);
+                }
+            }
+            None => {
+                let mut e = crate::inventory::biomass_elements().scaled(host + sym);
+                e.add(Elements { c: 1.0, o: 1.0, ..Elements::default() }.scaled(reserve));
+                self.ledger.exported.add(e);
+            }
+        }
+        self.shape_changed(layer, &cells);
     }
 
     /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`):
@@ -3012,7 +3902,8 @@ impl World {
         for i in 0..self.corals.colonies.len().min(sensed.exprs.len()) {
             let c = &self.corals.colonies[i];
             let sp = &self.corals.species[c.species as usize];
-            if sp.stony.is_none() || !c.alive {
+            // (an anemone's polyp breeds by its own rule, not as a coral)
+            if sp.stony.is_none() || sp.plan == crate::coral::BodyPlan::Anemone || !c.alive {
                 continue;
             }
             let areas: Vec<f64> = sensed.envs[i].iter().map(|e| e.area_m2).collect();
@@ -3103,7 +3994,7 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
         self.light_turn(&mut cache, pool_m3);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
-        self.animals_turn(&cache);
+        let shapes_changed = self.animals_turn(&cache) | shapes_changed;
         let mut cache = Some(cache);
         // (the skeleton's turn comes whether or not a shape changed in this step, as in `step`)
         let to_rock = self.step % STEPS_PER_DAY == FLOW_AT && self.skeleton_to_rock();
@@ -3159,7 +4050,7 @@ impl World {
         let foreign = self.corals.foreign();
         let inputs = crate::coral::brain::colony_inputs(c, &envs, food, &foreign[colony]);
         let def = &self.corals.species[c.species as usize];
-        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs);
+        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs, self.params.coral.touch_close_at as f32);
         c.cells
             .iter()
             .enumerate()
@@ -3445,6 +4336,8 @@ impl World {
         for (layer, cells) in &freed {
             self.shape_changed(*layer, cells);
         }
+        // a polyp whose colony died goes with it
+        self.polyps_after_corals();
         !freed.is_empty()
     }
 
@@ -3648,11 +4541,15 @@ impl World {
     /// Once an hour, in colony order: every living stony colony tries its tips
     /// (`coral::skeleton::grow`) and every living soft colony fits its stalks to its tissue
     /// (`coral::soft::reshape`); a stalk that starts far from its colony leaves it
-    /// (`coral::breed::split`). Colonies added in the turn wait for the next. Returns whether
-    /// any shape changed.
+    /// (`coral::breed::split`). Colonies added in the turn wait for the next; anemones' colonies
+    /// are left to their polyps. Returns whether any shape changed.
     pub(crate) fn grow_corals(&mut self) -> bool {
         let mut changed = false;
         for i in 0..self.corals.colonies.len() {
+            // an anemone's body follows its polyp (`coral::anemone::reshape`), not this
+            if self.corals.is_anemone(&self.corals.colonies[i]) {
+                continue;
+            }
             let room = self.params.coral.max_patches.saturating_sub(self.corals.n_patches());
             let layer = self.corals.colonies[i].layer;
             let (grid, behind, light) = match layer {
@@ -4448,7 +5345,7 @@ impl World {
         // 5a to 5c. The corals.
         let shapes_changed = self.corals_turn(&cache, pool_m3, None);
         // 5e. The animals.
-        self.animals_turn(&cache);
+        let shapes_changed = self.animals_turn(&cache) | shapes_changed;
 
         // 6. Settling, release and the slow creep of films.
         attach_detach_with(&mut self.reg, &attach_pool, &cache.attach_slot, &cache.surface, &cache.vol, &self.params);
@@ -4514,6 +5411,24 @@ impl World {
         }
     }
 }
+
+/// The direction from fine cell `from` to fine cell `to`, radians (0 up, positive to the
+/// right, as `Stalk::angle`).
+fn direction(from: (usize, usize), to: (usize, usize)) -> f32 {
+    let (dx, dy) = (to.0 as f32 - from.0 as f32, to.1 as f32 - from.1 as f32);
+    dx.atan2(-dy)
+}
+
+/// The draws of the polyps' hour (`World::polyps_hour`): whether a polyp starts a move and
+/// where to, whether it tears a piece off its foot, the piece's inherited dials, and whether a
+/// removed polyp leaves a piece that regrows (`World::remove_polyp`).
+const SALT_POLYP_MOVE: u64 = 0xA43A_0001;
+const SALT_POLYP_TEAR: u64 = 0xA43A_0002;
+const SALT_POLYP_DIALS: u64 = 0xA43A_0003;
+const SALT_POLYP_REGROW: u64 = 0xA43A_0004;
+const SALT_POLYP_REGROW_DIALS: u64 = 0xA43A_0005;
+/// The draws of where live rock puts its polyps (`World::seed_rock_polyps`).
+const SALT_ROCK_POLYP: u64 = 0xA43A_0006;
 
 /// The slots a new tank's copepods are seeded into: the rock layer's rock outline slots, or
 /// where it has none its sand outline slots, or none.
@@ -5094,7 +6009,7 @@ mod tests {
     fn a_new_world_has_every_species_and_no_colony() {
         let w = new_world(2);
         let names: Vec<&str> = w.corals.species.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis"]);
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis", "exaiptasia_diaphana"]);
         assert!(w.corals.colonies.is_empty());
         assert_eq!(w.corals.next_id, 1);
         for (occ, grid) in w.corals.occ.iter().zip([&w.grid, &w.front]) {
@@ -5596,12 +6511,12 @@ mod tests {
 
     #[test]
     fn a_new_tank_seeds_copepods_into_pools() {
-        // without amphipods: with them the three species ask more than half of this small
-        // tank's dead material, and a second seeding of what is left would be cut further
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 8 };
         let mut params = Params::default_params();
         params.animal.amphipods_per_l_rock = 0.0;
-        let w = World::create(cfg, params, 0).unwrap();
+        // (without the rock's polyps, which are put in after the copepods and take cells of the
+        // rock's surface they are seeded on)
+        let w = World::create_without_rock_polyps(cfg, params, 0).unwrap();
         assert!(w.animals.list.iter().all(|a| a.species != 0), "none outside at the start");
         let want = w.params.animal.copepods_per_l_rock * w.rock_litres();
         assert!((w.animals.heads_of(0) - want).abs() <= 1.0, "{} against {want}", w.animals.heads_of(0));
@@ -5610,10 +6525,11 @@ mod tests {
         let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>();
         let c: f64 = w.animals.pools.iter().map(|p| p.carbon()).sum();
         let mut again = bare.clone();
-        // seeding a tank without copepods takes their carbon from the rock's dead material
+        // a new tank's copepods come on top of the rock's dead material
+        assert!(c > 0.0);
         let before = pom(&again);
         again.seed_swarms();
-        assert!((before - pom(&again) - c).abs() <= 1e-9 * c);
+        assert_eq!(pom(&again), before);
         assert!(again.animals.pools == w.animals.pools);
     }
 
@@ -5641,11 +6557,11 @@ mod tests {
     }
 
     #[test]
-    fn seeding_pays_every_swarm_from_dead_material() {
+    fn a_new_tank_seeds_every_swarm_on_top_of_dead_material() {
         let mut w = unseeded_small(8);
-        let before = w.inventory();
+        let pore = w.pore.f.clone();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+        assert!(w.pore.f == pore, "the pores keep their dead material");
         let litres = w.rock_litres();
         let (tisbe, worm) = (0u16, w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16);
         let copepods = w.params.animal.copepods_per_l_rock * litres;
@@ -5662,13 +6578,10 @@ mod tests {
     #[test]
     fn seeding_puts_amphipods_on_rock_surfaces() {
         let mut w = unseeded_small(8);
-        let before = w.inventory();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
         let litres = w.rock_litres();
         let amp = w.animals.defs.iter().position(|d| d.name == "elasmopus").unwrap() as u16;
-        let cut = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
-        let want = w.params.animal.amphipods_per_l_rock * litres * cut;
+        let want = w.params.animal.amphipods_per_l_rock * litres;
         assert!(want > 0.0);
         assert!((w.animals.heads_of(amp) - want).abs() <= 1e-9 * want, "{} against {want}", w.animals.heads_of(amp));
         let pools: Vec<_> = w.animals.pools.iter().filter(|p| p.species == amp).collect();
@@ -5685,49 +6598,23 @@ mod tests {
     }
 
     #[test]
-    fn seeding_with_amphipods_cuts_all_species_alike_when_short() {
+    fn a_new_tank_seeds_in_full_on_rock_without_dead_material() {
         let mut w = unseeded_small(8);
         for f in [Field::PomC, Field::PomN, Field::PomP] {
             for v in &mut w.pore.f[f as usize] {
                 *v *= 1e-7;
             }
         }
-        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
-        let (dead, before) = (pom(&w), w.inventory());
+        let pore = w.pore.f.clone();
         w.seed_swarms();
-        assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
         let litres = w.rock_litres();
-        let id = |n: &str| w.animals.defs.iter().position(|d| d.name == n).unwrap() as u16;
         let a = &w.params.animal;
-        let share = |sp: u16, per_l: f64| w.animals.heads_of(sp) / (per_l * litres);
-        let copepods = share(0, a.copepods_per_l_rock);
-        let worms = share(id("capitella"), a.worms_per_l_rock);
-        let amphipods = share(id("elasmopus"), a.amphipods_per_l_rock);
-        assert!(copepods < 1.0, "cut: {copepods}");
-        for s in [worms, amphipods] {
-            assert!((s - copepods).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {s}");
+        for (name, per_l) in [("tisbe", a.copepods_per_l_rock), ("capitella", a.worms_per_l_rock), ("elasmopus", a.amphipods_per_l_rock)] {
+            let sp = w.animals.defs.iter().position(|d| d.name == name).unwrap() as u16;
+            let want = per_l * litres;
+            assert!((w.animals.heads_of(sp) - want).abs() <= 1e-9 * want, "{name}: {} against {want}", w.animals.heads_of(sp));
         }
-        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
-    }
-
-    #[test]
-    fn seeding_scales_all_species_alike_when_dead_material_is_short() {
-        let mut w = unseeded_small(8);
-        for f in [Field::PomC, Field::PomN, Field::PomP] {
-            for v in &mut w.pore.f[f as usize] {
-                *v *= 1e-7;
-            }
-        }
-        let pom = |w: &World| w.pore.f[Field::PomC as usize].iter().map(|v| v.max(0.0)).sum::<f64>();
-        let dead = pom(&w);
-        w.seed_swarms();
-        let litres = w.rock_litres();
-        let worm = w.animals.defs.iter().position(|d| d.name == "capitella").unwrap() as u16;
-        let copepods = w.animals.heads_of(0) / (w.params.animal.copepods_per_l_rock * litres);
-        let worms = w.animals.heads_of(worm) / (w.params.animal.worms_per_l_rock * litres);
-        assert!(copepods < 1.0, "the copepods are cut: {copepods}");
-        assert!((copepods - worms).abs() <= 1e-9 * copepods, "the same share of each: {copepods} and {worms}");
-        assert!((pom(&w) - 0.5 * dead).abs() <= 1e-9 * dead, "half the dead material is left");
+        assert!(w.pore.f == pore, "the pores keep their dead material");
     }
 
     #[test]
@@ -6080,6 +6967,918 @@ mod tests {
         (sp, defs[sp].forager.as_ref().unwrap().rock_chance)
     }
 
+    use crate::animal::species::AnimalPlan;
+    use crate::coral::controller::CoralBehaviour;
+    use crate::coral::{FREE, SOFT};
+
+    /// The polyp species of the built-in animals, its tissue's species index and its
+    /// `[anemone]` numbers.
+    fn aiptasia(w: &World) -> (u16, usize, crate::coral::species::Anemone) {
+        let sp = w.animals.defs.iter().position(|d| d.plan == AnimalPlan::Polyp).unwrap() as u16;
+        let tissue = w.animals.defs[sp as usize].tissue.clone().unwrap();
+        let csp = w.corals.species.iter().position(|d| d.name == tissue).unwrap();
+        (sp, csp, w.corals.species[csp].anemone.clone().unwrap())
+    }
+
+    /// A fine cell of the rock layer on top of rock with free water above for a whole adult
+    /// polyp (foot, column and crown).
+    fn rock_top(w: &World) -> (usize, usize) {
+        let fine = w.fine(Layer::Rock);
+        w.rock_sites()
+            .into_iter()
+            .find(|&(x, y)| {
+                x >= 3 && x + 3 < fine.occ.w && y > 10 && fine.is_rock(x, y + 1)
+                    && (0..9).all(|k| (x - 2..=x + 2).all(|xx| fine.is_water(xx, y - k) && fine.occ.get(xx, y - k) == FREE))
+            })
+            .unwrap()
+    }
+
+    /// The small world with one adult polyp on a rock top, half the adult's tissue.
+    fn with_one_polyp() -> (World, u64) {
+        let mut w = new_world(5);
+        let (sp, _, an) = aiptasia(&w);
+        let dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        let foot = rock_top(&w);
+        let tissue = 0.5 * an.adult_at_c;
+        let id = w
+            .new_polyp(sp, Layer::Rock, foot, 0.0, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials, crate::animal::polyp::STAGE_ADULT)
+            .unwrap();
+        (w, id)
+    }
+
+    #[test]
+    fn a_new_polyp_is_one_colony_and_one_animal() {
+        let w0 = new_world(5);
+        let (sp, csp, an) = aiptasia(&w0);
+        let animals_before = w0.animals.elements();
+        let (w, id) = with_one_polyp();
+        assert_eq!(w.animals.polyps.len(), 1);
+        let p = &w.animals.polyps[0];
+        assert_eq!((p.id, p.species, p.layer, p.stage, p.adrift), (id, sp, Layer::Rock, 2, false));
+        let anemones: Vec<&Colony> = w.corals.colonies.iter().filter(|c| w.corals.is_anemone(c)).collect();
+        assert_eq!(anemones.len(), 1);
+        let c = anemones[0];
+        assert_eq!((c.id, c.species as usize, c.alive), (p.colony, csp, true));
+        assert_eq!(w.polyp_of_colony(c.id), Some(0));
+        assert_eq!(w.polyp_of_colony(c.id + 1), None);
+        assert_eq!(p.foot, (c.cells[0].x, c.cells[0].y));
+        assert_eq!(c.behaviour, CoralBehaviour::Polyp(crate::animal::polyp::CLOSED));
+        assert_eq!(p.state.out, crate::animal::polyp::CLOSED);
+        // its body is the tissue's shape, standing up from the foot, and holds what was given
+        let tissue = 0.5 * an.adult_at_c;
+        let sp_def = &w.corals.species[csp];
+        assert_eq!(c.cells.len(), crate::coral::anemone::cells_for(tissue, sp_def));
+        assert!(c.cells.iter().enumerate().take(7).all(|(k, cell)| (cell.x, cell.y) == (p.foot.0, p.foot.1 - k as u16)));
+        let host: f64 = c.cells.iter().map(|k| k.host_c).sum();
+        let sym: f64 = c.cells.iter().map(|k| k.sym_c).sum();
+        assert!((host / (0.8 * tissue) - 1.0).abs() < 1e-12 && (sym / (0.2 * tissue) - 1.0).abs() < 1e-12);
+        assert_eq!(c.reserve_c, 0.1 * tissue);
+        assert_eq!(c.depth_m, crate::coral::anemone::depth_m(sp_def));
+        for k in &c.cells {
+            assert_eq!(w.corals.occ[0].get(k.x as usize, k.y as usize), SOFT);
+        }
+        // the polyp holds nothing: the animals' matter is what it was
+        assert_eq!(w.animals.elements(), animals_before);
+        w.check_shape().unwrap();
+        w.check_finite().unwrap();
+        // a foot that cannot be held makes nothing
+        let mut w2 = w.clone();
+        let dials = w.animals.polyps[0].dials;
+        let taken = (c.cells[1].x as usize, c.cells[1].y as usize);
+        assert!(w2.new_polyp(sp, Layer::Rock, taken, 0.0, 1e-6, 1e-7, 0.0, dials, 0).is_err());
+        assert!(w2.new_polyp(0, Layer::Rock, rock_top(&w), 0.0, 1e-6, 1e-7, 0.0, dials, 0).is_err(), "tisbe is no polyp");
+        assert_eq!((&w2.corals, &w2.animals), (&w.corals, &w.animals));
+    }
+
+    #[test]
+    fn check_names_an_orphan_polyp() {
+        let (w, id) = with_one_polyp();
+        let colony = w.animals.polyps[0].colony;
+        // the colony taken away by hand, its cells freed
+        let mut orphan = w.clone();
+        let i = orphan.corals.colonies.iter().position(|c| c.id == colony).unwrap();
+        let gone = orphan.corals.colonies.remove(i);
+        for k in &gone.cells {
+            orphan.corals.occ[0].set(&orphan.grid, k.x as usize, k.y as usize, FREE);
+        }
+        let e = orphan.check_shape().unwrap_err();
+        assert!(e.contains(&format!("polyp {id}")), "{e}");
+        // the colony without its polyp
+        let mut lone = w.clone();
+        lone.animals.polyps.clear();
+        let e = lone.check_shape().unwrap_err();
+        assert!(e.contains(&format!("colony {colony}")) && e.contains("polyp"), "{e}");
+        // two polyps of one colony
+        let mut twice = w.clone();
+        let mut second = twice.animals.polyps[0].clone();
+        second.id = twice.animals.next_id;
+        twice.animals.next_id += 1;
+        twice.animals.polyps.push(second);
+        assert!(twice.check_shape().unwrap_err().contains(&format!("colony {colony}")));
+        // a foot that is not the colony's first cell
+        let mut astray = w.clone();
+        astray.animals.polyps[0].foot.1 -= 1;
+        let e = astray.check_shape().unwrap_err();
+        assert!(e.contains(&format!("polyp {id}")) && e.contains("foot"), "{e}");
+        // a polyp that says it is adrift while its colony stands
+        let mut adrift = w.clone();
+        adrift.animals.polyps[0].adrift = true;
+        assert!(adrift.check_shape().unwrap_err().contains(&format!("polyp {id}")));
+    }
+
+    #[test]
+    fn only_an_anemone_colony_runs_on_its_polyp() {
+        let (w, _) = with_one_polyp();
+        let i = w.corals.colonies.iter().position(|c| w.corals.is_anemone(c)).unwrap();
+        // an anemone colony with dials of its own
+        let mut own = w.clone();
+        let dials = crate::behaviour::starting_dials(&own.corals.species[0].dials);
+        own.corals.colonies[i].behaviour = CoralBehaviour::Rule(dials);
+        let e = own.check_shape().unwrap_err();
+        assert!(e.contains("polyp"), "{e}");
+        // a coral that runs on a polyp's outputs
+        let mut coral = w.clone();
+        coral.corals.colonies[i].species = 0;
+        let e = coral.corals.check([&coral.grid, &coral.front]).unwrap_err();
+        assert!(e.contains("polyp"), "{e}");
+    }
+
+    /// Lets every polyp decide now (`polyps_turn`), with the cache a step would have.
+    fn decide_polyps(w: &mut World) {
+        let cache = match w.cache.take() {
+            Some(c) => c,
+            None => Box::new(w.build_cache()),
+        };
+        w.polyps_turn(&cache);
+        w.cache = Some(cache);
+    }
+
+    /// The small world with a frag of the coral species `name` on the rock and, as near it as
+    /// one can stand, an adult polyp (half the adult's tissue, as `with_one_polyp`) that
+    /// reaches it, its cells all out. Returns the world and the indices of the polyp's colony
+    /// and of the frag in `corals.colonies`.
+    fn polyp_beside(name: &str) -> (World, usize, usize) {
+        let mut w = new_world(5);
+        let (sp, _, an) = aiptasia(&w);
+        let other = w.corals.species.iter().position(|d| d.name == name).unwrap();
+        let (x, y) = crate::testutil::frag_site(&w, other, Layer::Rock, 0, 0);
+        w.add_frag(other, 0, Layer::Rock, x, y).unwrap();
+        let vi = w.corals.colonies.len() - 1;
+        let frag: Vec<(i64, i64)> = w.corals.colonies[vi].cells.iter().map(|k| (k.x as i64, k.y as i64)).collect();
+        let dist = |(fx, fy): (usize, usize)| {
+            frag.iter().map(|&(x, y)| (x - fx as i64).pow(2) + (y - fy as i64).pow(2)).min().unwrap()
+        };
+        let fine = w.fine(Layer::Rock);
+        let mut feet: Vec<(usize, usize)> = w
+            .rock_sites()
+            .into_iter()
+            .filter(|&(x, y)| fine.is_rock(x, y + 1) && fine.occ.get(x, y) == FREE)
+            .collect();
+        feet.sort_by_key(|&f| (dist(f), f));
+        let dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        let tissue = 0.5 * an.adult_at_c;
+        for foot in feet.into_iter().take(40) {
+            let mut t = w.clone();
+            let made = t.new_polyp(
+                sp, Layer::Rock, foot, 0.0, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials,
+                crate::animal::polyp::STAGE_ADULT,
+            );
+            if made.is_err() {
+                continue;
+            }
+            let pi = t.corals.colonies.len() - 1;
+            if t.corals.contacts().iter().any(|c| c.attacker.0 as usize == pi && c.victim.0 as usize == vi) {
+                for k in &mut t.corals.colonies[pi].cells {
+                    k.ext = 1.0;
+                }
+                t.cache = None;
+                t.check_shape().unwrap();
+                return (t, pi, vi);
+            }
+        }
+        panic!("no foot near the {name} reaches it");
+    }
+
+    /// Zeroes the attack of colony `colony`'s patches.
+    fn no_attack_of(s: &mut Sensed, colony: usize) {
+        for expr in &mut s.exprs[colony] {
+            expr[COUT_ATTACK] = 0.0;
+        }
+    }
+
+    #[test]
+    fn a_polyp_beside_montipora_stings_it_and_is_not_stung_back() {
+        let (mut w, pi, vi) = polyp_beside("montipora_capricornis");
+        assert_eq!(w.corals.species[w.corals.colonies[vi].species as usize].plan, crate::coral::BodyPlan::StonyPlating);
+        w.step = 2; // the first coral step of a tank hour: the attacks are reported
+        decide_polyps(&mut w);
+        assert_eq!(w.animals.polyps[0].state.out[COUT_ATTACK], 1.0, "a coral in reach and open: it stings");
+        assert_eq!(w.corals.colonies[pi].behaviour, CoralBehaviour::Polyp(w.animals.polyps[0].state.out));
+        // the Montipora has no reach (no sweepers): no patch of it reaches the polyp
+        assert!(w.corals.contacts().iter().all(|c| c.victim.0 as usize != pi && c.attacker.0 as usize != vi));
+        let mut calm = w.clone();
+        let start = w.inventory();
+        coral_step_with(&mut calm, |s| no_attack_of(s, pi));
+        coral_step_now(&mut w);
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+        let stung: std::collections::BTreeSet<usize> =
+            w.corals.contacts().iter().filter(|c| c.attacker.0 as usize == pi).map(|c| c.victim.1 as usize).collect();
+        assert!(!stung.is_empty());
+        for (k, (cell, was)) in w.corals.colonies[vi].cells.iter().zip(&calm.corals.colonies[vi].cells).enumerate() {
+            if stung.contains(&k) && was.host_c > 0.0 {
+                assert!(cell.host_c < was.host_c, "Montipora cell {k} in reach lost tissue");
+            } else {
+                assert_eq!(cell.host_c, was.host_c, "cell {k} out of reach");
+            }
+        }
+        // the polyp's tissue is as without its sting: nothing stung it
+        assert_eq!(w.corals.colonies[pi].cells, calm.corals.colonies[pi].cells);
+        let (pid, vid) = (w.corals.colonies[pi].id, w.corals.colonies[vi].id);
+        let attacks: Vec<(u32, u32)> = w
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::CoralAttacked { attacker, victim, .. } => Some((*attacker, *victim)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attacks, [(pid, vid)]);
+    }
+
+    #[test]
+    fn a_polyp_beside_xenia_takes_its_tissue() {
+        let (mut w, pi, vi) = polyp_beside("pulsing_xenia");
+        decide_polyps(&mut w);
+        let mut calm = w.clone();
+        let start = w.inventory();
+        let mut areas = Vec::new();
+        coral_step_with(&mut calm, |s| no_attack_of(s, pi));
+        coral_step_with(&mut w, |s| areas = s.envs[pi].iter().map(|e| e.area_m2).collect());
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+        // the xenia in reach lost tissue, and it is particles in the open water
+        let lost: f64 = w.corals.colonies[vi]
+            .cells
+            .iter()
+            .zip(&calm.corals.colonies[vi].cells)
+            .map(|(cell, was)| (was.host_c - cell.host_c) + (was.sym_c - cell.sym_c))
+            .sum();
+        assert!(lost > 0.0);
+        let pom = Field::PomC as usize;
+        let gained = w.pool[pom] - calm.pool[pom];
+        assert!((gained / lost - 1.0).abs() < 1e-6, "{gained} vs {lost}");
+        // the polyp paid `attack_cost` on every patch with the xenia in reach, out of its reserve
+        let b = &w.corals.species[w.corals.colonies[pi].species as usize].body;
+        let mut attackers: Vec<usize> = w
+            .corals
+            .contacts()
+            .iter()
+            .filter(|c| c.attacker.0 as usize == pi && areas[c.attacker.1 as usize] > 0.0)
+            .map(|c| c.attacker.1 as usize)
+            .collect();
+        attackers.dedup();
+        let cost: f64 = attackers.iter().map(|&k| b.attack_cost * areas[k] * (COR_EVERY as f64 * DT_S)).sum();
+        let paid = calm.corals.colonies[pi].reserve_c - w.corals.colonies[pi].reserve_c;
+        assert!(cost > 0.0 && (paid / cost - 1.0).abs() < 1e-6, "{paid} vs {cost}");
+        assert_eq!(w.corals.colonies[pi].cells, calm.corals.colonies[pi].cells, "it gains no tissue by it");
+    }
+
+    #[test]
+    fn a_polyp_catches_a_copepod_with_closed_books() {
+        let (mut w, _) = with_one_polyp();
+        let ci = w.corals.colonies.iter().position(|c| w.corals.is_anemone(c)).unwrap();
+        for k in &mut w.corals.colonies[ci].cells {
+            k.ext = 1.0;
+        }
+        // a copepod in its crown cell, and a catch that cannot miss
+        let crown = w.corals.colonies[ci].cells.last().unwrap().clone();
+        let id = w.animals.next_id;
+        w.animals.next_id += 1;
+        w.animals.list.push(crate::animal::tests::animal(id, crown.x as f32 + 0.5, crown.y as f32 + 0.5));
+        let csp = w.corals.colonies[ci].species as usize;
+        w.corals.species[csp].body.catch_copepods = 1e3;
+        w.cache = None;
+        decide_polyps(&mut w);
+        let copepod_c = w.animals.list[0].carbon();
+        // what the colony is given to eat
+        let mut caught = w.clone();
+        let cache = caught.cache.take().unwrap();
+        let sensed = caught.sense(&cache, cache.vol.pool_m3, None).unwrap();
+        let prey = caught.catch_animals(&[ci], &sensed.envs, COR_EVERY as f64 * DT_S);
+        assert!(caught.animals.list.is_empty(), "the copepod leaves the list");
+        assert_eq!(prey[0].iter().map(|p| p.1).sum::<f64>(), copepod_c);
+        // and in a whole coral step, the books close
+        let start = w.inventory();
+        coral_step_now(&mut w);
+        assert!(w.animals.list.is_empty());
+        assert_eq!(w.animals.today.caught_c, copepod_c);
+        assert!(w.drift_since(start) < 1e-12, "drift {}", w.drift_since(start));
+    }
+
+    /// `with_one_polyp`, its cells all out, starved (so its rule opens it fully in the dark)
+    /// and its rule asked once; and an animal of species `name` in the water beside its column.
+    fn polyp_with_neighbour(name: &str) -> (World, usize) {
+        let (mut w, _) = with_one_polyp();
+        let ci = w.corals.colonies.iter().position(|c| w.corals.is_anemone(c)).unwrap();
+        w.corals.colonies[ci].reserve_c = 0.0;
+        for k in &mut w.corals.colonies[ci].cells {
+            k.ext = 1.0;
+        }
+        decide_polyps(&mut w);
+        assert_eq!(w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND], 1.0);
+        let foot = w.animals.polyps[0].foot;
+        let sp = w.animals.defs.iter().position(|d| d.name == name).unwrap();
+        let id = w.animals.next_id;
+        w.animals.next_id += 1;
+        let mut a = crate::animal::tests::animal(id, foot.0 as f32 + 1.5, foot.1 as f32 - 1.5);
+        a.species = sp as u16;
+        a.c = w.animals.defs[sp].body.c_adult;
+        a.reserve = 0.2 * a.c;
+        a.dials = crate::behaviour::starting_dials(&w.animals.defs[sp].dials);
+        w.animals.list.push(a);
+        (w, ci)
+    }
+
+    #[test]
+    fn an_amphipod_beside_it_closes_it_fast_and_it_reopens_slowly() {
+        let (mut w, ci) = polyp_with_neighbour("elasmopus");
+        let b = w.corals.species[w.corals.colonies[ci].species as usize].body.clone();
+        let touch_ext = w.animals.polyps[0].dials.0[crate::animal::rule::AIP_TOUCH_EXT];
+        // the step it is touched: every cell feels it and the rule closes the polyp
+        w.step();
+        let c = &w.corals.colonies[ci];
+        assert!(c.cells.iter().all(|k| k.touch == 1.0), "{:?}", c.cells.iter().map(|k| k.touch).collect::<Vec<_>>());
+        assert_eq!(w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND], touch_ext);
+        assert_eq!(c.behaviour, CoralBehaviour::Polyp(w.animals.polyps[0].state.out));
+        assert_eq!(w.animals.polyps[0].state.since_touch_s, 0.0);
+        // the next step its cells draw in at the tissue's retract rate (seconds)
+        w.step();
+        let closed = (1.0 - (DT_S / b.retract_s) as f32).max(touch_ext);
+        let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+        assert!(exts.iter().all(|&e| e == closed), "{exts:?} vs {closed}");
+        // the amphipod gone, it opens at most at the tissue's extend rate (tens of minutes)
+        w.animals.list.clear();
+        let n = 3;
+        for _ in 0..n {
+            w.step();
+        }
+        let most = closed + n as f32 * (DT_S / b.extend_s) as f32;
+        let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+        assert!(exts.iter().all(|&e| e >= closed && e <= most + 1e-6), "{exts:?} vs {closed} to {most}");
+        assert!(w.animals.polyps[0].state.since_touch_s > 0.0);
+    }
+
+    #[test]
+    fn a_touched_polyp_reopens_after_about_a_quarter_hour() {
+        let (mut w, _) = with_one_polyp();
+        let ci = w.corals.colonies.iter().position(|c| w.corals.is_anemone(c)).unwrap();
+        decide_polyps(&mut w);
+        let open = w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND];
+        let touch_ext = w.animals.polyps[0].dials.0[crate::animal::rule::AIP_TOUCH_EXT];
+        assert!(open > touch_ext);
+        // touched once, fully, at full extension: it closes
+        for k in &mut w.corals.colonies[ci].cells {
+            (k.ext, k.touch) = (open, 1.0);
+        }
+        decide_polyps(&mut w);
+        let b = w.corals.species[w.corals.colonies[ci].species as usize].body.clone();
+        let (fade_s, close_at) = (w.params.coral.touch_fade_s, w.params.coral.touch_close_at);
+        let ends = ((1.0 / close_at).ln() * fade_s / DT_S).ceil() as usize;
+        assert!((85..=95).contains(&ends), "about 15 min: {ends} steps");
+        // the step's two parts, step by step: the corals' sense (the touch fades, the cells
+        // follow the last outputs), then the polyp's rule
+        let cache = w.build_cache();
+        let mut reopened = None;
+        for n in 1..=120usize {
+            w.sense(&cache, cache.vol.pool_m3, None).unwrap();
+            decide_polyps(&mut w);
+            let out = w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND];
+            let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+            if n == 60 {
+                assert_eq!(out, touch_ext, "still closed at 10 min");
+                assert!(exts.iter().all(|&e| e == touch_ext), "{exts:?}");
+            }
+            if out > touch_ext && reopened.is_none() {
+                reopened = Some(n);
+            }
+        }
+        let reopened = reopened.expect("open again by 20 min");
+        assert!(reopened.abs_diff(ends) <= 1, "reopened at step {reopened}, the touch ended at {ends}");
+        // by 20 min the cells are rising at the tissue's extend rate
+        let most = touch_ext + (120 - reopened) as f32 * (DT_S / b.extend_s) as f32;
+        let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+        assert!(exts.iter().all(|&e| e > touch_ext && e <= most + 1e-5), "{exts:?}, at most {most}");
+    }
+
+    #[test]
+    fn a_copepod_beside_it_does_not_close_it() {
+        let (mut w, ci) = polyp_with_neighbour("tisbe");
+        w.step();
+        assert!(w.corals.colonies[ci].cells.iter().all(|k| k.touch == 0.0));
+        assert_eq!(w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND], 1.0);
+    }
+
+    use crate::animal::polyp::{STAGE_ADULT, STAGE_PIECE, STAGE_YOUNG};
+    use crate::animal::rule::{AIP_MOVE_PER_H, AIP_TEAR_PER_H};
+
+    /// Sets dial `k` of every polyp to `v`.
+    fn set_dial(w: &mut World, k: usize, v: f32) {
+        for p in &mut w.animals.polyps {
+            p.dials.0[k] = v;
+        }
+    }
+
+    /// The index in `corals.colonies` of polyp `i`'s colony.
+    fn colony_of(w: &World, i: usize) -> usize {
+        let id = w.animals.polyps[i].colony;
+        w.corals.colonies.iter().position(|c| c.id == id).unwrap()
+    }
+
+    /// A colony's host tissue, symbionts and reserve, mol C.
+    fn matter(c: &Colony) -> (f64, f64, f64) {
+        (c.cells.iter().map(|k| k.host_c).sum(), c.cells.iter().map(|k| k.sym_c).sum(), c.reserve_c)
+    }
+
+    /// Polyp `i`'s foot.
+    fn foot_of(w: &World, i: usize) -> (usize, usize) {
+        let f = w.animals.polyps[i].foot;
+        (f.0 as usize, f.1 as usize)
+    }
+
+    /// The free feet on the rock one cell from `foot` along the surface, in the rock layer.
+    fn feet_beside(w: &World, foot: (usize, usize)) -> Vec<((usize, usize), f32, usize)> {
+        crate::coral::soft::feet_along_surface(&w.corals.occ[0], &w.grid, None, foot, 1)
+    }
+
+    /// The anemone's `[anemone]` numbers of the tank, to change.
+    fn anemone_mut(w: &mut World) -> &mut crate::coral::species::Anemone {
+        let csp = aiptasia(w).1;
+        w.corals.species[csp].anemone.as_mut().unwrap()
+    }
+
+    /// What `exported` gained since `before`: (C, N, P, O).
+    fn exported_since(w: &World, before: Elements) -> (f64, f64, f64, f64) {
+        let e = w.ledger.exported;
+        (e.c - before.c, e.n - before.n, e.p - before.p, e.o - before.o)
+    }
+
+    /// Lets polyp 0 go of the rock in its hour: its tissue lets go once a day, and the step is
+    /// one whose draw lets it go then (`coral::drift::lets_go`).
+    fn let_go_now(w: &mut World) {
+        anemone_mut(w).let_go_per_day = 1.0;
+        let colony = w.animals.polyps[0].colony;
+        w.step = (w.step..).find(|&s| crate::coral::drift::lets_go(1.0, w.cfg.seed, colony, s)).unwrap();
+        assert!(w.polyps_hour());
+        anemone_mut(w).let_go_per_day = 0.0;
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1e-30)
+    }
+
+    #[test]
+    fn a_tank_with_polyps_in_every_state_reads_back_the_same() {
+        let (mut w, _) = with_one_polyp();
+        let (sp, _, an) = aiptasia(&w);
+        // polyp 0 adrift
+        let_go_now(&mut w);
+        assert!(w.animals.polyps[0].adrift);
+        // an adult that creeps and a fresh piece, on the first rock cells that hold them
+        let dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        let t = an.adult_at_c;
+        for stage in [STAGE_ADULT, STAGE_PIECE] {
+            let tissue = if stage == STAGE_ADULT { t } else { an.piece_share * t };
+            let made = w.rock_sites().into_iter().rev().find_map(|f| {
+                let normal = crate::coral::soft::way_out(f.0 as i64, f.1 as i64, &w.corals.occ[0], &w.grid, None)?;
+                w.new_polyp(sp, Layer::Rock, f, normal, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials.clone(), stage).ok()
+            });
+            assert!(made.is_some());
+        }
+        let creeper = w.animals.polyps.iter_mut().find(|p| p.stage == STAGE_ADULT && !p.adrift).unwrap();
+        (creeper.state.creep_left, creeper.state.creep_dir) = (3.0, 1.0);
+        assert_eq!(w.animals.polyps.len(), 3);
+        w.check_shape().unwrap();
+        let mut back = World::from_bytes(&w.to_bytes()).unwrap();
+        back.check_shape().unwrap();
+        assert!(back.animals.polyps == w.animals.polyps && back.corals == w.corals);
+        assert!(back.to_bytes() == w.to_bytes(), "the worlds are equal");
+        for _ in 0..20 {
+            w.step();
+            back.step();
+        }
+        assert!(back.to_bytes() == w.to_bytes(), "and go on the same");
+    }
+
+    #[test]
+    fn a_still_polyp_tears_a_piece_beside_its_foot() {
+        let (mut w, id) = with_one_polyp();
+        set_dial(&mut w, AIP_MOVE_PER_H, 0.0);
+        set_dial(&mut w, AIP_TEAR_PER_H, 1e3);
+        let foot = foot_of(&w, 0);
+        let beside = feet_beside(&w, foot)[0].0;
+        let (start, born) = (w.inventory(), w.animals.today.born);
+        assert!(w.polyps_hour());
+        assert_eq!(w.animals.polyps.len(), 2);
+        assert_eq!(foot_of(&w, 0), foot, "it did not move");
+        let piece = w.animals.polyps[1].clone();
+        assert_eq!((piece.stage, foot_of(&w, 1), piece.adrift), (STAGE_PIECE, beside, false));
+        assert_eq!(w.corals.colonies[colony_of(&w, 1)].cells.len(), 1);
+        assert_eq!(w.corals.colonies[colony_of(&w, 1)].parent, Some(w.animals.polyps[0].colony));
+        assert_ne!(piece.dials, w.animals.polyps[0].dials, "its dials are the parent's, mutated");
+        assert!(w.events.contains(&Event::PolypTorn { parent: id, piece: piece.id, step: w.step }));
+        assert_eq!(w.animals.today.born, born + 1);
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+        // with every foot beside it taken, nothing is torn
+        let (mut w, _) = with_one_polyp();
+        set_dial(&mut w, AIP_MOVE_PER_H, 0.0);
+        set_dial(&mut w, AIP_TEAR_PER_H, 1e3);
+        let grid = w.grid.clone();
+        for (cell, _, _) in feet_beside(&w, foot) {
+            w.corals.occ[0].set(&grid, cell.0, cell.1, crate::coral::CORAL);
+        }
+        w.polyps_hour();
+        assert_eq!(w.animals.polyps.len(), 1);
+        assert!(!w.events.iter().any(|e| matches!(e, Event::PolypTorn { .. })));
+    }
+
+    #[test]
+    fn only_adults_tear() {
+        for (stage, tears) in [(STAGE_PIECE, false), (STAGE_YOUNG, false), (STAGE_ADULT, true)] {
+            let (mut w, id) = with_one_polyp();
+            w.animals.polyps[0].stage = stage;
+            set_dial(&mut w, AIP_MOVE_PER_H, 0.0);
+            set_dial(&mut w, AIP_TEAR_PER_H, 1e3);
+            w.polyps_hour();
+            assert_eq!(w.animals.polyps.len(), if tears { 2 } else { 1 }, "stage {stage}");
+            let torn = w.events.iter().any(|e| matches!(e, Event::PolypTorn { parent, .. } if *parent == id));
+            assert_eq!(torn, tears, "stage {stage}");
+        }
+    }
+
+    #[test]
+    fn a_creeping_polyp_moves_along_the_rock_away_from_the_light() {
+        let mut w = new_world(5);
+        w.shift_clock(12 * 3600);
+        w.relight_now();
+        let (sp, _, _) = aiptasia(&w);
+        anemone_mut(&mut w).creep_cells_per_h = 1.0; // one cell this hour
+        let an = aiptasia(&w).2;
+        let mut dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        (dials.0[AIP_MOVE_PER_H], dials.0[AIP_TEAR_PER_H]) = (1e3, 0.0);
+        let tissue = 0.5 * an.adult_at_c;
+        // a foot on the rock with a foot beside it under less light
+        let fine = w.fine(Layer::Rock);
+        let sites: Vec<(usize, usize)> =
+            w.rock_sites().into_iter().filter(|&(x, y)| fine.is_rock(x, y + 1) && fine.occ.get(x, y) == FREE).collect();
+        let mut found = None;
+        for foot in sites {
+            let mut t = w.clone();
+            if t.new_polyp(sp, Layer::Rock, foot, 0.0, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials, STAGE_ADULT).is_err() {
+                continue;
+            }
+            let own = t.crown_light(Layer::Rock, foot, 0.0, &an);
+            let lights: Vec<((usize, usize), f64)> =
+                feet_beside(&t, foot).iter().map(|&(c, a, _)| (c, t.crown_light(Layer::Rock, c, a, &an))).collect();
+            if own > 0.0 && lights.iter().any(|(_, l)| *l < own) {
+                found = Some((t, foot, own, lights));
+                break;
+            }
+        }
+        let (mut w, foot, own, lights) = found.expect("a foot with a darker one beside it");
+        let ci = colony_of(&w, 0);
+        let (before, start) = (matter(&w.corals.colonies[ci]), w.inventory());
+        assert!(w.polyps_hour());
+        let p = &w.animals.polyps[0];
+        let now = foot_of(&w, 0);
+        assert_ne!(now, foot);
+        let darkest = lights.iter().map(|(_, l)| *l).fold(f64::INFINITY, f64::min);
+        let (_, l) = lights.iter().find(|(c, _)| *c == now).expect("one cell along the surface");
+        assert!(*l < own && *l == darkest, "{l} against {own}");
+        let way = crate::coral::soft::way_out(now.0 as i64, now.1 as i64, &w.corals.occ[0], &w.grid, None);
+        assert_eq!(way, Some(p.normal), "a foot on the rock, standing out from it");
+        assert!(p.state.creep_left > 0.0, "more to go in the next hours");
+        let c = &w.corals.colonies[ci];
+        assert_eq!((c.cells[0].x as usize, c.cells[0].y as usize), now);
+        let after = matter(c);
+        assert!(close(after.0, before.0) && close(after.1, before.1) && after.2 == before.2, "{before:?} {after:?}");
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_creep_stops_at_a_coral() {
+        let (mut w, _) = with_one_polyp();
+        set_dial(&mut w, AIP_MOVE_PER_H, 1e3);
+        set_dial(&mut w, AIP_TEAR_PER_H, 0.0);
+        let foot = foot_of(&w, 0);
+        let grid = w.grid.clone();
+        let beside = feet_beside(&w, foot);
+        assert!(!beside.is_empty());
+        for (cell, _, _) in &beside {
+            w.corals.occ[0].set(&grid, cell.0, cell.1, crate::coral::CORAL);
+        }
+        let ci = colony_of(&w, 0);
+        let cells = w.corals.colonies[ci].cells.clone();
+        w.polyps_hour();
+        assert_eq!(foot_of(&w, 0), foot, "it stays");
+        assert_eq!(w.animals.polyps[0].state.creep_left, 0.0, "the creep ended");
+        assert_eq!(w.corals.colonies[ci].cells, cells);
+        // the way cleared, the next creep goes
+        for (cell, _, _) in &beside {
+            w.corals.occ[0].set(&grid, cell.0, cell.1, FREE);
+        }
+        w.check_shape().unwrap();
+        w.step += GROW_EVERY;
+        w.polyps_hour();
+        assert_ne!(foot_of(&w, 0), foot);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_torn_piece_takes_its_share_and_nothing_is_made() {
+        let (mut w, _) = with_one_polyp();
+        set_dial(&mut w, AIP_MOVE_PER_H, 0.0);
+        set_dial(&mut w, AIP_TEAR_PER_H, 1e3);
+        let share = aiptasia(&w).2.piece_share;
+        let ci = colony_of(&w, 0);
+        let (before, start) = (matter(&w.corals.colonies[ci]), w.inventory());
+        w.polyps_hour();
+        let parent = matter(&w.corals.colonies[ci]);
+        let piece = matter(&w.corals.colonies[colony_of(&w, 1)]);
+        for (b, p, q) in [(before.0, parent.0, piece.0), (before.1, parent.1, piece.1), (before.2, parent.2, piece.2)] {
+            assert!(close(p + q, b), "{p} + {q} against {b}");
+            assert!((q / b - share).abs() < 1e-12, "{} against {share}", q / b);
+        }
+        assert!(w.drift_since(start) < 1e-12);
+        w.check_shape().unwrap();
+    }
+
+    #[test]
+    fn a_piece_gets_tentacles_by_age_and_grows_adult_by_tissue() {
+        let mut w = new_world(5);
+        let (sp, _, an) = aiptasia(&w);
+        anemone_mut(&mut w).let_go_per_day = 0.0;
+        let mut dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        (dials.0[AIP_MOVE_PER_H], dials.0[AIP_TEAR_PER_H]) = (0.0, 0.0);
+        let t = an.piece_share * an.adult_at_c;
+        w.new_polyp(sp, Layer::Rock, rock_top(&w), 0.0, 0.8 * t, 0.2 * t, 0.1 * t, dials, STAGE_PIECE).unwrap();
+        let young_s = an.young_at_days * 86_400.0;
+        w.animals.polyps[0].age_s = young_s - 1.0;
+        w.polyps_hour();
+        assert_eq!(w.animals.polyps[0].stage, STAGE_PIECE);
+        w.animals.polyps[0].age_s = young_s;
+        w.polyps_hour();
+        assert_eq!(w.animals.polyps[0].stage, STAGE_YOUNG, "tentacles by age, without growth");
+        let ci = colony_of(&w, 0);
+        assert_eq!(w.corals.colonies[ci].cells.len(), 1);
+        // its tissue set across the adult's
+        w.corals.colonies[ci].cells[0].host_c = an.adult_at_c;
+        assert!(w.polyps_hour(), "reshaped");
+        assert_eq!(w.animals.polyps[0].stage, STAGE_ADULT);
+        let c = &w.corals.colonies[ci];
+        assert_eq!(c.cells.len(), crate::coral::anemone::cells_for(c.tissue_c(), &w.corals.species[c.species as usize]));
+        assert_eq!(c.cells.len(), 12);
+        w.check_shape().unwrap();
+        // the age is counted in the step
+        let age = w.animals.polyps[0].age_s;
+        w.step();
+        assert_eq!(w.animals.polyps[0].age_s, age + DT_S);
+    }
+
+    #[test]
+    fn a_dead_colony_takes_its_polyp_with_it() {
+        let (mut w, id) = with_one_polyp();
+        let ci = colony_of(&w, 0);
+        w.corals.colonies[ci].reserve_c = 0.0;
+        for k in &mut w.corals.colonies[ci].cells {
+            k.host_c *= 1e-3;
+        }
+        let (start, died) = (w.inventory(), w.animals.today.died);
+        assert!(coral_step_now(&mut w));
+        assert!(!w.corals.colonies[ci].alive);
+        assert!(w.animals.polyps.is_empty());
+        assert!(w.events.contains(&Event::PolypDied { id, step: w.step }));
+        assert_eq!(w.animals.today.died, died + 1);
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    /// A step at which removing polyp `id` of `w` draws regrowth (`regrow`) or not.
+    fn removal_step(w: &World, id: u64, regrow: bool) -> u64 {
+        let chance = aiptasia(w).2.regrow_chance;
+        (0..10_000u64)
+            .find(|&s| (crate::rng::Rng::new(w.cfg.seed ^ SALT_POLYP_REGROW, s, id).unit() < chance) == regrow)
+            .unwrap()
+    }
+
+    #[test]
+    fn removing_a_polyp_exports_it_or_leaves_a_regrowing_piece() {
+        let (w0, id) = with_one_polyp();
+        let share = aiptasia(&w0).2.piece_share;
+        for regrow in [false, true] {
+            let mut w = w0.clone();
+            w.step = removal_step(&w, id, regrow);
+            let ci = colony_of(&w, 0);
+            let (held, (host, sym, reserve)) = (w.corals.colonies[ci].elements(), matter(&w.corals.colonies[ci]));
+            let (foot, colony) = (foot_of(&w, 0), w.animals.polyps[0].colony);
+            let (start, exported) = (w.inventory(), w.ledger.exported);
+            w.apply(Command::RemoveAnimal { id }).unwrap();
+            assert!(w.events.contains(&Event::AnimalRemoved { id, step: w.step }));
+            assert!(!w.corals.colonies.iter().any(|c| c.id == colony));
+            let out = exported_since(&w, exported);
+            if regrow {
+                assert_eq!(w.animals.polyps.len(), 1);
+                let p = &w.animals.polyps[0];
+                assert!(p.id != id && p.stage == STAGE_PIECE);
+                assert_ne!(p.dials, w0.animals.polyps[0].dials, "its dials are the removed polyp's, mutated");
+                assert_eq!(foot_of(&w, 0), foot, "at the foot");
+                let piece = &w.corals.colonies[colony_of(&w, 0)];
+                let (e, m) = (piece.elements(), matter(piece));
+                assert!(close(out.0 + e.c, held.c) && close(out.1 + e.n, held.n) && close(out.2 + e.p, held.p));
+                assert!(close(out.3 + e.o, held.o));
+                assert!(close(m.0, share * host) && close(m.1, share * sym) && close(m.2, share * reserve));
+            } else {
+                assert!(w.animals.polyps.is_empty());
+                assert!(!w.corals.colonies.iter().any(|c| w.corals.is_anemone(c)));
+                assert!(close(out.0, held.c) && close(out.1, held.n) && close(out.2, held.p) && close(out.3, held.o));
+            }
+            w.check_shape().unwrap();
+            assert!(w.drift_since(start) < 1e-12);
+        }
+        // a polyp's colony is not removed as a coral
+        let mut w = w0.clone();
+        let colony = w.animals.polyps[0].colony;
+        assert!(w.apply(Command::RemoveCoral { id: colony }).is_err());
+    }
+
+    #[test]
+    fn removing_an_adrift_polyp_takes_its_piece() {
+        let (mut w, id) = with_one_polyp();
+        let_go_now(&mut w);
+        assert!(w.animals.polyps[0].adrift);
+        assert_eq!(w.corals.adrift.len(), 1);
+        let (piece, start, exported) = (w.corals.adrift[0].elements(), w.inventory(), w.ledger.exported);
+        w.apply(Command::RemoveAnimal { id }).unwrap();
+        assert!(w.animals.polyps.is_empty() && w.corals.adrift.is_empty());
+        let out = exported_since(&w, exported);
+        assert!(close(out.0, piece.c) && close(out.1, piece.n) && close(out.2, piece.p) && close(out.3, piece.o));
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn regrowth_on_a_taken_foot_leaves_nothing() {
+        let (mut w, id) = with_one_polyp();
+        let (sp, _, an) = aiptasia(&w);
+        let foot = foot_of(&w, 0);
+        // a second polyp, away from the first
+        let fine = w.fine(Layer::Rock);
+        let sites: Vec<(usize, usize)> = w
+            .rock_sites()
+            .into_iter()
+            .filter(|&(x, y)| fine.is_rock(x, y + 1) && x.abs_diff(foot.0) > 8)
+            .collect();
+        let dials = w.animals.polyps[0].dials;
+        let t = 0.1 * an.adult_at_c;
+        let other = sites
+            .into_iter()
+            .find_map(|f| w.new_polyp(sp, Layer::Rock, f, 0.0, 0.8 * t, 0.2 * t, 0.0, dials, STAGE_ADULT).ok())
+            .unwrap();
+        // the foot the first polyp's piece would stay on is taken (by hand: the second's)
+        w.animals.polyps[0].foot = w.animals.polyps[1].foot;
+        w.step = removal_step(&w, id, true);
+        let ci = colony_of(&w, 0);
+        let (held, start, exported) = (w.corals.colonies[ci].elements(), w.inventory(), w.ledger.exported);
+        w.apply(Command::RemoveAnimal { id }).unwrap();
+        assert_eq!(w.animals.polyps.len(), 1);
+        assert_eq!(w.animals.polyps[0].id, other);
+        let out = exported_since(&w, exported);
+        assert!(close(out.0, held.c) && close(out.1, held.n) && close(out.2, held.p) && close(out.3, held.o));
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn a_polyp_lets_go_drifts_and_settles_as_one_polyp() {
+        let (mut w, id) = with_one_polyp();
+        w.current = crate::current::Current::still(w.grid.w, w.grid.h);
+        anemone_mut(&mut w).attach_per_hour = 1.0;
+        let colony = w.animals.polyps[0].colony;
+        let start = w.inventory();
+        let_go_now(&mut w);
+        assert!(w.animals.polyps[0].adrift);
+        assert!(!w.corals.colonies.iter().any(|c| w.corals.is_anemone(c)), "its colony is a piece now");
+        assert_eq!(w.corals.adrift.len(), 1);
+        assert_eq!(w.corals.adrift[0].id, colony);
+        assert!(w.events.contains(&Event::PieceLetGo { parent: colony, piece: colony, step: w.step }));
+        w.check_shape().unwrap();
+        for _ in 0..300 {
+            w.step += 1;
+            let from = w.events.len();
+            for (layer, cells) in crate::coral::drift::drift_step(&mut w) {
+                w.shape_changed(layer, &cells);
+            }
+            w.polyps_after_drift(from);
+            if !w.animals.polyps[0].adrift {
+                break;
+            }
+        }
+        assert_eq!(w.animals.polyps.len(), 1);
+        let p = &w.animals.polyps[0];
+        assert!(!p.adrift && p.id == id);
+        let anemones: Vec<&Colony> = w.corals.colonies.iter().filter(|c| w.corals.is_anemone(c)).collect();
+        assert_eq!(anemones.len(), 1);
+        assert_eq!(anemones[0].id, colony);
+        assert_eq!((anemones[0].cells[0].x, anemones[0].cells[0].y), p.foot);
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    #[test]
+    fn an_exported_polyp_piece_takes_its_polyp() {
+        let (mut w, _) = with_one_polyp();
+        w.current = crate::current::Current::still(w.grid.w, w.grid.h);
+        anemone_mut(&mut w).attach_per_hour = 0.0;
+        let_go_now(&mut w);
+        let out = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap().clone();
+        let piece = &mut w.corals.adrift[0];
+        (piece.x, piece.y, piece.depth) = (out.x as f32 + 0.5, out.y as f32 + 0.5, 0.95);
+        let (held, start, exported, gone) =
+            (w.corals.adrift[0].elements(), w.inventory(), w.ledger.exported, w.animals.today.exported);
+        let from = w.events.len();
+        crate::coral::drift::drift_step(&mut w);
+        w.polyps_after_drift(from);
+        assert!(w.animals.polyps.is_empty() && w.corals.adrift.is_empty());
+        assert_eq!(w.animals.today.exported, gone + 1);
+        let e = exported_since(&w, exported);
+        assert!(close(e.0, held.c) && close(e.1, held.n) && close(e.2, held.p) && close(e.3, held.o));
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+    }
+
+    /// The small world with `n` polyps of a quarter of the adult's tissue on feet on top of
+    /// rock, as close as they stand, their dials the starting ones with `move_per_h` and
+    /// `tear_per_h` as given.
+    fn packed_polyps(n: usize, move_per_h: f32, tear_per_h: f32) -> World {
+        let mut w = new_world(5);
+        let (sp, _, an) = aiptasia(&w);
+        let mut dials = crate::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        (dials.0[AIP_MOVE_PER_H], dials.0[AIP_TEAR_PER_H]) = (move_per_h, tear_per_h);
+        let t = 0.25 * an.adult_at_c;
+        let fine = w.fine(Layer::Rock);
+        let feet: Vec<(usize, usize)> = w.rock_sites().into_iter().filter(|&(x, y)| fine.is_rock(x, y + 1)).collect();
+        let mut made = 0;
+        for foot in feet {
+            if made == n {
+                break;
+            }
+            if w.place_polyp(sp, Layer::Rock, foot, 0.0, 0.8 * t, 0.2 * t, 0.1 * t, dials, STAGE_ADULT).is_ok() {
+                made += 1;
+            }
+        }
+        assert_eq!(made, n);
+        w.shape_changed(Layer::Rock, &[]);
+        w
+    }
+
+    #[test]
+    fn packed_polyps_neither_sting_nor_overlap() {
+        let mut w = packed_polyps(50, 1e3, 0.0);
+        w.check_shape().unwrap();
+        let (start, feet) = (w.inventory(), (0..50).map(|i| foot_of(&w, i)).collect::<Vec<_>>());
+        for _ in 0..10 {
+            w.step();
+        }
+        assert!((0..50).any(|i| foot_of(&w, i) != feet[i]), "some crept");
+        // every fine cell has at most one owner, every polyp its colony
+        w.check_shape().unwrap();
+        assert!(w.drift_since(start) < 1e-12);
+        let anemones: std::collections::HashSet<u32> =
+            w.corals.colonies.iter().filter(|c| w.corals.is_anemone(c)).map(|c| c.id).collect();
+        assert_eq!(anemones.len(), 50);
+        for e in &w.events {
+            if let Event::CoralAttacked { attacker, victim, .. } = e {
+                assert!(!(anemones.contains(attacker) && anemones.contains(victim)), "{e:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn polyps_repeat_on_one_and_four_threads() {
+        let run = |threads: usize| {
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                let mut w = packed_polyps(8, 1e3, 1e3);
+                for _ in 0..12 {
+                    w.step();
+                }
+                w
+            })
+        };
+        let (one, four) = (run(1), run(4));
+        assert!(one.animals.polyps.len() > 8, "pieces were torn");
+        assert!(one.to_bytes() == four.to_bytes());
+    }
+
     #[test]
     fn live_rock_brings_a_young_trochus_for_some_seeds_only() {
         let (sp, chance) = trochus_chance();
@@ -6119,6 +7918,59 @@ mod tests {
         w.animals.check().unwrap();
     }
 
+    /// The anemone numbers of the program's anemone species.
+    fn anemone_numbers(w: &World) -> crate::coral::species::Anemone {
+        w.corals.species.iter().find_map(|s| s.anemone.clone()).unwrap()
+    }
+
+    #[test]
+    fn a_new_tank_brings_its_rock_polyps_on_lit_rock() {
+        use crate::animal::Layer3;
+        use crate::animal::senses::{Spot, where_is};
+        let seed = 6;
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+        let w = World::create(cfg.clone(), crate::testutil::no_copepods(), 0).unwrap();
+        let an = anemone_numbers(&w);
+        // the same tank before its live rock's polyps were put in (the unit tests' small world)
+        let before = crate::testutil::small_world(seed);
+        assert!(before.animals.polyps.is_empty());
+        let lit = before.lit_rock_sites();
+        assert!(!lit.is_empty() && lit.len() <= before.rock_sites().len());
+        let want = (an.rock_brings as usize).min(lit.len());
+        assert!(want > 0);
+        assert_eq!(w.animals.polyps.len(), want, "rock_brings {}", an.rock_brings);
+        let mut feet = std::collections::HashSet::new();
+        for p in &w.animals.polyps {
+            assert_eq!((p.stage, p.layer, p.adrift), (crate::animal::polyp::STAGE_ADULT, Layer::Rock, false));
+            let foot = (p.foot.0 as usize, p.foot.1 as usize);
+            assert!(feet.insert(foot), "distinct cells");
+            assert!(lit.contains(&foot), "on a lit rock surface cell");
+            assert!(matches!(where_is(&before, Layer3::Rock, foot.0, foot.1), Spot::Surface { .. }));
+            let c = w.corals.colonies.iter().find(|c| c.id == p.colony).unwrap();
+            assert!((c.tissue_c() / an.adult_at_c - 1.0).abs() < 1e-12, "an adult's tissue");
+            let b = &w.corals.species[c.species as usize].body;
+            let sym: f64 = c.cells.iter().map(|k| k.sym_c).sum();
+            assert!((sym / c.tissue_c() - b.sym_c_m2 / (b.host_c_m2 + b.sym_c_m2)).abs() < 1e-12);
+            assert!((c.reserve_c - b.reserve_start * an.adult_at_c).abs() < 1e-15);
+        }
+        // on top: the pores keep their dead material, the books start after the tank is made
+        for f in [Field::PomC, Field::PomN, Field::PomP] {
+            assert!(w.pore.f[f as usize] == before.pore.f[f as usize], "{f:?} unchanged");
+        }
+        assert!(w.ledger == before.ledger);
+        w.check_shape().unwrap();
+        let again = World::create(cfg, crate::testutil::no_copepods(), 0).unwrap();
+        assert_eq!(again.animals.polyps, w.animals.polyps, "same seed, same rock");
+    }
+
+    #[test]
+    fn a_hatchery_world_brings_no_polyps() {
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 6 };
+        let w = World::create_without_rock_foragers(cfg, crate::testutil::no_copepods(), 0).unwrap();
+        assert!(w.animals.polyps.is_empty());
+        assert!(w.corals.colonies.iter().all(|c| !w.corals.is_anemone(c)));
+    }
+
     #[test]
     fn a_trochus_moves_by_its_rule_in_a_world_step_without_matter_drift() {
         use crate::animal::Forager;
@@ -6143,7 +7995,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tank_holds_copepods_and_the_same_organic_load() {
+    fn a_new_tank_holds_copepods_on_top_of_its_dead_material() {
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 6 };
         let with = World::create(cfg.clone(), Params::default_params(), 0).unwrap();
         let mut bare = Params::default_params();
@@ -6154,10 +8006,12 @@ mod tests {
         assert!(without.animals.list.is_empty() && without.animals.pools.is_empty());
         let n = with.animals.heads_of(0);
         assert!(n > 50.0, "{n} copepods");
-        // the same matter, in the copepods or in the dead material
-        assert!(with.inventory().rel_diff(without.inventory()) < 1e-12);
+        // the same dead material, and the animals on top of it (owner, 2026-12-13)
+        assert!(with.pore.f == without.pore.f);
         let organic = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c;
-        assert!((organic(&with) / organic(&without) - 1.0).abs() < 1e-12);
+        let animals = with.animals.elements().c;
+        assert!(animals > 0.0);
+        assert!((organic(&with) - organic(&without) - animals).abs() <= 1e-12 * organic(&with));
         // every copepod hides, as an adult, in a pool of a rock slot of the rock layer
         assert!(with.animals.list.is_empty());
         for p in &with.animals.pools {

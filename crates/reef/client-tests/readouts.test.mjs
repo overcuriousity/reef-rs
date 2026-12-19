@@ -181,6 +181,33 @@ test("events_are_told_in_plain_words", () => {
   assert.equal(eventText({ Odd: { step: 1 } }), 'Odd: {"step":1}');
 });
 
+test("the_polyps_events_are_told_short", () => {
+  assert.equal(eventText({ PolypTorn: { parent: 4, piece: 9, step: 10 } }), "aiptasia #4 tore off #9");
+  assert.equal(eventText({ PolypDied: { id: 4, step: 10 } }), "aiptasia #4 died");
+});
+
+test("a_polyps_colony_is_named_as_its_aiptasia", () => {
+  const polypOf = new Map([[21, 4]]);
+  assert.equal(eventText({ CoralAttacked: { attacker: 21, victim: 2, step: 10 } }, polypOf), "aiptasia #4 attacked coral #2");
+  assert.equal(eventText({ PieceLetGo: { parent: 21, piece: 21, step: 10 } }, polypOf), "aiptasia #4 let go");
+  assert.equal(eventText({ PieceAttached: { id: 21, step: 10 } }, polypOf), "aiptasia #4 attached");
+  assert.equal(eventText({ PieceLost: { id: 21, step: 10, how: "Overflow" } }, polypOf), "aiptasia #4 lost (Overflow)");
+  assert.equal(eventText({ CoralGrew: { id: 21, step: 10, cells: 1 } }, polypOf), "aiptasia #4 grew (+1)");
+  // a coral's events are as they were
+  assert.equal(eventText({ CoralAttacked: { attacker: 2, victim: 3, step: 10 } }, polypOf), "coral #2 attacked coral #3");
+  assert.equal(eventText({ PieceLetGo: { parent: 2, piece: 30, step: 10 } }, polypOf), "coral #2 shed piece #30");
+  // the polyp's death is told once, by its PolypDied
+  assert.equal(eventText({ CoralDied: { id: 21, step: 10, cause: "starved" } }, polypOf), null);
+});
+
+test("a_polyps_death_is_told_once_though_its_frame_no_longer_lists_it", () => {
+  const log = new EventLog();
+  log.add([], [[4, 21]]);
+  // the frame that tells the death lists the polyp no more
+  log.add([{ CoralDied: { id: 21, step: 20, cause: "starved" } }, { PolypDied: { id: 4, step: 20 } }], []);
+  assert.deepEqual(log.list.map((e) => e.text), ["aiptasia #4 died"]);
+});
+
 test("the_last_twenty_events_are_kept_newest_first", () => {
   const log = new EventLog();
   log.add([{ Extinct: { id: 1, step: 5 } }]);

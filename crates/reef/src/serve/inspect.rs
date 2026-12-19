@@ -216,6 +216,8 @@ fn species_list(world: &World) -> Value {
         .corals
         .species
         .iter()
+        // an anemone is no coral for the shop: it comes with the live rock, and has no stock
+        .filter(|sp| sp.plan != reef_core::coral::species::BodyPlan::Anemone)
         .map(|sp| {
             json!({
                 "kind": "coral",
@@ -618,7 +620,8 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
             .colonies
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.alive)
+            // an anemone's colony is a polyp's body, drawn and asked as an animal
+            .filter(|(_, c)| c.alive && !world.corals.is_anemone(c))
             .map(|(i, c)| json!([c.id, layer_byte(value(i), 0.0, 1.0, false)]))
             .collect();
         json!({ "name": name, "unit": "share", "lo": 0.0, "hi": 1.0, "log": false, "colonies": rows })
@@ -675,6 +678,16 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                     per[y * g.w + x] += f64::from(rep);
                 }
             }
+            // a settled polyp at its foot's cell (one adrift is a piece in the water, not counted)
+            for p in world.animals.polyps.iter().filter(|p| !p.adrift) {
+                let (x, y) = (usize::from(p.foot.0) / FINE, usize::from(p.foot.1) / FINE);
+                if let Some(per) = heads.get_mut(usize::from(p.species))
+                    && x < g.w
+                    && y < g.h
+                {
+                    per[y * g.w + x] += 1.0;
+                }
+            }
             for p in &world.animals.pools {
                 let sp = usize::from(p.species);
                 let Some(per) = heads.get_mut(sp) else { continue };
@@ -723,12 +736,15 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
     let forager = world.animals.foragers.iter().find(|f| f.a.id as u32 == id);
     let a = match forager {
         Some(f) => &f.a,
-        None => world
-            .animals
-            .list
-            .iter()
-            .find(|a| a.id as u32 == id)
-            .ok_or_else(|| InspectError::NotFound(format!("no animal {id}")))?,
+        None => match world.animals.list.iter().find(|a| a.id as u32 == id) {
+            Some(a) => a,
+            None => {
+                return match world.animals.polyps.iter().position(|p| p.id as u32 == id) {
+                    Some(i) => Ok(polyp(world, i)),
+                    None => Err(InspectError::NotFound(format!("no animal {id}"))),
+                };
+            }
+        },
     };
     let def = &world.animals.defs[usize::from(a.species)];
     let full = def.body.reserve_max * a.c;
@@ -769,6 +785,58 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         v["shell_mol"] = json!(f.shell_mol);
     }
     Ok(v)
+}
+
+/// A polyp (`Animals::polyps[i]`): labels and values only. `stage` is `"piece"`, `"young"` or
+/// `"adult"`; `tissue`, `symbionts` (a part of it) and `reserve` are mol C of its colony (or,
+/// adrift, of its piece); `extension` is its crown's mean (0 to 1, the tissue's whole mean while
+/// it has no crown), `stress` its cells' highest (0 to 1) and `age` days. A polyp adrift has
+/// no cells: its extension and stress answer 0.
+fn polyp(world: &World, i: usize) -> Value {
+    use reef_core::animal::polyp::{STAGE_ADULT, STAGE_YOUNG};
+    let p = &world.animals.polyps[i];
+    let def = &world.animals.defs[usize::from(p.species)];
+    let stage = match p.stage {
+        STAGE_ADULT => "adult",
+        STAGE_YOUNG => "young",
+        _ => "piece",
+    };
+    let colony = world.corals.colonies.iter().find(|c| c.id == p.colony);
+    let piece = world.corals.adrift.iter().find(|q| q.id == p.colony);
+    let (host, symbionts, reserve) = match (colony, piece) {
+        (Some(c), _) => (
+            c.cells.iter().map(|k| k.host_c).sum::<f64>(),
+            c.cells.iter().map(|k| k.sym_c).sum::<f64>(),
+            c.reserve_c,
+        ),
+        (None, Some(q)) => (q.host_c, q.sym_c, q.reserve_c),
+        (None, None) => (0.0, 0.0, 0.0),
+    };
+    let (extension, stress) = colony.map_or((0.0, 0.0), |c| {
+        let below = world.corals.species[c.species as usize].anemone.as_ref().map_or(0, reef_core::coral::anemone::below_crown);
+        let crown = if c.cells.len() > below { &c.cells[below..] } else { &c.cells[..] };
+        (
+            crown.iter().map(|k| f64::from(k.ext)).sum::<f64>() / crown.len().max(1) as f64,
+            c.cells.iter().map(|k| f64::from(k.stress)).fold(0.0, f64::max),
+        )
+    });
+    json!({
+        "kind": "polyp",
+        "id": p.id as u32,
+        "species": def.name,
+        "latin": def.latin,
+        "stage": stage,
+        "layer": if p.layer == Layer::Rock { "rock" } else { "front" },
+        "x": p.foot.0,
+        "y": p.foot.1,
+        "tissue": host + symbionts,
+        "symbionts": symbionts,
+        "reserve": reserve,
+        "extension": extension,
+        "stress": stress,
+        "age": p.age_s / 86_400.0,
+        "adrift": p.adrift,
+    })
 }
 
 fn cell(world: &World, x: usize, y: usize) -> Result<Value, InspectError> {
@@ -881,8 +949,15 @@ fn layer_name(layer: Layer) -> &'static str {
     }
 }
 
+/// The entry of the polyp whose body colony `id` is (`polyp`), or None for a coral's colony: an
+/// anemone's colony and its cells are asked as the animal (design, section 7).
+fn polyp_of(world: &World, id: u32) -> Option<Value> {
+    world.animals.polyps.iter().position(|p| p.colony == id).map(|i| polyp(world, i))
+}
+
 /// A coral colony: what it is, its stores, the flow round it and the mean of what its living
-/// patches sense and answer (empty for a dead colony).
+/// patches sense and answer (empty for a dead colony). A polyp's colony answers the polyp's
+/// entry (`polyp`).
 fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
     let i = world
         .corals
@@ -891,6 +966,9 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
         .position(|c| c.id == id)
         .ok_or_else(|| InspectError::NotFound(format!("no colony {id}")))?;
     let c = &world.corals.colonies[i];
+    if let Some(v) = polyp_of(world, c.id) {
+        return Ok(v);
+    }
     let sp = &world.corals.species[c.species as usize];
     let patches = c.cells.iter().filter(|cell| cell.host_c > 0.0).count();
     let (mut mean_in, mut mean_out) = (Vec::new(), Vec::new());
@@ -908,6 +986,7 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
     let controller = match &c.behaviour {
         reef_core::coral::controller::CoralBehaviour::Network(_) => "network",
         reef_core::coral::controller::CoralBehaviour::Rule(_) => "rule",
+        reef_core::coral::controller::CoralBehaviour::Polyp(_) => "polyp",
     };
     let mut v = json!({
         "id": c.id,
@@ -943,7 +1022,8 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
 
 /// One coral patch (a fine cell of a layer): its light, its tissue per m² of its face and
 /// what its network senses and answers. A cell inside a branch or of a dead colony has no
-/// tissue: its tissue values are 0 and `inputs` and `outputs` are empty.
+/// tissue: its tissue values are 0 and `inputs` and `outputs` are empty. A cell of a polyp's
+/// body answers the polyp's entry (`polyp`).
 fn patch(world: &World, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
     let occ = &world.corals.occ[layer as usize];
     if x >= occ.w || y >= occ.h {
@@ -963,6 +1043,9 @@ fn patch(world: &World, layer: Layer, x: usize, y: usize) -> Result<Value, Inspe
         return Err(InspectError::NotFound(format!("no coral at ({x}, {y})")));
     };
     let c = &world.corals.colonies[i];
+    if let Some(v) = polyp_of(world, c.id) {
+        return Ok(v);
+    }
     let cell = &c.cells[k];
     let area = c.patch_area_m2(&world.corals.species[c.species as usize]);
     // one pass over the colony gives the light and the network's view of every cell
@@ -2425,6 +2508,73 @@ mod tests {
         assert_eq!(tro["kind"], "animal");
         assert!(tro["represents"].as_u64().unwrap() >= 1);
         assert!(arr.iter().all(|s| s["name"] != "tisbe"), "unsold tisbe not listed");
+    }
+
+    #[test]
+    fn the_shop_sells_no_aiptasia() {
+        let w = crate::test_world::with_polyp(3);
+        assert!(w.animals.defs.iter().any(|d| d.name == "aiptasia"), "the tank knows the animal");
+        assert!(w.corals.species.iter().any(|s| s.name == "exaiptasia_diaphana"), "and its tissue");
+        let list = answer(&w, &Question::SpeciesList, false).unwrap();
+        let names: Vec<&str> = list.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"pocillopora_damicornis") && names.contains(&"trochus"));
+        assert!(!names.contains(&"aiptasia") && !names.contains(&"exaiptasia_diaphana"), "{names:?}");
+        // and no sheet of either is a sold one
+        assert!(sold_animal_index(&w, "aiptasia").is_none());
+    }
+
+    #[test]
+    fn a_polyp_is_inspected_by_its_id() {
+        let mut w = crate::test_world::with_polyp(3);
+        let id = w.animals.polyps[0].id;
+        let (tissue, symbionts, reserve) = {
+            let c = &w.corals.colonies[0];
+            (c.tissue_c(), c.cells.iter().map(|k| k.sym_c).sum::<f64>(), c.reserve_c)
+        };
+        w.animals.polyps[0].age_s = 3.0 * 86_400.0;
+        for cell in &mut w.corals.colonies[0].cells {
+            cell.ext = 0.5;
+            cell.stress = 0.25;
+        }
+        let v = answer(&w, &Question::Animal { id: id as u32 }, false).unwrap();
+        assert_eq!((v["kind"].as_str(), v["species"].as_str(), v["stage"].as_str()), (Some("polyp"), Some("aiptasia"), Some("adult")));
+        assert!((v["tissue"].as_f64().unwrap() - tissue).abs() < 1e-12 * tissue);
+        assert_eq!(v["symbionts"].as_f64(), Some(symbionts));
+        assert_eq!(v["reserve"].as_f64(), Some(reserve));
+        assert_eq!((v["extension"].as_f64(), v["stress"].as_f64(), v["age"].as_f64()), (Some(0.5), Some(0.25), Some(3.0)));
+        assert!(matches!(answer(&w, &Question::Animal { id: u32::MAX }, false), Err(InspectError::NotFound(_))));
+    }
+
+    #[test]
+    fn a_polyps_colony_and_cells_answer_the_polyp_not_a_coral() {
+        let w = crate::test_world::with_polyp(3);
+        let p = &w.animals.polyps[0];
+        let c = w.corals.colonies.iter().find(|c| c.id == p.colony).unwrap();
+        assert!(w.corals.is_anemone(c));
+        // the colony asked by its id: the polyp's entry
+        let v = answer(&w, &Question::Colony { id: c.id }, false).unwrap();
+        assert_eq!((v["kind"].as_str(), v["id"].as_u64()), (Some("polyp"), Some(u64::from(p.id as u32))));
+        // a cell of its body (the foot and the crown alike): the polyp's entry
+        for cell in [&c.cells[0], c.cells.last().unwrap()] {
+            let v = answer(&w, &Question::Patch { layer: c.layer, x: cell.x as usize, y: cell.y as usize }, false).unwrap();
+            assert_eq!(v["kind"], "polyp", "{v}");
+        }
+        // the corals' layers leave it out
+        for name in ["reserve", "stress"] {
+            let v = answer(&w, &Question::Layer { name: name.into() }, false).unwrap();
+            let ids: Vec<u64> = v["colonies"].as_array().unwrap().iter().map(|r| r[0].as_u64().unwrap()).collect();
+            let corals = w.corals.colonies.iter().filter(|k| k.alive && !w.corals.is_anemone(k)).count();
+            assert!(!ids.contains(&u64::from(c.id)) && ids.len() == corals, "{name}: {ids:?}");
+        }
+        // the animals layer counts it at its foot, as one of its species
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        let sp = usize::from(p.species);
+        assert_eq!(v["species"][sp]["name"], "aiptasia");
+        let g = &w.grid;
+        let at = (p.foot.1 as usize / FINE) * g.w + p.foot.0 as usize / FINE;
+        assert_eq!(v["species"][sp]["heads"][at].as_u64(), Some(1));
+        let all: u64 = v["species"][sp]["heads"].as_array().unwrap().iter().map(|h| h.as_u64().unwrap()).sum();
+        assert_eq!(all, 1);
     }
 
     #[test]

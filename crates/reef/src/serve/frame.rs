@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
 use super::pictures::{
-    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES,
+    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_POLYPS, TAG_SHAPES,
     WIRE_ORDER,
 };
 use super::wire::PROTOCOL;
@@ -72,6 +72,10 @@ pub struct Frame {
     pub lamp: Vec<f64>,
     /// Since the previous frame.
     pub events: Vec<Event>,
+    /// Each settled polyp's id (its low 32 bits, as the polyps picture names it) and the id of
+    /// its colony, in the order of the polyps picture: an event naming a colony (a sting's
+    /// `CoralAttacked`) is so told to be a polyp's.
+    pub polyp_colonies: Vec<(u32, u32)>,
     /// The pictures this frame carries and those viewers hold. Kinds: `corals::kinds`. Films:
     /// transmission of the film per band, 255 = clear, slot-major: the 16 bands of slot 0 in the
     /// order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th cell of
@@ -298,6 +302,11 @@ impl Frame {
         if differs(TAG_ANIMALS, &animals) {
             pictures.set(TAG_ANIMALS, Arc::new(animals));
         }
+        // the polyps are compared the same way
+        let polyps = super::polyps::picture(world);
+        if differs(TAG_POLYPS, &polyps) {
+            pictures.set(TAG_POLYPS, Arc::new(polyps));
+        }
         // The current changes once a tank day, when the day's solve of the water takes effect
         // (`World::pending_flow`). It is compared with what viewers hold on every frame that may
         // carry pictures and sent only if it differs: after that step, or when viewers hold
@@ -367,6 +376,7 @@ impl Frame {
             colonies: corals::colonies(world),
             lamp,
             events,
+            polyp_colonies: world.animals.polyps.iter().filter(|p| !p.adrift).map(|p| (p.id as u32, p.colony)).collect(),
             pictures,
             storage_error: None,
             behind_s: 0,
@@ -995,7 +1005,7 @@ mod tests {
     fn hello_names_the_species() {
         let w = world();
         let h = hello(&w, 20);
-        assert_eq!(h.species.len(), 3);
+        assert_eq!(h.species.len(), 4);
         let mont = h.species.iter().find(|s| s.name == "montipora_capricornis").expect("Montipora");
         assert_eq!(mont.plan, reef_core::coral::species::BodyPlan::StonyPlating);
         assert_eq!(mont.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["orange", "green", "purple"]);

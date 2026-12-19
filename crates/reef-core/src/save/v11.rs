@@ -249,7 +249,8 @@ impl Corals {
     #[cfg(test)]
     pub(crate) fn from_current(c: &crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.iter().map(SpeciesDef::from_current).collect(),
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(SpeciesDef::from_current).collect(),
             colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
             adrift: c.adrift.iter().map(Piece::from_current).collect(),

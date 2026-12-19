@@ -49,6 +49,7 @@ impl SpeciesDef {
             body: self.body.upgrade(Some(&model.body), is_xenia),
             stony: self.stony.map(|s| s.upgrade(model.stony.as_ref())),
             soft: self.soft,
+            anemone: None,
             stock: self.stock,
             sheet: Default::default(),
         }
@@ -231,10 +232,13 @@ impl Corals {
     pub fn from_current(c: &crate::coral::Corals) -> Corals {
         let net = |b: &crate::coral::controller::CoralBehaviour| match b {
             crate::coral::controller::CoralBehaviour::Network(net) => net.clone(),
-            crate::coral::controller::CoralBehaviour::Rule(_) => panic!("legacy coral records store networks only"),
+            crate::coral::controller::CoralBehaviour::Rule(_) | crate::coral::controller::CoralBehaviour::Polyp(_) => {
+                panic!("legacy coral records store networks only")
+            }
         };
         Corals {
-            species: c.species.iter().map(|d| SpeciesDef {
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(|d| SpeciesDef {
                 name: d.name.clone(),
                 latin: d.latin.clone(),
                 origin: d.origin.clone(),

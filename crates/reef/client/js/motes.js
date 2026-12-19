@@ -357,6 +357,30 @@ export class Motes {
     }
   }
 
+  // What leaves an animal shows where it leaves (framework design, section 10): up to `n`
+  // particle motes (flakes, the `pom_c` kind) are set within half a cell of (x, y) at `depth`
+  // where the water there is open, each a different one of those there are, from a place drawn
+  // at random. None is added: the number still follows the open water's particles. How many
+  // were set.
+  release(x, y, depth, n) {
+    const list = this.snow;
+    if (!this.water || list.length === 0) return 0;
+    const from = Math.floor(this.random() * list.length);
+    let set = 0;
+    for (let k = 0; k < Math.min(n, list.length); k++) {
+      const m = list[(from + k) % list.length];
+      const nx = x + this.random() - 0.5, ny = y + this.random() - 0.5;
+      if (!this.isOpen(nx, ny, depth)) continue;
+      m.x = nx;
+      m.y = ny;
+      m.depth = depth;
+      m.stuck = 0;
+      m.at = -1;
+      set++;
+    }
+    return set;
+  }
+
   // Brings `list` to `want` motes: the newest go, new ones appear at random open places.
   fit(list, want) {
     if (!this.water || this.water.open.length === 0) want = 0;

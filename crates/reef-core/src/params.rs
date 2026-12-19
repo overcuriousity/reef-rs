@@ -115,6 +115,10 @@ pub struct CoralParams {
     pub uptake_share: f64,
     /// How long a touch is felt, s.
     pub touch_fade_s: f64,
+    /// The touch above which a coral's or an anemone's polyps stay drawn in
+    /// (`coral::rule::touched`); below it they reopen. A touch of 1 fades below it after
+    /// `ln(1 / touch_close_at) × touch_fade_s`.
+    pub touch_close_at: f64,
     /// Over how long a patch averages the light it remembers, h.
     pub light_memory_h: f64,
     /// Share of its tissue a fully extended patch loses when it is disturbed.
@@ -408,6 +412,8 @@ impl Params {
         positive("coral.uptake_share", c.uptake_share)?;
         share("coral.uptake_share", c.uptake_share)?;
         positive("coral.touch_fade_s", c.touch_fade_s)?;
+        positive("coral.touch_close_at", c.touch_close_at)?;
+        share("coral.touch_close_at", c.touch_close_at)?;
         positive("coral.light_memory_h", c.light_memory_h)?;
         positive("coral.acclim_days", c.acclim_days)?;
         if !(c.pigment_min > 0.0 && c.pigment_min <= 1.0) {

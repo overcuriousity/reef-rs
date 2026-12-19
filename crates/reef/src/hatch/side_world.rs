@@ -42,12 +42,13 @@ impl Tank {
     /// set at for the checks (`reef_core::coral::place::check_place`, which `tools/place-frags`
     /// uses too). The checks set one frag of every species in the species' order into a tank
     /// without corals, so the place is found the same way: on a copy of `world` with every
-    /// colony taken out, a frag of each species before this one is set first, then this one's
-    /// place is read. A tank that already holds the checks' frags (the water's run) so gives
+    /// coral taken out, a frag of each species before this one is set first, then this one's
+    /// place is read. A polyp's colony is no coral: the polyps stay in the copy, as the tank's
+    /// other animals do, and their cells stay taken. A tank that already holds the checks' frags (the water's run) so gives
     /// the place the first of them stands at, not the next free one.
     pub fn of(world: &World, species: usize) -> Result<Tank, String> {
         let mut empty = world.clone();
-        let ids: Vec<u32> = empty.corals.colonies.iter().map(|c| c.id).collect();
+        let ids: Vec<u32> = empty.corals.colonies.iter().filter(|c| !empty.corals.is_anemone(c)).map(|c| c.id).collect();
         for id in ids {
             empty.apply(Command::RemoveCoral { id }).map_err(|e| e.to_string())?;
         }
@@ -621,7 +622,8 @@ pub fn evaluate_behaviour(
     let mut world = base.clone();
     let placeholder = match behaviour {
         reef_core::coral::controller::CoralBehaviour::Network(net) => net.clone(),
-        reef_core::coral::controller::CoralBehaviour::Rule(_) => reef_core::coral::brain::naive_net(),
+        reef_core::coral::controller::CoralBehaviour::Rule(_)
+        | reef_core::coral::controller::CoralBehaviour::Polyp(_) => reef_core::coral::brain::naive_net(),
     };
     match place_at(&mut world, species, &placeholder, at) {
         Ok(id) => {
@@ -1023,6 +1025,22 @@ pub(crate) mod tests {
             assert_eq!(tank.flow_m_s, Tank::of(&empty, species).unwrap().flow_m_s);
         }
         assert_eq!(w.corals.colonies.len(), 2, "the tank itself is not changed");
+    }
+
+    /// A tank's polyps stay in the copy the place is found on, as its other animals do: their
+    /// colonies are not corals to take out, and the place found keeps off them.
+    #[test]
+    fn the_tanks_place_is_found_in_a_tank_with_a_polyp() {
+        let w = crate::test_world::with_polyp(3);
+        let polyp = w.animals.polyps[0].colony;
+        assert!(w.corals.colonies.iter().any(|c| c.id == polyp && w.corals.is_anemone(c)));
+        let cells: Vec<(usize, usize)> = w.corals.colonies.iter().find(|c| c.id == polyp).unwrap().cells.iter()
+            .map(|k| (usize::from(k.x), usize::from(k.y))).collect();
+        for species in [0, 1] {
+            let tank = Tank::of(&w, species).unwrap();
+            assert!(!cells.contains(&tank.at), "species {species}: the place is not the polyp's cell");
+        }
+        assert_eq!(w.animals.polyps.len(), 1, "the tank itself is not changed");
     }
 
     /// With a tank the side world has its parameters and its lamp's spectrum, the frag stands

@@ -18,6 +18,10 @@ pub enum BodyPlan {
     /// A stony coral that lays down thin plates: its tips grow as a branching coral's do, but
     /// level out to the side (`Stony::level_deg`), so a fork makes a tier above and one below.
     StonyPlating,
+    /// A sea anemone: one polyp of a foot on the rock, a column and a crown of tentacles
+    /// (`SpeciesDef::anemone`, `coral::anemone`). Its colony is the tissue half of an animal,
+    /// the polyp, which decides for it; it lays down no skeleton.
+    Anemone,
 }
 
 impl BodyPlan {
@@ -35,7 +39,8 @@ pub struct SpeciesDef {
     pub origin: String,
     pub plan: BodyPlan,
     pub rule: CoralRule,
-    #[serde(rename = "dial")]
+    /// The rule's dials; none for an anemone, whose dials are its polyp's.
+    #[serde(default, rename = "dial")]
     pub dials: Vec<DialDef>,
     #[serde(rename = "form")]
     pub forms: Vec<ColourForm>,
@@ -44,6 +49,8 @@ pub struct SpeciesDef {
     pub stony: Option<Stony>,
     #[serde(default)]
     pub soft: Option<Soft>,
+    #[serde(default)]
+    pub anemone: Option<Anemone>,
     /// Starter networks from the hatchery, best first. A species file never holds them: the
     /// built-in species get theirs from `species/<name>/stock.bin` (`read_stock`), and a
     /// world file carries the stock it was stocked from.
@@ -209,6 +216,39 @@ pub struct Soft {
     pub adrift_max_days: f64,
 }
 
+/// What an anemone has besides: the shape of its body on the fine grid, how it creeps and how
+/// pieces of it come and go. Lengths in cells are fine cells of 3 mm. Units and sources are in
+/// the species file (`species/exaiptasia_diaphana/species.toml`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anemone {
+    /// The name of the animal species whose polyps this tissue belongs to.
+    pub polyp: String,
+    pub foot_cells: f64,
+    pub column_cells: f64,
+    pub crown_cells: f64,
+    /// The tentacles' tissue area on each crown cell, m², besides the cell's own.
+    pub crown_m2_per_cell: f64,
+    /// Days from a torn piece to a young polyp with tentacles.
+    pub young_at_days: f64,
+    /// The tissue carbon of the full adult shape, mol.
+    pub adult_at_c: f64,
+    /// The share of its parent's host, symbionts and reserve a torn piece takes.
+    pub piece_share: f64,
+    pub creep_cells_per_h: f64,
+    pub blue_move_gain: f64,
+    pub light_move_cut: f64,
+    pub move_cells_fed: f64,
+    pub move_cells_starved: f64,
+    pub tear_hunger: f64,
+    pub regrow_chance: f64,
+    pub let_go_per_day: f64,
+    /// Adult polyps a new tank's live rock brings.
+    pub rock_brings: f64,
+    pub attach_per_hour: f64,
+    pub adrift_max_days: f64,
+}
+
 /// The table `key` of `t` with every `{ value, unit, source }` entry replaced by its value.
 fn plain(t: &mut toml::Table, key: &str) -> Result<(), String> {
     if let Some(v) = t.get(key) {
@@ -227,7 +267,7 @@ impl SpeciesDef {
         if table.contains_key("stock") {
             return Err("a species file holds no stock: the stock is the file stock.bin beside it".into());
         }
-        for key in ["body", "stony", "soft"] {
+        for key in ["body", "stony", "soft", "anemone"] {
             plain(&mut table, key)?;
         }
         if let Some(toml::Value::Array(forms)) = table.get_mut("form") {
@@ -372,7 +412,57 @@ impl SpeciesDef {
         if b.sym_c_m2_max < b.sym_c_m2 {
             return Err("body.sym_c_m2_max is below body.sym_c_m2".into());
         }
+        if (self.plan == BodyPlan::Anemone) != self.anemone.is_some() {
+            return Err("an anemone needs [anemone], and only an anemone has one".into());
+        }
+        if (self.plan == BodyPlan::Anemone) != (self.rule == CoralRule::Anemone) {
+            return Err("an anemone takes the rule Anemone, and only an anemone does".into());
+        }
         match (self.plan, &self.stony, &self.soft) {
+            (BodyPlan::Anemone, None, None) => {
+                let a = self.anemone.as_ref().expect("checked above");
+                if a.polyp.is_empty() {
+                    return Err("anemone.polyp must name the polyp's animal species".into());
+                }
+                let whole = |what: &str, v: f64| {
+                    if v.is_finite() && v >= 0.0 && v.fract() == 0.0 {
+                        Ok(())
+                    } else {
+                        Err(format!("{what} must be a whole number of cells, is {v}"))
+                    }
+                };
+                whole("anemone.foot_cells", a.foot_cells)?;
+                whole("anemone.column_cells", a.column_cells)?;
+                whole("anemone.crown_cells", a.crown_cells)?;
+                if a.foot_cells != 1.0 {
+                    return Err(format!("anemone.foot_cells must be 1, is {}", a.foot_cells));
+                }
+                for (what, v) in [
+                    ("anemone.young_at_days", a.young_at_days),
+                    ("anemone.adult_at_c", a.adult_at_c),
+                    ("anemone.piece_share", a.piece_share),
+                    ("anemone.creep_cells_per_h", a.creep_cells_per_h),
+                    ("anemone.move_cells_fed", a.move_cells_fed),
+                    ("anemone.move_cells_starved", a.move_cells_starved),
+                    ("anemone.adrift_max_days", a.adrift_max_days),
+                ] {
+                    above_zero(what, v)?;
+                }
+                for (what, v) in [
+                    ("anemone.crown_m2_per_cell", a.crown_m2_per_cell),
+                    ("anemone.blue_move_gain", a.blue_move_gain),
+                    ("anemone.light_move_cut", a.light_move_cut),
+                    ("anemone.tear_hunger", a.tear_hunger),
+                    ("anemone.rock_brings", a.rock_brings),
+                ] {
+                    number(what, v)?;
+                }
+                share("anemone.piece_share", a.piece_share)?;
+                share("anemone.regrow_chance", a.regrow_chance)?;
+                share("anemone.let_go_per_day", a.let_go_per_day)?;
+                share("anemone.attach_per_hour", a.attach_per_hour)
+            }
+            (BodyPlan::Anemone, _, _) => Err("an anemone has no [stony] and no [soft]".into()),
             (plan @ (BodyPlan::StonyBranching | BodyPlan::StonyPlating), Some(s), None) => {
                 number("stony.level_deg", s.level_deg)?;
                 number("stony.plate_rise_deg", s.plate_rise_deg)?;
@@ -386,7 +476,8 @@ impl SpeciesDef {
                     BodyPlan::StonyBranching if s.level_deg != 0.0 || s.plate_rise_deg != 0.0 => {
                         return Err("a branching coral has stony.level_deg and stony.plate_rise_deg 0".into());
                     }
-                    _ => {}
+                    BodyPlan::StonyPlating | BodyPlan::StonyBranching => {}
+                    BodyPlan::SoftStalked | BodyPlan::Anemone => unreachable!("a stony plan"),
                 }
                 for (what, v) in [
                     ("stony.calc_n", s.calc_n),
@@ -459,31 +550,35 @@ pub fn write_stock(nets: &[Net]) -> Vec<u8> {
     postcard::to_allocvec(nets).expect("serialising to memory cannot fail")
 }
 
-/// The species compiled into the program: Pocillopora damicornis, pulsing xenia, then the
-/// plating Montipora capricornis (added 2026-12-12, after the others, so a tank's species keep
-/// their places), each
-/// with its stock and its sheet. A species file, a stock or a sheet that does not fit the
-/// program stops it here, named.
+/// The species compiled into the program: Pocillopora damicornis, pulsing xenia, the plating
+/// Montipora capricornis (added 2026-12-12), then the glass anemone Exaiptasia diaphana (added
+/// 2026-12-18), each after the others so a tank's species keep their places. Each comes with
+/// its stock and its sheet; the anemone has no stock (its polyps decide for it, and nothing
+/// reads a stock for it). A species file, a stock or a sheet that does not fit the program
+/// stops it here, named.
 pub fn built_in() -> Vec<SpeciesDef> {
-    let files: [(&str, &[u8]); 3] = [
+    let files: [(&str, Option<&[u8]>); 4] = [
         (
             include_str!("../../species/pocillopora_damicornis/species.toml"),
-            include_bytes!("../../species/pocillopora_damicornis/stock.bin"),
+            Some(include_bytes!("../../species/pocillopora_damicornis/stock.bin")),
         ),
         (
             include_str!("../../species/pulsing_xenia/species.toml"),
-            include_bytes!("../../species/pulsing_xenia/stock.bin"),
+            Some(include_bytes!("../../species/pulsing_xenia/stock.bin")),
         ),
         (
             include_str!("../../species/montipora_capricornis/species.toml"),
-            include_bytes!("../../species/montipora_capricornis/stock.bin"),
+            Some(include_bytes!("../../species/montipora_capricornis/stock.bin")),
         ),
+        (include_str!("../../species/exaiptasia_diaphana/species.toml"), None),
     ];
     files
         .iter()
         .map(|(text, stock)| {
             let mut def = SpeciesDef::from_toml(text).expect("a built-in species file is valid");
-            def.stock = read_stock(&def.name, stock).unwrap_or_else(|e| panic!("{e}"));
+            if let Some(stock) = stock {
+                def.stock = read_stock(&def.name, stock).unwrap_or_else(|e| panic!("{e}"));
+            }
             def.sheet = sheet::built_in(&def.name).unwrap_or_else(|| panic!("{}: no sheet", def.name));
             def
         })
@@ -499,7 +594,7 @@ mod tests {
     #[test]
     fn the_built_in_species_load_and_validate() {
         let all = built_in();
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         let (poc, xen) = (&all[0], &all[1]);
         assert_eq!(poc.name, "pocillopora_damicornis");
         assert_eq!(xen.name, "pulsing_xenia");
@@ -522,6 +617,61 @@ mod tests {
         for d in &all {
             d.validate().unwrap();
         }
+    }
+
+    const AIPTASIA: &str = include_str!("../../species/exaiptasia_diaphana/species.toml");
+
+    #[test]
+    fn the_anemone_species_loads_and_validates() {
+        let all = built_in();
+        let names: Vec<&str> = all.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["pocillopora_damicornis", "pulsing_xenia", "montipora_capricornis", "exaiptasia_diaphana"]);
+        let an = &all[3];
+        assert_eq!((an.plan, an.rule), (BodyPlan::Anemone, CoralRule::Anemone));
+        assert!(!an.plan.is_stony());
+        assert!(an.stony.is_none() && an.soft.is_none());
+        assert!(an.dials.is_empty() && CoralRule::Anemone.dial_names().is_empty());
+        assert!(an.stock.is_empty(), "an anemone has no stock");
+        let a = an.anemone.as_ref().unwrap();
+        assert_eq!(a.polyp, "aiptasia");
+        // the sources' values (docs/tasks/2026-12-13-aiptasia-sources.md, 3.1 and 3.2)
+        assert_eq!((an.body.host_c_m2, an.body.sym_c_m2, an.body.reach_cells), (0.3, 0.085, 1.0));
+        assert_eq!((a.foot_cells, a.column_cells, a.crown_cells, a.crown_m2_per_cell), (1.0, 6.0, 5.0, 2.2e-4));
+        assert_eq!((a.young_at_days, a.adult_at_c, a.piece_share, a.tear_hunger), (7.0, 6.3e-4, 0.0056, 0.55));
+        assert_eq!((a.attach_per_hour, a.adrift_max_days), (0.7, 2.0));
+        assert_eq!(an.forms.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["brown"]);
+        assert!(an.forms[0].pigments.is_empty());
+        assert!(!an.sheet.summary.is_empty());
+        an.validate().unwrap();
+    }
+
+    #[test]
+    fn an_anemone_plan_needs_an_anemone_table() {
+        let cut = AIPTASIA.find("\n[anemone]").unwrap();
+        let end = AIPTASIA.find("\n[[form]]").unwrap();
+        let without = format!("{}{}", &AIPTASIA[..cut], &AIPTASIA[end..]);
+        let err = SpeciesDef::from_toml(&without).unwrap_err();
+        assert!(err.contains("an anemone needs [anemone]"), "{err}");
+        // and only an anemone has one; nor does it have a stony or a soft table
+        let all = built_in();
+        let mut poc = all[0].clone();
+        poc.anemone = all[3].anemone.clone();
+        assert!(poc.validate().unwrap_err().contains("[anemone]"));
+        let mut an = all[3].clone();
+        an.soft = all[1].soft.clone();
+        assert!(an.validate().unwrap_err().contains("no [soft]"));
+        let mut an = all[3].clone();
+        an.anemone.as_mut().unwrap().column_cells = 2.5;
+        assert!(an.validate().unwrap_err().contains("anemone.column_cells"));
+        let mut an = all[3].clone();
+        an.anemone.as_mut().unwrap().piece_share = 1.5;
+        assert!(an.validate().unwrap_err().contains("anemone.piece_share"));
+        let mut an = all[3].clone();
+        an.dials = all[0].dials.clone();
+        assert!(an.validate().unwrap_err().contains("dials"));
+        let mut mont = all[2].clone();
+        (mont.rule, mont.dials) = (CoralRule::Anemone, Vec::new());
+        assert!(mont.validate().unwrap_err().contains("rule Anemone"));
     }
 
     #[test]

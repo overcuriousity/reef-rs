@@ -67,6 +67,8 @@ test("what_the_panels_say_of_the_tank_is_short", () => {
     eventText({ Born: { id: 7, parent: 3, step: 100, abilities: 1 } }),
     eventText({ Extinct: { id: 12, step: 100 } }),
     eventText({ Culled: { id: 9, step: 100 } }),
+    eventText({ PolypTorn: { parent: 4, piece: 9, step: 10 } }),
+    eventText({ CoralAttacked: { attacker: 21, victim: 2, step: 10 } }, new Map([[21, 4]])),
     modeText({ mode: "Live" }), modeText({ mode: { FastForward: { done: 8640, total: 86400 } } }),
   ];
   const needs = { par_min: 104, par_stress: 314, flow_min: 0.12, temp_max_c: 30, omega_min: 2.5, feeds_on: ["particles"] };

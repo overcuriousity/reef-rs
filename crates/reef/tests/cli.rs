@@ -104,13 +104,17 @@ fn info_lists_the_colonies() {
     let o = reef(&dir, &["info", "c.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let text = stdout(&o);
-    // (a 5 cm frag: as many patches as it has cells, a stalk being tissue throughout)
-    let cells = w.corals.colonies[0].cells.len();
+    // (a 5 cm frag: as many patches as it has cells, a stalk being tissue throughout; the
+    // colonies of the Aiptasia polyps the new tank's rock brought are listed, but their cells
+    // are no patches)
+    let frag = w.corals.colonies.iter().find(|c| c.species == 1).unwrap();
+    let cells = frag.cells.len();
     assert!(cells > 12);
-    assert!(text.contains(&format!("corals    1 colonies, 1 alive, {cells} patches")), "{text}");
+    let n = w.corals.colonies.len();
+    assert!(text.contains(&format!("corals    {n} colonies, {n} alive, {cells} patches")), "{text}");
     let line = text.lines().find(|l| l.contains("pulsing_xenia")).unwrap_or_else(|| panic!("no colony line:\n{text}"));
     assert!(
-        line.contains("#1")
+        line.contains(&format!("#{}", frag.id))
             && line.contains("front")
             && line.contains("alive")
             && line.contains(&format!("{cells} cells")),
@@ -119,16 +123,20 @@ fn info_lists_the_colonies() {
     assert!(text.contains("rock layer:") && text.contains("front layer: 0 rock and"), "{text}");
     // every species in the file states its needs
     let needs: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("needs: light from")).collect();
-    assert_eq!(needs.len(), 3, "{text}");
+    assert_eq!(needs.len(), 4, "{text}");
     assert!(needs[0].contains("saturation above 1.0; feeds on particles, drifting microbes"), "{}", needs[0]);
     assert!(needs[1].contains("°C; feeds on"), "a soft coral states no saturation: {}", needs[1]);
     assert!(needs[2].contains("saturation above 1.0; feeds on"), "the plating Montipora builds skeleton: {}", needs[2]);
+    assert!(!needs[3].contains("saturation"), "the anemone builds no skeleton: {}", needs[3]);
     assert!(text.contains("species   montipora_capricornis, 16 stock networks"), "{text}");
+    assert!(text.contains("species   exaiptasia_diaphana, 0 stock networks"), "{text}");
     let stock = reef_core::coral::species::built_in()[1].stock.len();
     assert!(text.contains(&format!("species   pulsing_xenia, {stock} stock networks")), "{text}");
-    // a tank without corals says so
+    // a new tank holds no coral, only its rock's Aiptasia polyps, whose cells are no patches
+    let polyps = reef_core::load(&dir.join("a.reef")).unwrap().animals.polyps.len();
+    assert!(polyps > 0);
     let o = reef(&dir, &["info", "a.reef"]);
-    assert!(stdout(&o).contains("corals    0 colonies, 0 alive, 0 patches"), "{}", stdout(&o));
+    assert!(stdout(&o).contains(&format!("corals    {polyps} colonies, {polyps} alive, 0 patches")), "{}", stdout(&o));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -187,6 +195,10 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
     w.animals.list.clear();
     w.animals.pools.clear();
+    // (nor the Aiptasia polyps the new tank's rock brought, which are fed as corals)
+    for p in std::mem::take(&mut w.animals.polyps) {
+        w.corals.remove([&w.grid, &w.front], p.colony).unwrap();
+    }
     reef_core::save(&w, &dir.join("empty.reef")).unwrap();
     let o = reef(&dir, &["run", "empty.reef", "--days", "0.0005", "--out", "b.reef"]);
     assert!(o.status.success(), "{}", stderr(&o));

@@ -24,9 +24,8 @@ use crate::fields::{N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
-use crate::params::{
-    CoralParams, EquipmentParams, Hydro, Kinetics, LightParams, LiveRock, Organic, Physics, PlumeParams, Start,
-};
+use super::v13::CoralParams;
+use crate::params::{EquipmentParams, Hydro, Kinetics, LightParams, LiveRock, Organic, Physics, PlumeParams, Start};
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 use crate::world::MIGRATED_WORM_SHARE;
@@ -232,7 +231,7 @@ impl Params {
             start: self.start,
             light: self.light,
             equipment: self.equipment,
-            coral: self.coral,
+            coral: self.coral.upgrade(),
             plume: self.plume,
             hydro: self.hydro,
             animal: self.animal.upgrade(),
@@ -248,7 +247,7 @@ impl Params {
             start: p.start.clone(),
             light: p.light.clone(),
             equipment: p.equipment.clone(),
-            coral: p.coral.clone(),
+            coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
             hydro: p.hydro.clone(),
             animal: AnimalParams::from_current(&p.animal),

@@ -48,7 +48,7 @@ const baseSpecies = () => [
 ];
 function hello(species = baseSpecies()) {
   return {
-    protocol: 12, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 13, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, slabs: 8, band_centres_nm: BAND_NM, band_full_umol: FULL,
     scatter: 0.3, scatter_reach: 3, species,
   };
@@ -959,4 +959,82 @@ test("a_copepod_settling_on_the_sand_glides_there_and_never_jumps", () => {
   }
   assert.ok(most < 1.5, `no hop: the largest move between two moments is ${most} art pixels`);
   assert.ok(Math.abs(last - settled.py) < 1e-6, `it ends where the picture puts it: ${last} vs ${settled.py}`);
+});
+
+test("a_polyp_is_drawn_standing_on_its_foot_and_found_by_a_click", () => {
+  const set = setUp({ emptyShapes: true, colonies: [] });
+  // an adult, open, on the rock layer: its foot's fine cell (20, 150)
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: false };
+  set.tank.polyps = [polyp];
+  set.cs.draw(set.tank, set.corals, 0);
+  const b = bounds(set);
+  // about 17 art pixels tall, its lowest row at the foot's cell, drawn at the rock layer's depth
+  const [fx, fy] = project(PW, 20 * CORAL_PX + 1.5, 150 * CORAL_PX + 1.5, DEPTH.rock).map(Math.floor);
+  assert.equal(b.y1, fy, `${JSON.stringify(b)}`);
+  assert.ok(b.y1 - b.y0 + 1 >= 16 && b.y1 - b.y0 + 1 <= 17, `${JSON.stringify(b)}`);
+  assert.ok(b.x0 < fx && b.x1 > fx);
+  assert.equal(set.cs.polypAt(set.tank, fx, fy), 0);
+  assert.equal(set.cs.polypAt(set.tank, fx, fy - 30), -1, "nothing above its crown");
+  // closed, it is shorter
+  set.tank.polyps = [{ ...polyp, ext: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  const shut = bounds(set);
+  assert.ok(shut.y1 - shut.y0 < b.y1 - b.y0);
+  // a bleached one is paler where it is drawn
+  set.tank.polyps = [{ ...polyp, ext: 0, sym: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  const pale = brightness(px(set.cs.pixels, fx, fy - 2));
+  set.tank.polyps = [{ ...polyp, ext: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  assert.ok(pale > brightness(px(set.cs.pixels, fx, fy - 2)), "paler without symbionts");
+});
+
+test("a_dying_polyp_sets_particle_motes_at_its_body", () => {
+  const set = setUp({ emptyShapes: true, colonies: [] });
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: false };
+  set.tank.polyps = [polyp];
+  set.tank.frame = { ...set.tank.frame, readings: { pom_c: 1e-3 } };
+  set.cs.stepMotes(set.tank, set.corals, 0);
+  set.cs.stepMotes(set.tank, set.corals, 10);
+  const near = () => set.cs.motes.snow.filter((m) => Math.abs(m.x - 10.25) < 1.5 && Math.abs(m.y - 74.25) < 1.5).length;
+  const before = near();
+  const count = set.cs.motes.count;
+  // the frame that brings its death; the picture without it
+  set.tank.frame = { ...set.tank.frame, step: 2, events: [{ PolypDied: { id: 41, step: 2 } }] };
+  set.tank.polyps = [];
+  set.cs.stepMotes(set.tank, set.corals, 20);
+  assert.ok(near() > before, `${near()} against ${before}`);
+  assert.equal(set.cs.motes.count, count, "moved, not added");
+});
+
+test("a_polyps_sting_sets_particle_motes_where_the_stung_coral_loses_tissue", () => {
+  // a coral (colony id 5) with one cell four fine cells right of the polyp's foot
+  const set = setUp({ cells: [{ x: 24, y: 150, colony: 0, layer: 0 }], patches: [{}], colonies: [colony(5)] });
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: true };
+  set.tank.polyps = [polyp];
+  set.tank.frame = { ...set.tank.frame, readings: { pom_c: 1e-3 }, polyp_colonies: [[41, 77]], events: [] };
+  set.cs.stepMotes(set.tank, set.corals, 0);
+  set.cs.stepMotes(set.tank, set.corals, 10);
+  // the victim's cell (24, 150) is environment cell place (12.25, 75.25)
+  const near = () => set.cs.motes.snow.filter((m) => Math.abs(m.x - 12.25) <= 0.5 && Math.abs(m.y - 75.25) <= 0.5).length;
+  const before = near();
+  const count = set.cs.motes.count;
+  // a stinging polyp without an event (it hit nothing) sets none
+  set.tank.polyps = [{ ...polyp }];
+  set.tank.frame = { ...set.tank.frame, step: 2, events: [] };
+  set.cs.stepMotes(set.tank, set.corals, 20);
+  assert.equal(near(), before, "no event, no flakes");
+  // nor does a coral's attack
+  set.tank.frame = { ...set.tank.frame, step: 3, events: [{ CoralAttacked: { attacker: 9, victim: 5, step: 3, lost_c: 1e-6 } }] };
+  set.cs.stepMotes(set.tank, set.corals, 30);
+  assert.equal(near(), before, "a coral's attack is not a polyp's");
+  // the polyp's colony stings the coral: flakes at the stung cell, once per event
+  const event = { CoralAttacked: { attacker: 77, victim: 5, step: 4, lost_c: 1e-6 } };
+  set.tank.frame = { ...set.tank.frame, step: 4, events: [event] };
+  set.cs.stepMotes(set.tank, set.corals, 40);
+  const after = near();
+  assert.ok(after > before, `${after} against ${before}`);
+  assert.equal(set.cs.motes.count, count, "moved, not added");
+  set.cs.stepMotes(set.tank, set.corals, 41);
+  assert.ok(near() <= after, "the same frame's event is not taken again");
 });

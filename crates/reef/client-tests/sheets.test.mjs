@@ -80,7 +80,7 @@ test("the_sheet_says_met_and_not_met", () => {
   assert.match(rows[2].value, /≤ 30 °C/);
   assert.match(rows[2].note, /25/);
   assert.match(rows[3].note, /0\.8/);
-  assert.match(rows[4].value, /particles and drifting microbes/);
+  assert.match(rows[4].value, /particles, drifting microbes/);
   assert.match(rows[1].note, /^places 0\/6354/);
   assert.match(rows[1].value, /≥ 0\.12 m\/s/);
 });

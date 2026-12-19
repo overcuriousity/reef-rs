@@ -332,7 +332,7 @@ test("motes_behind_the_rock_are_hidden_by_it", () => {
 const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 function hello() {
   return {
-    protocol: 12,
+    protocol: 13,
     cell_mm: 6,
     cfg: { length_cells: 8, depth_m: 0.3, seed: 7 },
     width: 8,
@@ -413,4 +413,21 @@ test("the_scene_steps_motes_by_the_real_time_and_reset_drops_them", () => {
   cs.draw(tank, corals, 1_000_100);
   assert.notEqual(cs.motes.snow[0], m);
   assert.equal(cs.motes.snow.length, 8);
+});
+
+test("released_motes_start_where_they_leave_and_none_is_added", () => {
+  const kinds = new Uint8Array(10 * 10);
+  kinds[5 * 10 + 5] = ROCK; // a rock cell beside the place
+  const tank = tankOf(10, 10, { kinds });
+  const m = motesAt(tank, Array.from({ length: 20 }, (_, i) => [0.5 + (i % 3) * 0.1, 0.5, 0.5]));
+  const set = m.release(4.6, 5.5, 0.5, 6);
+  assert.ok(set > 0 && set <= 6, `${set}`);
+  assert.equal(m.snow.length, 20, "none added");
+  const near = m.snow.filter((s) => Math.abs(s.x - 4.6) <= 0.5 && Math.abs(s.y - 5.5) <= 0.5);
+  assert.equal(near.length, set);
+  assert.ok(near.every((s) => !inSolid(tank, s)), "never into the rock");
+  // without particles in the water there is nothing to set
+  const clear = new Motes();
+  clear.setWater(tank);
+  assert.equal(clear.release(4.6, 5.5, 0.5, 6), 0);
 });

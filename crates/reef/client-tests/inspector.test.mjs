@@ -430,3 +430,43 @@ test("patchCellUnder_reads_typed_array_shapes_and_uses_colonyDepth", () => {
   assert.deepEqual(patchCellUnder(shapes, 1, tankW, px, py, colonyDepth), { layer: "front", x: 60, y: 70 });
   assert.equal(patchCellUnder(shapes, 9, tankW, px, py, colonyDepth), null);
 });
+
+test("a_polyp_shows_its_stage_tissue_and_extension_and_can_be_removed", async () => {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const posts = [];
+  const api = { get: () => new Promise(() => {}), post: async (path, body, key) => posts.push({ path, body, key }) };
+  const inspector = new Inspector(root, api, () => null);
+  inspector.keyNow = () => "k".repeat(24);
+  const polyp = {
+    kind: "polyp", id: 41, species: "aiptasia", latin: "Exaiptasia diaphana", stage: "adult", layer: "rock",
+    x: 20, y: 150, tissue: 6.3e-4, symbionts: 1.2e-4, reserve: 2e-5, extension: 0.75, stress: 0.125, age: 12.5,
+    adrift: false,
+  };
+  inspector.showAnimal(41);
+  inspector.renderAnimal(polyp);
+  const text = root.querySelector('[data-i="body"]').textContent;
+  assert.match(text, /Exaiptasia diaphana, adult/);
+  assert.match(text, /stageadult/);
+  assert.match(text, /tissue0\.000630 mol C/);
+  assert.match(text, /symbionts0\.000120 mol C/);
+  assert.match(text, /reserve0\.0000200 mol C/);
+  assert.match(text, /extension75\.0 %/);
+  assert.match(text, /stress0\.125/);
+  assert.match(text, /age12\.5 days/);
+  assert.match(text, /rock layer/);
+  assert.doesNotMatch(text, /stands for|last meal/, "no forager's lines");
+  const out = root.querySelector('[data-i="take-out"]');
+  assert.ok(out, "a polyp can be removed");
+  assert.equal(out.textContent, "Remove");
+  out.click();
+  await settle();
+  assert.match(doc.asked[0], /piece of its foot may stay/);
+  assert.deepEqual(posts, [{ path: "api/command", body: { RemoveAnimal: { id: 41 } }, key: "k".repeat(24) }]);
+  // adrift: no place on the rock
+  inspector.renderAnimal({ ...polyp, adrift: true });
+  assert.match(root.querySelector('[data-i="body"]').textContent, /adrift/);
+});

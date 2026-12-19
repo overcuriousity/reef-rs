@@ -163,6 +163,10 @@ fn run_side_worlds(
     let mut behaviours = BTreeMap::new();
     for species in 0..reference.corals.species.len() {
         let def = &reference.corals.species[species];
+        // an anemone has no stock and no rule of its own: its polyps decide for it
+        if def.plan == reef_core::coral::species::BodyPlan::Anemone {
+            continue;
+        }
         let tank = Tank::of(reference, species)?;
         let base = side_world::side_world_of(seed, &water, Some(&tank));
         let site = side_world::site_for(&base, species, Some(&tank))?;
@@ -195,10 +199,12 @@ fn run_arm(
         w.corals.use_rules();
     }
     let initial = w.inventory();
+    // a polyp's colony is the polyp's tissue, moved and torn by it: no coral to compare
     let starts: BTreeMap<u32, ColonyStart> = w
         .corals
         .colonies
         .iter()
+        .filter(|c| !w.corals.is_anemone(c))
         .map(|c| {
             (c.id, ColonyStart {
                 species: w.corals.species[c.species as usize].name.clone(),
@@ -373,14 +379,30 @@ mod tests {
                     assert!(value.is_finite());
                 }
             }
-            assert_eq!(network.side_world_score.len(), original.corals.species.len());
-            assert_eq!(rule.side_world_score.len(), original.corals.species.len());
+            // every coral species, not the anemone, which has no rule or stock of its own
+            let corals = original.corals.species.iter().filter(|d| d.plan != reef_core::coral::species::BodyPlan::Anemone).count();
+            assert_eq!(corals, 3);
+            assert_eq!(network.side_world_score.len(), corals);
+            assert_eq!(rule.side_world_score.len(), corals);
             assert!(network.side_world_score.values().chain(rule.side_world_score.values()).all(|v| v.is_finite()));
         }
         assert_eq!(report.means.len(), 2);
         let text = serde_json::to_string_pretty(&report).unwrap();
         assert!(text.contains("\"days\": 10") && text.contains("\"seeds\": [\n    1,\n    2\n  ]"));
         assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap().get("winner").is_none());
+    }
+
+    /// A reference that holds an Aiptasia polyp runs: its side worlds keep the polyp, and its
+    /// colony, which the polyp moves, is not compared as a coral's.
+    #[test]
+    fn a_reference_with_a_polyp_runs_and_compares_its_corals_only() {
+        let w = crate::test_world::with_polyp(3);
+        let report = compare_span(&w, "polyp.reef".into(), 27, 3).unwrap();
+        assert_eq!(report.runs.len(), 4);
+        for run in &report.runs {
+            assert!(run.colonies.is_empty(), "{:?}", run.colonies);
+            assert_eq!(run.side_world_score.len(), 3);
+        }
     }
 
     #[test]

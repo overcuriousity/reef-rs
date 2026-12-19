@@ -139,10 +139,12 @@ pub fn small_world(seed: u64) -> crate::world::World {
     made.lock().unwrap().entry(seed).or_insert(w).clone()
 }
 
-/// The smallest allowed tank of `seed`, made afresh (for tests about making a world).
+/// The smallest allowed tank of `seed`, made afresh (for tests about making a world). Its live
+/// rock brings no Aiptasia polyps (`World::create_without_rock_polyps`): unit tests look at one
+/// thing at a time, and the tests of polyps put in their own.
 pub fn new_small_world(seed: u64) -> crate::world::World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
-    crate::world::World::create(cfg, no_copepods(), 0).unwrap()
+    crate::world::World::create_without_rock_polyps(cfg, no_copepods(), 0).unwrap()
 }
 
 /// The default parameters without the copepods, bristle worms and amphipods a new tank's rock

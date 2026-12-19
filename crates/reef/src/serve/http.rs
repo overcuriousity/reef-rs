@@ -1098,7 +1098,7 @@ mod tests {
     use super::*;
     use crate::serve::frame::Mode;
     use crate::serve::pictures::{
-        Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_SHAPES,
+        Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_POLYPS, TAG_SHAPES,
     };
     use serde_json::Value;
     use std::io::Read;
@@ -1301,7 +1301,7 @@ mod tests {
         // the copepods the live rock brought are not
         assert_eq!(
             t["pictures"],
-            serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT, TAG_ANIMALS, TAG_GLASS])
+            serde_json::json!([TAG_KINDS, TAG_FILMS, TAG_LIGHT, TAG_SHAPES, TAG_CURRENT, TAG_ANIMALS, TAG_GLASS, TAG_POLYPS])
         );
         let (tag, _, light) = picture(&msgs[3]);
         assert_eq!(tag, TAG_LIGHT);

@@ -40,9 +40,8 @@ use crate::fields::{Field, N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C, Ledger};
 use crate::net::Net;
-use crate::params::{
-    CoralParams, EquipmentParams, Hydro, LiveRock,  Organic, Physics, PlumeParams, Start,
-};
+use super::v13::CoralParams;
+use crate::params::{EquipmentParams, Hydro, LiveRock, Organic, Physics, PlumeParams, Start};
 use super::v23::AnimalParams;
 use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
@@ -123,7 +122,7 @@ impl Params {
             start: self.start,
             light: self.light.upgrade(),
             equipment: self.equipment,
-            coral: self.coral,
+            coral: self.coral.upgrade(),
             plume: self.plume,
             hydro: self.hydro,
             animal: self.animal.upgrade(),
@@ -139,7 +138,7 @@ impl Params {
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
-            coral: p.coral.clone(),
+            coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
             hydro: p.hydro.clone(),
             animal: AnimalParams::from_current(&p.animal),
@@ -457,6 +456,7 @@ impl SpeciesDef {
             body: self.body.upgrade(hit.map(|h| &h.body), is_xenia),
             stony: self.stony.map(|s| s.upgrade(hit.and_then(|h| h.stony.as_ref()))),
             soft: self.soft,
+            anemone: None,
             stock: self.stock,
             sheet: Default::default(),
         }
@@ -575,7 +575,8 @@ impl Corals {
 
     fn from_current(c: &crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.iter().map(SpeciesDef::from_current).collect(),
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(SpeciesDef::from_current).collect(),
             colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
             adrift: c.adrift.clone(),
@@ -734,6 +735,7 @@ impl Animals {
             water: self.water,
             pools: self.pools,
             shells: Vec::new(),
+            polyps: Vec::new(),
             today: self.today,
             yesterday: self.yesterday,
             today_by_species: Vec::new(),
@@ -843,6 +845,7 @@ impl Animals {
             water,
             pools,
             shells: Vec::new(),
+            polyps: Vec::new(),
             today: self.today,
             yesterday: self.yesterday,
             today_by_species: Vec::new(),

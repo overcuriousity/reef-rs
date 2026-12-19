@@ -1,0 +1,17 @@
+# The sheet of the glass anemone's polyp: what a keeper reads about it.
+#
+# Every care statement says what the polyp does in this simulation, and names the publication
+# that the behaviour rests on, with the date it was read. Behaviour the simulation does not
+# have is not stated, however well it is known of real anemones.
+
+summary = "A small, translucent brown sea anemone: a foot on the rock, a column about 2.5 cm tall and a crown of stinging tentacles. Each polyp is one real animal; all its matter is in its tissue, which lives as the corals' tissue does."
+
+origin = "Warm shallow seas and mangroves. It comes into aquaria uninvited, on live rock and coral specimens."
+
+[[care]]
+text = "Touched by a snail or an amphipod, it closes within seconds and opens again slowly."
+source = "Lam et al. 2017, PeerJ 5:e2996 (read 2026-12-18): the column contracts into a ball within two to three seconds of a touch"
+
+[[care]]
+text = "It creeps over the rock, more often when hungry, and tears small pieces off its foot, more when starved."
+source = "Bedgood et al. 2020, Mar. Biol. 167 (read 2026-12-18)"

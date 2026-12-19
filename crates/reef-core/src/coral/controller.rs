@@ -15,27 +15,32 @@ use crate::rng::Rng;
 pub enum CoralBehaviour {
     Network(Net),
     Rule(Dials),
+    /// An anemone's colony: no dials of its own (they are its polyp's). The outputs its polyp's
+    /// rule wrote last, one set for the whole polyp, applied to every cell.
+    Polyp([f32; N_OUT]),
 }
 
 impl CoralBehaviour {
     pub fn network(&self) -> Option<&Net> {
         match self {
             CoralBehaviour::Network(net) => Some(net),
-            CoralBehaviour::Rule(_) => None,
+            CoralBehaviour::Rule(_) | CoralBehaviour::Polyp(_) => None,
         }
     }
 
     pub fn network_mut(&mut self) -> Option<&mut Net> {
         match self {
             CoralBehaviour::Network(net) => Some(net),
-            CoralBehaviour::Rule(_) => None,
+            CoralBehaviour::Rule(_) | CoralBehaviour::Polyp(_) => None,
         }
     }
 
-    pub fn answers(&self, rule: CoralRule, body: &Body, inputs: &[[f32; N_IN]]) -> Vec<[f32; N_OUT]> {
+    /// `touch_close_at` is `coral.touch_close_at`, for a rule (`CoralRule::decide`).
+    pub fn answers(&self, rule: CoralRule, body: &Body, inputs: &[[f32; N_IN]], touch_close_at: f32) -> Vec<[f32; N_OUT]> {
         match self {
             CoralBehaviour::Network(net) => crate::coral::brain::answers(net, inputs),
-            CoralBehaviour::Rule(dials) => inputs.iter().map(|x| rule.decide(x, dials, body)).collect(),
+            CoralBehaviour::Rule(dials) => inputs.iter().map(|x| rule.decide(x, dials, body, touch_close_at)).collect(),
+            CoralBehaviour::Polyp(out) => vec![*out; inputs.len()],
         }
     }
 
@@ -49,6 +54,8 @@ impl CoralBehaviour {
             CoralBehaviour::Rule(dials) => CoralBehaviour::Rule(
                 dials.mutated(defs, &mut Rng::new(seed, step, parent_id), p.microbe.mut_sigma as f32),
             ),
+            // the dials are the polyp's, inherited with the polyp
+            CoralBehaviour::Polyp(out) => CoralBehaviour::Polyp(*out),
         }
     }
 
@@ -65,18 +72,20 @@ impl CoralBehaviour {
             CoralBehaviour::Rule(dials) => {
                 dials.is_finite() && dials.0.iter().zip(defs).all(|(v, d)| *v >= d.min && *v <= d.max)
             }
+            CoralBehaviour::Polyp(out) => out.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)),
         }
     }
 }
 
 impl Corals {
     /// Switches a comparison copy to starting-dial rules, leaving every body and saved stock intact.
+    /// An anemone's colony keeps its polyp's outputs: its dials are the polyp's.
     pub fn use_rules(&mut self) {
         let Corals { species, colonies, adrift, .. } = self;
-        for c in colonies.iter_mut() {
+        for c in colonies.iter_mut().filter(|c| !matches!(c.behaviour, CoralBehaviour::Polyp(_))) {
             c.behaviour = CoralBehaviour::Rule(starting_dials(&species[c.species as usize].dials));
         }
-        for piece in adrift.iter_mut() {
+        for piece in adrift.iter_mut().filter(|p| !matches!(p.behaviour, CoralBehaviour::Polyp(_))) {
             piece.behaviour = CoralBehaviour::Rule(starting_dials(&species[piece.species as usize].dials));
         }
     }
@@ -98,8 +107,8 @@ mod tests {
         let inputs = vec![[0.0; N_IN], [0.3; N_IN], [1.0; N_IN]];
         let controller = CoralBehaviour::Network(net.clone());
         let body = built_in().remove(1).body;
-        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs), answers(&net, &inputs));
-        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs), controller.answers(CoralRule::Xenia, &body, &inputs));
+        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs, 0.05), answers(&net, &inputs));
+        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs, 0.05), controller.answers(CoralRule::Xenia, &body, &inputs, 0.05));
     }
 
     #[test]
@@ -120,6 +129,29 @@ mod tests {
         for (v, def) in d.0.iter().zip(&defs[0].dials) {
             assert!(v.is_finite() && *v >= def.min && *v <= def.max);
         }
+    }
+
+    #[test]
+    fn use_rules_leaves_a_polyp_alone() {
+        let mut w = crate::testutil::coral_world(3);
+        let mut out = [0.0f32; N_OUT];
+        out[crate::coral::brain::COUT_EXTEND] = 0.7;
+        w.corals.colonies[0].behaviour = CoralBehaviour::Polyp(out);
+        w.corals.use_rules();
+        assert_eq!(w.corals.colonies[0].behaviour, CoralBehaviour::Polyp(out));
+        assert!(matches!(w.corals.colonies[1].behaviour, CoralBehaviour::Rule(_)));
+        // a polyp's colony answers its polyp's outputs on every cell, inherits them unchanged,
+        // and holds only outputs between 0 and 1
+        let polyp = CoralBehaviour::Polyp(out);
+        let body = built_in().remove(3).body;
+        assert_eq!(polyp.answers(CoralRule::Anemone, &body, &[[0.0; N_IN], [1.0; N_IN]], 0.05), vec![out, out]);
+        assert_eq!(polyp.mutated(&[], 7, 11, 3, &Params::default_params()), polyp);
+        assert!(polyp.is_valid(&[]) && polyp.network().is_none());
+        out[0] = 1.5;
+        assert!(!CoralBehaviour::Polyp(out).is_valid(&[]));
+        out[0] = f32::NAN;
+        assert!(!CoralBehaviour::Polyp(out).is_valid(&[]));
+        assert_eq!(CoralRule::Anemone.decide(&[1.0; N_IN], &starting_dials(&[]), &body, 0.05), [0.0; N_OUT]);
     }
 
     #[test]

@@ -22,9 +22,7 @@ use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{LightField, N_BANDS, TankClock};
 use crate::net::Net;
-use crate::params::{
-    CoralParams, EquipmentParams, LiveRock,  Organic, Physics, PlumeParams, Start,
-};
+use crate::params::{EquipmentParams, LiveRock, Organic, Physics, PlumeParams, Start};
 use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
 
@@ -32,6 +30,52 @@ use super::v14::Hydro;
 
 /// What the upgrade says it changed, for `reef migrate`.
 pub const NOTE: &str = "format 13 upgraded to 14: the tank holds animals, none yet; Pocillopora catches copepods; the parameters gain the animals' section; the front glass gains its tiles of film, bare, their water taken from the open water";
+
+/// What holds for every coral, as formats 13 to 26 held it: without `touch_close_at`
+/// (stage 3, patch 4, 2026-12-19), which a tank carried over gets as the program's default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoralParams {
+    pub max_patches: usize,
+    pub uptake_share: f64,
+    pub touch_fade_s: f64,
+    pub light_memory_h: f64,
+    pub disturb_loss: f64,
+    pub acclim_days: f64,
+    pub pigment_min: f64,
+    pub excess_set: f64,
+    pub npq_max: f64,
+}
+
+impl CoralParams {
+    pub(crate) fn upgrade(self) -> crate::params::CoralParams {
+        crate::params::CoralParams {
+            max_patches: self.max_patches,
+            uptake_share: self.uptake_share,
+            touch_fade_s: self.touch_fade_s,
+            touch_close_at: crate::params::Params::default_params().coral.touch_close_at,
+            light_memory_h: self.light_memory_h,
+            disturb_loss: self.disturb_loss,
+            acclim_days: self.acclim_days,
+            pigment_min: self.pigment_min,
+            excess_set: self.excess_set,
+            npq_max: self.npq_max,
+        }
+    }
+
+    pub(crate) fn from_current(c: &crate::params::CoralParams) -> CoralParams {
+        CoralParams {
+            max_patches: c.max_patches,
+            uptake_share: c.uptake_share,
+            touch_fade_s: c.touch_fade_s,
+            light_memory_h: c.light_memory_h,
+            disturb_loss: c.disturb_loss,
+            acclim_days: c.acclim_days,
+            pigment_min: c.pigment_min,
+            excess_set: c.excess_set,
+            npq_max: c.npq_max,
+        }
+    }
+}
 
 /// The parameters as format 13 held them: every section of today but the animals'.
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,7 +106,7 @@ impl Params {
             start: self.start,
             light: self.light.upgrade(),
             equipment: self.equipment,
-            coral: self.coral,
+            coral: self.coral.upgrade(),
             plume: self.plume,
             hydro: self.hydro.upgrade(),
             animal: d.animal,
@@ -79,7 +123,7 @@ impl Params {
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
-            coral: p.coral.clone(),
+            coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
             hydro: Hydro::from_current(&p.hydro),
         }
@@ -260,6 +304,7 @@ impl SpeciesDef {
             body: self.body.upgrade(catch),
             stony: self.stony.map(|s| s.upgrade(model.stony.as_ref())),
             soft: self.soft,
+            anemone: None,
             stock: self.stock,
             sheet: Default::default(),
         }
@@ -312,7 +357,8 @@ impl Corals {
 
     pub(crate) fn from_current(c: &crate::coral::Corals) -> Corals {
         Corals {
-            species: c.species.iter().map(SpeciesDef::from_current).collect(),
+            // (no format before 27 knew an anemone)
+            species: c.species.iter().filter(|d| d.plan != crate::coral::species::BodyPlan::Anemone).map(SpeciesDef::from_current).collect(),
             colonies: c.colonies.iter().map(Colony::from_current).collect(),
             next_id: c.next_id,
             adrift: c.adrift.iter().map(Piece::from_current).collect(),

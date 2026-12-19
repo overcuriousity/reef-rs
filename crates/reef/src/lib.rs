@@ -16,7 +16,7 @@ pub(crate) mod test_world {
     use reef_core::{Params, World, WorldConfig};
 
     /// The smallest tank (150 cells long, 0.3 m deep) of `seed`, its step 0 at `start_unix_s`,
-    /// with 40 of its copepods out of their pools (`pool::bring_out`).
+    /// with 40 of its copepods out of their pools (`pool::bring_out`) and no Aiptasia polyp.
     /// Making a tank takes a second or two, so each is made once per test run and cloned.
     pub fn small(seed: u64, start_unix_s: i64) -> World {
         static MADE: OnceLock<Mutex<HashMap<(u64, i64), World>>> = OnceLock::new();
@@ -25,9 +25,14 @@ pub(crate) mod test_world {
             return w.clone();
         }
         // made outside the lock, so that tests asking for other tanks need not wait
-        let mut w =
-            World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed }, Params::default_params(), start_unix_s)
-                .unwrap();
+        // (without the Aiptasia polyps a new tank's rock brings: the tests look at one thing at
+        // a time, and those of polyps put in their own)
+        let mut w = World::create_without_rock_polyps(
+            WorldConfig { length_cells: 75, depth_m: 0.3, seed },
+            Params::default_params(),
+            start_unix_s,
+        )
+        .unwrap();
         // a new tank's copepods all hide in pools; 40 come out, for the tests of single animals
         reef_core::animal::pool::bring_out(&mut w, 40);
         made.lock().unwrap().entry((seed, start_unix_s)).or_insert(w).clone()
@@ -67,6 +72,34 @@ pub(crate) mod test_world {
         w.add_frag(1, 0, Layer::Rock, x2, y2).unwrap();
         let (x3, y3) = frag_site(&w, 1, Layer::Front, 0, 0);
         w.add_frag(1, 0, Layer::Front, x3, y3).unwrap();
+        w
+    }
+
+    /// The small tank of `seed` at midnight with one adult Aiptasia polyp, half the adult's
+    /// tissue, standing on a rock top of the rock layer (animal species `aiptasia`).
+    pub fn with_polyp(seed: u64) -> World {
+        use reef_core::coral::FREE;
+        let mut w = small(seed, 0);
+        let sp = w.animals.defs.iter().position(|d| d.name == "aiptasia").expect("the tank knows aiptasia") as u16;
+        let tissue_name = w.animals.defs[sp as usize].tissue.clone().unwrap();
+        let an = w.corals.species.iter().find(|d| d.name == tissue_name).unwrap().anemone.clone().unwrap();
+        let foot = {
+            let fine = w.fine(Layer::Rock);
+            w.rock_sites()
+                .into_iter()
+                .find(|&(x, y)| {
+                    x >= 3
+                        && x + 3 < fine.occ.w
+                        && y > 10
+                        && fine.is_rock(x, y + 1)
+                        && (0..9).all(|k| (x - 2..=x + 2).all(|xx| fine.is_water(xx, y - k) && fine.occ.get(xx, y - k) == FREE))
+                })
+                .expect("the small tank has a rock top for a polyp")
+        };
+        let dials = reef_core::behaviour::starting_dials(&w.animals.defs[sp as usize].dials);
+        let tissue = 0.5 * an.adult_at_c;
+        w.new_polyp(sp, Layer::Rock, foot, 0.0, 0.8 * tissue, 0.2 * tissue, 0.1 * tissue, dials, reef_core::animal::polyp::STAGE_ADULT)
+            .unwrap();
         w
     }
 }
