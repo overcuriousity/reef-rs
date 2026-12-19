@@ -571,3 +571,77 @@ done; wait
 Expected wall time: 30 × about 144 s = about 1.2 h per tank at the cost of a new tank; a tank
 gets costlier as its animals multiply (patch 3's 30-day runs took 2.2 to 2.6 h on 3 threads
 beside a game), so **about 1.5 to 3 h** for both at once.
+
+## Patch 4: the 30-day side-world check (2026-12-19, run once)
+
+Approved by the owner (2026-12-19) as prepared above, without a placement override. Program at
+b720faf (patch 4 with the `coral_probe` options). One tank from `reef new --seed 7 --start-unix
+0` (3 adult polyps), copied into two runs at once, 30 tank days each, lamp 1000, fed 0.18 g a day
+(two meals) and unfed, `NEAR_FRAGS=pocillopora_damicornis FAR_FRAGS=3`, `RAYON_NUM_THREADS=2`
+each, `nice -n 10`. Logs and tank outside git (session scratch, not kept). Wall time: fed 5,237 s
+(1 h 27 min), unfed 5,078 s (1 h 25 min), about 170 s a tank day; a normal test suite ran on the
+machine for a few minutes in the middle. Both runs passed; the books' drift stayed under 1.3e-13.
+
+Six Pocillopora frags (stock network 0) were set before day 0: frags 4, 5 and 16 beside the
+polyps (11.2, 5.0 and 14.1 fine cells from them, the nearest legal spots), frags 17, 18 and 19 as
+controls 69 to 147 fine cells from every polyp. The same frags stood in both runs.
+
+**Spread** (polyps standing, by stage; none adrift in any report):
+
+| day | fed: all (piece, young, adult) | unfed: all (piece, young, adult) |
+|---|---|---|
+| 0 | 3 (0, 0, 3) | 3 (0, 0, 3) |
+| 5 | 9 (6, 0, 3) | 9 (6, 0, 3) |
+| 10 | 13 (4, 6, 3) | 14 (5, 6, 3) |
+| 15 | 19 (7, 9, 3) | 16 (3, 10, 3) |
+| 20 | 21 (4, 14, 3) | 20 (4, 13, 3) |
+| 25 | 22 (2, 17, 3) | 24 (4, 17, 3) |
+| 30 | 25 (4, 18, 3) | 26 (4, 19, 3) |
+
+Aiptasia's carbon in all polyps (host + symbionts; mol C): day 0 1.89e-3 in both; day 30 3.40e-3
+fed (+80 %) and 2.92e-3 unfed (+55 %); reserve 2.7e-3 fed against 1.5e-3 unfed at day 30 (unfed
+6e-5 to 7e-5 over days 5 to 10, fed about 4e-4).
+
+- The three adults tore 22 (fed) and 23 (unfed) pieces in 30 days: about 1.7 and 1.8 a week
+  per adult. The design's rule gives 1.63 fed and 2.53 starved.
+- The polyp count never fell in a daily report: no polyp died, or none that was seen.
+- Pieces became young polyps after about 7 days, as set (`young_at_days`). **No young became an
+  adult in 30 days**: the adults stay the three of day 0. (An adult holds 6.3e-4 mol C,
+  `adult_at_c`; all young together hold at most about 1.5e-3 fed if the adults kept their own.)
+- The clones stay at their parents: the feet span x 134 to 271 fine cells at day 30 against 134
+  to 265 at day 0.
+
+**Corals within reach.** Frag 5 came within 1 fine cell of a polyp (the sting's reach) on day 15
+(fed) and day 10 (unfed) and stayed there to day 30; at most 2 polyps had a coral in reach at a
+time. Frags 4 and 16 never came within reach (11 to 14 cells). Host carbon, day 0 to day 30:
+
+| frag | where | fed | unfed |
+|---|---|---|---|
+| 5 | in reach from day 15 fed, day 10 unfed | −9.3 % | −17.3 % |
+| 4 | 11 cells, never in reach | −9.3 % | −18.3 % |
+| 16 | 12 to 14 cells, never in reach | −0.5 % | −6.1 % |
+| 17, 18, 19 | controls, far | +12.5, +14.0, +5.1 % | +5.4, 0.0, −3.1 % |
+
+While in reach, frag 5 lost 3.5 % (days 15 to 30, fed) and 11.8 % (days 10 to 30, unfed); frag 4,
+never in reach, lost 2.7 % and 12.2 % over the same days. **No sting damage can be told apart from
+what frag 4 lost beside it.** Frag 5 had a higher mean light stress (about 0.03) than the other frags
+(0.005 or less) from day 1, before any contact. No frag died; none bleached (share bleaching 0 %
+in every report).
+
+**Bleaching under the lamp.** None: Aiptasia's share bleaching stayed 0 %, its light stress p90
+at most 0.07 and max at most 0.11. Its symbionts per host carbon **rose** from 0.28 to 0.69 by day
+10 and then stayed at 0.60 (fed, day 30) and 0.74 (unfed); its symbionts' mean pigment share fell
+from 1.0 to 0.41 (fed) and 0.38 (unfed) by day 30, as Pocillopora's fell from 1.0 to 0.30.
+
+### For the owner
+
+- **Fed and unfed spread alike** (25 against 26 polyps; 1.7 against 1.8 pieces a week per
+  adult). The unfed polyps were hungry early (reserve a sixth of the fed ones' over days 5 to 10)
+  but their symbionts, about four times Pocillopora's per host carbon (0.74 against 0.19 at day 30), may feed them enough that hunger
+  hardly raises the tearing. Is this the intended Aiptasia, or should feeding show more?
+- **No young reaches adult in 30 days**, so all the spread comes from the three first adults and
+  grows linearly, not as an outbreak. Is that a sound pace for a month in a new tank?
+- **The sting shows no effect on the frag beside it** at 0.1 of the reached tissue a day; frag 5
+  lost no more than frag 4 at 11 cells. Keepers report damage and sometimes death (`docs/tasks/2026-12-13-aiptasia-sources.md`, section 4, item 7: the rate is an author's call). Keep, or raise?
+- **Symbionts double per host carbon in both runs** and the pigment share falls by more than half.
+  Wanted as Aiptasia's acclimation to a 1000 lamp, or a sign to look at?

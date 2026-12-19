@@ -1,6 +1,8 @@
 # Handoff: stage 3, patch 4 (Aiptasia) and the cause search of patch 3's findings
 
-Branch `claude/intelligent-mayer-c3221n` (2026-12-11 to 12-13). Two pieces of work, both open.
+Branch `claude/intelligent-mayer-c3221n` (2026-12-11 to 12-19). Both pieces of work are done:
+the cause search (section 1) and patch 4, Aiptasia (sections 2 and 3). What is left are the
+owner's open decisions (section 3).
 
 ## 1. The cause search of patch 3's findings (owner approved the multi-day runs, 2026-12-11)
 
@@ -52,7 +54,7 @@ for n in now noeat-full noeat-reduced eat-full; do d=30; [ $n = now ] && d=60; R
 `docs/gates-stage3.md` as "Patch 3: cause search", with findings for the owner; no value is
 changed for them without the owner.
 
-## 2. Patch 4: Aiptasia, the design round (in progress)
+## 2. Patch 4: Aiptasia, the design round (done; history)
 
 The sponge is deferred to after stage 3 (owner, 2026-12-11; cast design, sections 3 and 6). Sources
 on how far Aiptasia, the sponge and xenia move: `docs/tasks/2026-12-11-sessile-movement-sources.md`.
@@ -109,3 +111,42 @@ a builder check, the owner's approval, then the plan.
 **Corrected on the way:** the trochus runs on a rule set since 2026-12-10 (behaviour rules
 design), not a network; the crab is the first species that may get a network, if its design shows
 learning in life.
+
+## 3. Patch 4: built (2026-12-19)
+
+Design `docs/superpowers/specs/2026-12-13-stage3-patch4-aiptasia-design.md` (approach C), plan
+`docs/superpowers/plans/2026-12-13-stage3-patch4-aiptasia.md`, numbers
+`docs/tasks/2026-12-13-aiptasia-sources.md`. Built on this branch, 6c9bf08 to daa0178, plus the
+records: the anemone body plan and its species file, the polyp (the animal half), its rule
+(opening, closing on touch, stinging), creeping, tearing, growth, death, letting go and Remove
+with regrowth; live rock brings 3 adults to a new tank and format 27 gives an existing tank one,
+paid from the pores' dead material; the server sends polyps (protocol 13), the page draws them as
+pixel art, sting motes; the hatchery's side worlds keep the polyps.
+
+Checks (`docs/gates-stage3.md`): "Patch 4: speed (2026-12-19)" (a tank day about 144 s with the
+seeded polyps, 136 s with 303, against 148 s before: gate 1.5× met; both suites 3 min 57 s) and
+"Patch 4: the 30-day side-world check (2026-12-19, run once)".
+
+**Decided by the owner, 2026-12-18 and 12-19:**
+
+- Moves are counted per aquarium (Bedgood 2020): `move_per_h` 0.00363, about 1 cm a week fed.
+- Starved polyps tear more, per hour and independent of moving (option A): fed about 1.6 pieces
+  a week, starved about 2.5.
+- A piece becomes a young polyp by age (7 days), not by tissue carbon.
+- The derived thin tissue is kept (`host_c_m2` 0.3, `sym_c_m2` 0.085).
+- A touch ends at a threshold, for corals and Aiptasia alike (not when it decays to exactly 0).
+- Only adults tear.
+- The multi-day check ran as prepared (frags at the nearest legal spot, no placement override).
+
+**Open, for the owner:**
+
+- **The look**: judge the polyps against the real animal from browser screenshots (standing rule).
+- **Light and creeping** (sources note, section 4, item 2): ST22 strongly, BE20 not at all, KI23
+  blue only; `light_move_cut` 1.0 and `blue_move_gain` 1.0 are a compromise.
+- **Letting go and hunger** (item 5): BE20 fed 1 % a week, starved 22 %; one value (fed) is used.
+- **Coral daily totals count Aiptasia's colonies** (final review; to pair with `living.rs` later).
+- **From the 30-day check** (its "For the owner"): fed and unfed spread alike; no young reaches
+  adult in 30 days; the sting shows no effect on the frag in reach; symbionts per host carbon
+  rise from 0.28 to 0.6–0.74 and the pigment share falls by more than half.
+
+Next: patch 5, the crab (cast design, section 3); the corals are hatched once more after it.

@@ -140,7 +140,9 @@ Considered for how a species plugs in:
 3. Bristle worms and amphipods: the detritus loop.
 4. Aiptasia: the sessile plan. (Owner, 2026-12-11: the sponge is deferred to after stage 3,
    section 6; Aiptasia creeps on its foot, as real ones do; xenia stays as built. Sources:
-   `docs/tasks/2026-12-11-sessile-movement-sources.md`.)
+   `docs/tasks/2026-12-11-sessile-movement-sources.md`.) **Done 2026-12-19** (approach C, design
+   `2026-12-13-stage3-patch4-aiptasia-design.md`; checks in `docs/gates-stage3.md`; open owner
+   decisions in `docs/handoff-stage3-patch4.md`, section 3).
 5. The crab: predation on invertebrates and coral nips.
 
 Each patch is built and tested on side worlds and tiny unit worlds; the public tank is not migrated
