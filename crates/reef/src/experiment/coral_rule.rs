@@ -199,10 +199,12 @@ fn run_arm(
         w.corals.use_rules();
     }
     let initial = w.inventory();
+    // a polyp's colony is the polyp's tissue, moved and torn by it: no coral to compare
     let starts: BTreeMap<u32, ColonyStart> = w
         .corals
         .colonies
         .iter()
+        .filter(|c| !w.corals.is_anemone(c))
         .map(|c| {
             (c.id, ColonyStart {
                 species: w.corals.species[c.species as usize].name.clone(),
@@ -388,6 +390,19 @@ mod tests {
         let text = serde_json::to_string_pretty(&report).unwrap();
         assert!(text.contains("\"days\": 10") && text.contains("\"seeds\": [\n    1,\n    2\n  ]"));
         assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap().get("winner").is_none());
+    }
+
+    /// A reference that holds an Aiptasia polyp runs: its side worlds keep the polyp, and its
+    /// colony, which the polyp moves, is not compared as a coral's.
+    #[test]
+    fn a_reference_with_a_polyp_runs_and_compares_its_corals_only() {
+        let w = crate::test_world::with_polyp(3);
+        let report = compare_span(&w, "polyp.reef".into(), 27, 3).unwrap();
+        assert_eq!(report.runs.len(), 4);
+        for run in &report.runs {
+            assert!(run.colonies.is_empty(), "{:?}", run.colonies);
+            assert_eq!(run.side_world_score.len(), 3);
+        }
     }
 
     #[test]

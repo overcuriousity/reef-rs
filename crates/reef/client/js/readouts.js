@@ -260,10 +260,14 @@ function figureOfDays(days) {
   return Number.isInteger(days) ? String(days) : days.toFixed(2);
 }
 
-// An event of a frame in plain words.
-export function eventText(event) {
+// An event of a frame in plain words. `polypOf` maps a colony id to the polyp whose tissue it
+// is (the frames' `polyp_colonies`): such a colony is named as its Aiptasia, the number the
+// page shows. Null for a polyp's colony that died: the polyp's own `PolypDied` tells it.
+export function eventText(event, polypOf = new Map()) {
   const kind = Object.keys(event)[0];
   const e = event[kind] || {};
+  const name = (id) => (polypOf.has(id) ? `aiptasia #${polypOf.get(id)}` : `coral #${id}`);
+  const piece = (id) => (polypOf.has(id) ? `aiptasia #${polypOf.get(id)}` : `piece #${id}`);
   switch (kind) {
     case "Born": {
       const from = e.parent === null || e.parent === undefined ? ", new" : ` from ${e.parent}`;
@@ -279,11 +283,11 @@ export function eventText(event) {
     case "FlowRefreshed":
       return e.converged ? `flow refreshed (${e.iterations} steps)` : `flow refreshed (unsettled)`;
     case "CoralDied":
-      return `coral #${e.id} died (${e.cause})`;
+      return polypOf.has(e.id) ? null : `coral #${e.id} died (${e.cause})`;
     case "CoralGrew":
-      return `coral #${e.id} grew (+${e.cells})`;
+      return `${name(e.id)} grew (+${e.cells})`;
     case "CoralShrank":
-      return `coral #${e.id} shrank (-${e.cells})`;
+      return `${name(e.id)} shrank (-${e.cells})`;
     case "SkeletonBecameRock":
       return `skeleton became rock (${e.cells})`;
     case "CoralAdded":
@@ -295,19 +299,24 @@ export function eventText(event) {
     case "CoralSplit":
       return `coral #${e.parent} split into #${e.child}`;
     case "CoralAttacked":
-      return `coral #${e.attacker} attacked #${e.victim}`;
+      return `${name(e.attacker)} attacked ${name(e.victim)}`;
     case "PieceLetGo":
-      return `coral #${e.parent} shed piece #${e.piece}`;
+      // a polyp lets go whole: its colony is the piece
+      return e.parent === e.piece ? `${name(e.parent)} let go` : `${name(e.parent)} shed piece #${e.piece}`;
     case "PieceAttached":
-      return `piece #${e.id} attached`;
+      return `${piece(e.id)} attached`;
     case "PieceLost":
-      return `piece #${e.id} lost (${e.how})`;
+      return `${piece(e.id)} lost (${e.how})`;
     case "PumpMoved":
       return `pump moved (${e.kind})`;
     case "AnimalAdded":
       return `animal #${e.id} added: ${e.species}`;
     case "AnimalRemoved":
       return `animal #${e.id} removed`;
+    case "PolypTorn":
+      return `aiptasia #${e.parent} tore off #${e.piece}`;
+    case "PolypDied":
+      return `aiptasia #${e.id} died`;
     default:
       return `${kind}: ${JSON.stringify(e)}`;
   }
@@ -315,23 +324,27 @@ export function eventText(event) {
 
 // The last EVENTS_KEPT events the frames brought, newest first: `{ step, day, text }` each.
 // Events are best-effort on the wire; an event that comes again (the newest frame, sent again
-// after a reconnect) is told once.
+// after a reconnect) is told once. The polyps' colonies (`polyp_colonies` of every frame seen)
+// are remembered: a polyp that died or let go is no longer listed in the frame that tells it.
 export const EVENTS_KEPT = 20;
 
 export class EventLog {
   constructor() {
     this.list = [];
     this.seen = [];
+    this.polypOf = new Map();
   }
 
-  add(events) {
+  add(events, polypColonies) {
+    for (const [polyp, colony] of polypColonies || []) this.polypOf.set(colony, polyp);
     for (const event of events || []) {
       const mark = JSON.stringify(event);
       if (this.seen.includes(mark)) continue;
       const kind = Object.keys(event)[0];
       const step = (event[kind] && event[kind].step) || 0;
       this.seen.unshift(mark);
-      this.list.unshift({ step, day: tankDay(step), text: eventText(event) });
+      const text = eventText(event, this.polypOf);
+      if (text !== null) this.list.unshift({ step, day: tankDay(step), text });
     }
     this.seen.length = Math.min(this.seen.length, EVENTS_KEPT);
     this.list.length = Math.min(this.list.length, EVENTS_KEPT);
@@ -476,7 +489,7 @@ export class Readouts {
   // Every frame of the stream.
   frame(frame) {
     this.frameNow = frame;
-    this.events.add(frame.events);
+    this.events.add(frame.events, frame.polyp_colonies);
     this.series.add(frame.step, (frame.readings || {})[this.field.key]);
     if (this.wanted) this.loadHistory();
     if (this.open) this.render();

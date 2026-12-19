@@ -1,6 +1,7 @@
 //! The polyps picture (tag 9): where every settled Aiptasia polyp stands and how it looks, for
-//! the viewers to draw. A polyp adrift is not drawn (it is a piece in the frame's colonies, as
-//! the corals' pieces are not), and its colony is not among the corals' (`corals`).
+//! the viewers to draw. A polyp adrift is in no picture: not here, and its piece is not among
+//! the corals' (`corals` leaves an anemone's colony and piece out); it is drawn again once it
+//! has settled.
 
 use reef_core::World;
 use reef_core::animal::polyp::Polyp;
