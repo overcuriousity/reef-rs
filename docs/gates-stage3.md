@@ -507,3 +507,67 @@ the amphipods, which meet it.
 **The store (owner, 2026-12-13: "the approach which best reflects reality").** A new tank's
 animals now come on top of `live_rock.dead_c` instead of being paid from it (params changelog,
 2026-12-13). The `eat-full` tank above is the preview of this rule.
+
+## Patch 4: speed (2026-12-19)
+
+Default tank (`reef new --seed 7 --start-unix 0`, made by each program), 2 threads
+(`RAYON_NUM_THREADS=2`, `--threads 2`), `nice -n 10`, `reef bench`, one after another on this
+session's machine (AMD Ryzen AI 7 350, 16 threads, 30 GB). Base is 98856fb (the stage before
+patch 4's code: docs only after 8e68828); patch 4 is 5d06c73. The seeded tank has the 3 adult
+polyps its live rock brings; the outbreak tank is that tank with `World::seed_rock_polyps(300,
+false)` (303 polyps), made by a scratch test that was deleted afterwards. Machine load: another
+project's Gradle build ran during the 780-step runs (load average 4 to 6.5, a Java process at
+about 3.5 cores); the tank-day runs had a load average of about 2 to 3.5.
+
+| tank | program | 780 steps, ms a step | one tank day (8,640 steps), ms a step | wall time a tank day |
+|---|---|---|---|---|
+| default, no polyps | base 98856fb | 13.70, 13.82 | 16.83, 17.37 | 146 s, 150 s |
+| default, 3 seeded polyps | patch 4 | 13.91, 17.11 (under the Gradle build) | 16.69, 16.64 | 144 s, 144 s |
+| the same with 303 polyps | patch 4 | 16.01, 22.52 (under the Gradle build) | 15.73, 15.67 | 136 s, 136 s |
+
+Cost per tank day on 2 threads: about **144 s with the seeded polyps against 148 s at the base
+(0.98)**, and about **136 s with 303 polyps (0.92)**; gate 1.5×. The 780-step runs were taken
+under the other build's load and spread too widely to read a cost from; the tank-day runs agree
+within 3 % pairwise. That the outbreak tank steps a little faster was not looked into; its
+polyps live and tear through the day (a one-day `coral_probe` on it: 303 adults and 96 fresh
+pieces at day 1, books closed, drift 1e-13). For scale, patch 3b's head measured 16.57 ms a
+step over 780 steps on the cloud machine (about 143 s a tank day there).
+
+Both normal suites together after patch 4 (5d06c73 with the `coral_probe` options below): **3 min
+57 s** wall time with builds (core 92 s, 1,006 tests; reef 145 s, 502 Rust tests), all pass; the
+page's node tests (`client_unit_tests_pass`) pass, `rockform`'s timing test included.
+
+### The one multi-day check: prepared, not yet run
+
+What it measures (design, section 8): Aiptasia's spread with and without feeding, its effect on
+corals within reach, and its bleaching under the tank's lamp. Tool: `coral_probe`
+(`crates/reef-core/tests/coral_probe.rs`, `#[ignore]`d), given options for this check:
+`NEAR_FRAGS=species` sets before the run one frag (stock network 0) beside each polyp, as near as
+a frag may stand, and `FAR_FRAGS=n` sets n more at least 60 fine cells (18 cm) from every polyp,
+as the control. Each day it prints per species (Aiptasia's line: polyps alive, host and symbiont
+carbon, symbionts per host carbon, pigment, light stress, share bleaching), the polyps by stage
+(piece, young, adult, adrift), how many have a coral in reach, the span of their feet, each frag's
+tissue, symbionts, stress and distance to the nearest polyp, and the drift of the books.
+
+A frag cannot be set within reach at the start: a frag is refused within 2 fine cells of another
+colony, and the polyp stings 1 cell beyond its crown. On the seed-7 tank the nearest legal frags
+stand 5.0, 11.2 and 14.1 fine cells (1.5, 3.4 and 4.2 cm) from the three polyps; reach comes only
+as a polyp creeps (about 1 cm a week fed) or a piece settles near, or as the coral grows. The
+probe reports whether and when that happens.
+
+Two tanks, both from the patch 4 program, run at once, 30 tank days each, lamp 1000 (the tank's
+default), fed 0.18 g a day (two meals) and unfed:
+
+```bash
+R=/tmp/claude-1000/s/055960414217/scratchpad/check   # outside git
+mkdir -p $R && ./target/release/reef new --seed 7 --start-unix 0 --out $R/tank.world
+for f in 0.18 0; do
+  RAYON_NUM_THREADS=2 WORLD=$R/tank.world NEAR_FRAGS=pocillopora_damicornis FAR_FRAGS=3 \
+    LAMP=1000 FEED=$f DAYS=30 nice -n 10 cargo test -p reef-core --release --test coral_probe \
+    -- --ignored --nocapture > $R/feed-$f.log 2>&1 &
+done; wait
+```
+
+Expected wall time: 30 × about 144 s = about 1.2 h per tank at the cost of a new tank; a tank
+gets costlier as its animals multiply (patch 3's 30-day runs took 2.2 to 2.6 h on 3 threads
+beside a game), so **about 1.5 to 3 h** for both at once.
