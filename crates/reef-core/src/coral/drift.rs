@@ -1,5 +1,6 @@
 //! Pieces of soft coral adrift: a stalk that let go of its colony and is carried by the
-//! current until it attaches to rock, leaves through the overflow, or dies.
+//! current until it attaches to rock, leaves through the overflow, or dies. An anemone's
+//! polyp that lets go of the rock drifts the same way, as a piece holding all its colony.
 //!
 //! A piece holds no cells. It keeps the tissue, symbionts and reserve it left with and is
 //! dormant while it drifts: polyps in, nothing caught, nothing fixed, nothing burnt. It is
@@ -74,8 +75,9 @@ impl Piece {
         let Some(def) = corals.species.get(self.species as usize) else {
             return Err(format!("is of species {} which does not exist", self.species));
         };
-        if def.soft.is_none() || self.form as usize >= def.forms.len() {
-            return Err("is not of a soft species, or of a colour form its species does not have".into());
+        let drifts = def.soft.is_some() || def.anemone.is_some();
+        if !drifts || self.form as usize >= def.forms.len() {
+            return Err("is not of a soft species or an anemone, or of a colour form its species does not have".into());
         }
         if (def.plan == crate::coral::BodyPlan::Anemone) != matches!(self.behaviour, CoralBehaviour::Polyp(_)) {
             return Err("runs on a polyp's outputs but is no anemone's, or is an anemone's and does not".into());
@@ -186,6 +188,46 @@ pub fn let_go(
     Some((id, layer, freed))
 }
 
+/// Lets the living anemone colony `colony` (an index into `corals.colonies`) go of the rock
+/// whole (design section 4, "Letting go"): its cells become water, and all its tissue,
+/// symbionts and reserve, with its polyp's outputs, become a piece adrift that keeps the
+/// colony's id (its polyp follows it by that id), at its foot, in the middle of the colony's
+/// layer. Nothing is made or lost. A colony that is dead or no anemone's, or holds no tissue,
+/// stays as it is. Returns the piece's id, the layer and the fine cells freed; the caller tells
+/// the world and the polyp.
+pub fn let_go_whole(corals: &mut Corals, colony: usize, grids: [&Grid; 2], step: u64) -> Option<crate::coral::Settled> {
+    let c = corals.colonies.get(colony)?;
+    if !c.alive || !corals.is_anemone(c) || c.tissue_c() <= 0.0 {
+        return None;
+    }
+    let foot = c.cells.first()?;
+    let (x, y) = ((foot.x as f32 + 0.5) / FINE as f32, (foot.y as f32 + 0.5) / FINE as f32);
+    let c = corals.colonies.remove(colony);
+    let layer = c.layer;
+    let freed: Vec<(usize, usize)> = c.cells.iter().map(|k| (k.x as usize, k.y as usize)).collect();
+    for (fx, fy) in &freed {
+        corals.occ[layer as usize].set(grids[layer as usize], *fx, *fy, FREE);
+    }
+    corals.adrift.push(Piece {
+        id: c.id,
+        species: c.species,
+        form: c.form,
+        parent: c.parent,
+        behaviour: c.behaviour.clone(),
+        host_c: c.cells.iter().map(|k| k.host_c).sum(),
+        sym_c: c.cells.iter().map(|k| k.sym_c).sum(),
+        reserve_c: c.reserve_c,
+        x,
+        y,
+        depth: match layer {
+            Layer::Front => (FRONT_SHARE / 2.0) as f32,
+            Layer::Rock => (FRONT_SHARE + ROCK_SHARE / 2.0) as f32,
+        },
+        since_step: step,
+    });
+    Some((c.id, layer, freed))
+}
+
 /// Whether a crowded, well-fed colony lets a stalk go in this hour: `let_go_per_day` over the
 /// day's 24 hours, by the seed.
 pub fn lets_go(per_day: f64, seed: u64, colony_id: u32, step: u64) -> bool {
@@ -249,11 +291,11 @@ fn carry(piece: &mut Piece, w: &World) -> bool {
     out
 }
 
-/// Where the piece can hold on from where it is: a free foot on rock within two fine cells,
-/// in the layer whose water it is in (none in the back layer), with the stalk it would start
-/// there and that stalk's cells.
+/// The free feet on rock within two fine cells of where the piece is, in the layer whose
+/// water it is in (none in the back layer): the layer, and each foot with its way out of the
+/// rock, the piece's own cell first, then nearest first.
 #[allow(clippy::type_complexity)]
-fn foothold(piece: &Piece, w: &World) -> Option<(Layer, crate::coral::Stalk, Vec<(usize, usize)>)> {
+fn feet_near(piece: &Piece, w: &World) -> Option<(Layer, Vec<((usize, usize), f32)>)> {
     let slab = slab_of(piece.depth);
     let (layer, grid, behind) = if ROCK_SLABS.contains(&slab) {
         (Layer::Rock, &w.grid, None)
@@ -262,7 +304,6 @@ fn foothold(piece: &Piece, w: &World) -> Option<(Layer, crate::coral::Stalk, Vec
     } else {
         return None;
     };
-    let so = w.corals.species[piece.species as usize].soft.as_ref()?;
     let occ = &w.corals.occ[layer as usize];
     let from = (
         ((piece.x * FINE as f32) as usize).min(occ.w.saturating_sub(1)),
@@ -275,26 +316,58 @@ fn foothold(piece: &Piece, w: &World) -> Option<(Layer, crate::coral::Stalk, Vec
         feet.push((from, angle));
     }
     feet.extend(feet_along_surface(occ, grid, behind, from, 2).into_iter().map(|(cell, angle, _)| (cell, angle)));
+    Some((layer, feet))
+}
+
+/// Where a soft coral's piece can hold on from where it is (`feet_near`), with the stalk it
+/// would start there and that stalk's cells.
+#[allow(clippy::type_complexity)]
+fn foothold(piece: &Piece, w: &World) -> Option<(Layer, crate::coral::Stalk, Vec<(usize, usize)>)> {
+    let so = w.corals.species[piece.species as usize].soft.as_ref()?;
+    let (layer, feet) = feet_near(piece, w)?;
+    let grid = if layer == Layer::Rock { &w.grid } else { &w.front };
+    let occ = &w.corals.occ[layer as usize];
     let none = HashSet::new();
     feet.into_iter()
         .find_map(|(foot, angle)| start_stalk(foot, angle, so, occ, grid, &none))
         .map(|(stalk, cells)| (layer, stalk, cells))
 }
 
+/// Where an anemone's piece can hold on from where it is (`feet_near`): the first foot that
+/// can be held (`anemone::body_cells`), with its way out of the rock.
+fn anemone_foothold(piece: &Piece, w: &World, an: &crate::coral::species::Anemone) -> Option<(Layer, (usize, usize), f32)> {
+    let (layer, feet) = feet_near(piece, w)?;
+    let fine = w.fine(layer);
+    let none = HashSet::new();
+    feet.into_iter()
+        .find(|&(foot, angle)| !crate::coral::anemone::body_cells(&fine, fine.occ, foot, angle, 1, &none, an).is_empty())
+        .map(|(foot, angle)| (layer, foot, angle))
+}
+
 /// One step of every piece adrift: it is carried by the current; one that comes to the
 /// overflow leaves the tank (booked as exported); one that touches rock with room attaches
 /// with the chance `attach_per_hour`, as a colony of one new stalk that holds all the piece
 /// held; one that has drifted `adrift_max_days` dies, its tissue to particles and its reserve
-/// to dissolved organic carbon, as any coral's. Returns the layers and fine cells that
+/// to dissolved organic carbon, as any coral's. An anemone's piece does the same with its
+/// `[anemone]` numbers, and attaches as its polyp's colony on a foot that can be held
+/// (`settle_anemone`), whatever the corals' patch limit; its polyp follows it
+/// (`World::polyps_after_drift`). Returns the layers and fine cells that
 /// attaching pieces took; the caller tells the world.
 pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
     let mut taken = Vec::new();
     let mut i = 0;
     while i < w.corals.adrift.len() {
         let mut piece = w.corals.adrift[i].clone();
-        let Some(so) = w.corals.species[piece.species as usize].soft.clone() else {
-            i += 1;
-            continue;
+        // a soft coral's stalk, or an anemone's whole polyp (design section 4, "Letting go")
+        let sp = &w.corals.species[piece.species as usize];
+        let (soft, anemone) = (sp.soft.clone(), sp.anemone.clone());
+        let (attach_per_hour, adrift_max_days) = match (&soft, &anemone) {
+            (Some(so), _) => (so.attach_per_hour, so.adrift_max_days),
+            (None, Some(an)) => (an.attach_per_hour, an.adrift_max_days),
+            (None, None) => {
+                i += 1;
+                continue;
+            }
         };
         let (id, step) = (piece.id, w.step);
         if carry(&mut piece, w) {
@@ -303,7 +376,7 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
             w.events.push(Event::PieceLost { id, step, how: Lost::Overflow });
             continue;
         }
-        if step.saturating_sub(piece.since_step) as f64 >= so.adrift_max_days * STEPS_PER_DAY as f64 {
+        if step.saturating_sub(piece.since_step) as f64 >= adrift_max_days * STEPS_PER_DAY as f64 {
             let tissue = piece.tissue_c();
             w.pool[Field::PomC as usize] += tissue;
             w.pool[Field::PomN as usize] += tissue * BIOMASS_N_PER_C;
@@ -314,10 +387,29 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
             continue;
         }
         // the chance per step that gives `attach_per_hour` over an hour's 360 steps
-        let chance = 1.0 - (1.0 - so.attach_per_hour).powf(1.0 / 360.0);
+        let chance = 1.0 - (1.0 - attach_per_hour).powf(1.0 / 360.0);
+        let attaches = unit(hash64(w.cfg.seed ^ SALT_ATTACH, id as u64, step, 0)) < chance;
+        // an anemone settles as its polyp's colony again; polyps never count against the
+        // corals' patch limit (design, anti-goals)
+        if let Some(an) = &anemone
+            && soft.is_none()
+            && attaches
+            && let Some((layer, foot, angle)) = anemone_foothold(&piece, w, an)
+        {
+            let cells = settle_anemone(w, &piece, layer, foot, angle);
+            w.corals.adrift.remove(i);
+            w.events.push(Event::PieceAttached { id, step, layer, x: foot.0 as u16, y: foot.1 as u16 });
+            taken.push((layer, cells));
+            continue;
+        }
+        let Some(so) = soft else {
+            w.corals.adrift[i] = piece;
+            i += 1;
+            continue;
+        };
         let room = w.corals.n_patches() + 2 * so.stalk_width_cells.round() as usize <= w.params.coral.max_patches;
         if room
-            && unit(hash64(w.cfg.seed ^ SALT_ATTACH, id as u64, step, 0)) < chance
+            && attaches
             && let Some((layer, stalk, cells)) = foothold(&piece, w)
         {
             let grid = if layer == Layer::Rock { &w.grid } else { &w.front };
@@ -357,6 +449,37 @@ pub fn drift_step(w: &mut World) -> Vec<(Layer, Vec<(usize, usize)>)> {
         i += 1;
     }
     taken
+}
+
+/// Sets the anemone's piece `piece` down as a living colony of its id on the foot `foot` of
+/// `layer`, its column standing out along `angle`: all its tissue on the foot, then spread over
+/// the body it fills (`anemone::reshape`, as `World::new_polyp` builds one), its reserve and
+/// its polyp's outputs as they were. Returns the fine cells it takes.
+fn settle_anemone(w: &mut World, piece: &Piece, layer: Layer, foot: (usize, usize), angle: f32) -> Vec<(usize, usize)> {
+    let mut colony = Colony {
+        id: piece.id,
+        species: piece.species,
+        form: piece.form,
+        parent: piece.parent,
+        born_step: w.step,
+        layer,
+        behaviour: piece.behaviour.clone(),
+        cells: vec![CoralCell { host_c: piece.host_c, sym_c: piece.sym_c, ..blank(foot.0, foot.1) }],
+        tips: Vec::new(),
+        stalks: Vec::new(),
+        depth_m: 0.0,
+        reserve_c: piece.reserve_c,
+        skeleton_mol: 0.0,
+        alive: true,
+        last_spawn_step: 0,
+    };
+    colony.set_depth(&w.cfg, &w.corals.species[piece.species as usize]);
+    let grid = if layer == Layer::Rock { &w.grid } else { &w.front };
+    w.corals.occ[layer as usize].set(grid, foot.0, foot.1, SOFT);
+    w.corals.colonies.push(colony);
+    let i = w.corals.colonies.len() - 1;
+    crate::coral::anemone::reshape(&mut w.corals, i, [&w.grid, &w.front], foot, angle);
+    w.corals.colonies[i].cells.iter().map(|k| (k.x as usize, k.y as usize)).collect()
 }
 
 #[cfg(test)]

@@ -7,12 +7,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::rule::{AIP_EXT_DARK, AIP_EXT_LIT, AIP_TOUCH_EXT};
+use crate::animal::rule::{AIP_EXT_DARK, AIP_EXT_LIT, AIP_HUNGER_MOVE, AIP_MOVE_PER_H, AIP_TEAR_PER_H, AIP_TOUCH_EXT};
 use crate::behaviour::Dials;
 use crate::config::Layer;
 use crate::coral::Colony;
 use crate::coral::brain::{COUT_ATTACK, COUT_EXPEL, COUT_EXTEND, COUT_FEED, COUT_MUCUS, log_scaled};
-use crate::coral::species::Body;
+use crate::coral::species::{Anemone, Body};
 use crate::net::N_OUT;
 
 /// The stage of a polyp: a piece torn from a foot, without tentacles.
@@ -159,6 +159,73 @@ pub fn decide(s: &PolypSenses, d: &Dials, body: &Body, touch_close_at: f32) -> [
     o
 }
 
+/// The chance per hour that a polyp on the rock starts a move (design section 4, "Creeping";
+/// the owner's answers of 2026-12-18), from what it senses (`s`), its dials (`d`) and its
+/// tissue's `[anemone]` numbers (`an`):
+///
+/// `move_per_h × (1 + hunger_move × hunger) × (1 + blue_move_gain × blue_share)
+///   / (1 + light_move_cut × white_light)`, with `white_light = light × (1 − blue_share)`,
+///
+/// held to at most 1.
+///
+/// - `move_per_h`, fed and without light effects: Bedgood et al. 2020 (Mar. Biol. 167, read
+///   2026-12-18), 4.88 movements a week in an aquarium of eight fed anemones (owner,
+///   2026-12-18: the counts are per aquarium). `hunger_move`: their starved anemones moved
+///   16.25 times a week, 16.25 / 4.88 − 1.
+/// - How the two light effects combine (author's call, design section 4; the sources
+///   disagree, `docs/tasks/2026-12-13-aiptasia-sources.md`, section 4, item 2): they multiply,
+///   each acting on its own part of the light. The blue share raises the chance: under blue
+///   light (430–470 nm) polyps migrate, under 500 and 680 nm they do not (Kishimoto et al.
+///   2023, Sci. Rep. 13:17857, read 2026-12-18); pure blue light gives `1 + blue_move_gain`.
+///   The rest of the light, `white_light` (the crown's log-scaled light, as the corals'
+///   `CIN_LIGHT`, times the share that is not blue), lowers it: in symbiotic animals strong
+///   light suppresses moving, the daily chance of a move falling from 30.3 % at 2 to 0.8 % at
+///   101 µmol photons (Strumpen et al. 2022, Symbiosis 86:293, read 2026-12-18), while
+///   Bedgood et al. 2020 saw no change between their white lamp and darkness; with
+///   `light_move_cut` 1 the chance under 100 µmol of white light is about 0.4 of that in the
+///   dark, a compromise. So blue light that harms it drives it to move, moderate white light
+///   keeps it still, and a lamp with both does some of each; in the dark both factors are 1.
+pub fn move_chance_per_h(s: &PolypSenses, d: &Dials, an: &Anemone) -> f64 {
+    let d = &d.0;
+    let blue = (s.blue_share as f64).clamp(0.0, 1.0);
+    let white = (s.light as f64).max(0.0) * (1.0 - blue);
+    let fed = d[AIP_MOVE_PER_H] as f64 * (1.0 + d[AIP_HUNGER_MOVE] as f64 * s.hunger as f64);
+    let chance = fed * (1.0 + an.blue_move_gain * blue) / (1.0 + an.light_move_cut * white);
+    chance.clamp(0.0, 1.0)
+}
+
+/// How far a move carries a polyp, fine cells: from `move_cells_fed` (Bedgood et al. 2020:
+/// 15.75 mm a movement, fed) to `move_cells_starved` (39.46 mm, starved), in step with its
+/// hunger (0 fed, 1 starved).
+pub fn move_cells(hunger: f32, an: &Anemone) -> f32 {
+    let h = hunger.clamp(0.0, 1.0) as f64;
+    (an.move_cells_fed + (an.move_cells_starved - an.move_cells_fed) * h) as f32
+}
+
+/// The chance per hour that a polyp tears a piece off its foot (pedal laceration; the
+/// owner's answers of 2026-12-18): `tear_per_h × (1 + tear_hunger × hunger)`, held to at most
+/// 1, once an hour and whether or not it moves. Starved polyps tear more: "Pedal laceration
+/// was inversely related to feeding frequency" (Clayton 1985, Mar. Ecol. Prog. Ser. 21:75,
+/// read 2026-12-18); starved, low-symbiont anemones tore 2.53 pieces a week against 1.63 in
+/// the other treatments (Bedgood et al. 2020, read 2026-12-18), so `tear_per_h` is 1.63 a week
+/// and `tear_hunger` 2.53 / 1.63 − 1.
+pub fn tear_chance_per_h(hunger: f32, d: &Dials, an: &Anemone) -> f64 {
+    let h = hunger.clamp(0.0, 1.0) as f64;
+    (d.0[AIP_TEAR_PER_H] as f64 * (1.0 + an.tear_hunger * h)).clamp(0.0, 1.0)
+}
+
+/// The outputs `out` of a polyp that is creeping: its extension (and its feeding with it)
+/// held at most at its `touch_ext` dial, "partly closed" while it moves (design section 4);
+/// it stings only while still open above 0.05, as `decide` has it.
+pub fn while_creeping(mut out: [f32; N_OUT], d: &Dials) -> [f32; N_OUT] {
+    out[COUT_EXTEND] = out[COUT_EXTEND].min(d.0[AIP_TOUCH_EXT]);
+    out[COUT_FEED] = out[COUT_FEED].min(out[COUT_EXTEND]);
+    if out[COUT_EXTEND] <= 0.05 {
+        out[COUT_ATTACK] = 0.0;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +331,67 @@ mod tests {
             }
         }
         assert_eq!(decide(&PolypSenses { stress: 0.8, ..calm() }, &d, &b, close_at())[COUT_EXPEL], 0.8);
+    }
+
+    fn anemone() -> Anemone {
+        built_in().into_iter().find(|d| d.plan == BodyPlan::Anemone).unwrap().anemone.unwrap()
+    }
+
+    #[test]
+    fn a_hungry_polyp_moves_more_and_further() {
+        let (d, an) = (dials(), anemone());
+        let fed = move_chance_per_h(&calm(), &d, &an);
+        assert!((fed - d.0[AIP_MOVE_PER_H] as f64).abs() < 1e-12, "fed, in the dark: the dial itself");
+        let starved = move_chance_per_h(&PolypSenses { hunger: 1.0, ..calm() }, &d, &an);
+        assert!((starved / fed - (1.0 + d.0[AIP_HUNGER_MOVE] as f64)).abs() < 1e-9);
+        let half = move_chance_per_h(&PolypSenses { hunger: 0.5, ..calm() }, &d, &an);
+        assert!(fed < half && half < starved);
+        // further: from the fed distance to the starved one
+        assert_eq!(move_cells(0.0, &an), an.move_cells_fed as f32);
+        assert_eq!(move_cells(1.0, &an), an.move_cells_starved as f32);
+        assert!(move_cells(0.5, &an) > move_cells(0.0, &an) && move_cells(0.5, &an) < move_cells(1.0, &an));
+        // never more than certain
+        let mut eager = d;
+        eager.0[AIP_MOVE_PER_H] = 5.0;
+        assert_eq!(move_chance_per_h(&calm(), &eager, &an), 1.0);
+    }
+
+    #[test]
+    fn blue_light_raises_and_white_light_lowers_the_chance() {
+        let (d, an) = (dials(), anemone());
+        let dark = move_chance_per_h(&calm(), &d, &an);
+        // all blue: raised by the gain, not cut
+        let blue = move_chance_per_h(&PolypSenses { light: 2.0, blue_share: 1.0, ..calm() }, &d, &an);
+        assert!((blue / dark - (1.0 + an.blue_move_gain)).abs() < 1e-9);
+        // all white: cut
+        let white = move_chance_per_h(&PolypSenses { light: 2.0, blue_share: 0.0, ..calm() }, &d, &an);
+        assert!((white / dark - 1.0 / (1.0 + an.light_move_cut * 2.0)).abs() < 1e-9);
+        assert!(white < dark && dark < blue);
+        // half and half: both
+        let both = move_chance_per_h(&PolypSenses { light: 2.0, blue_share: 0.5, ..calm() }, &d, &an);
+        let want = dark * (1.0 + an.blue_move_gain * 0.5) / (1.0 + an.light_move_cut * 1.0);
+        assert!((both / want - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_starved_polyp_tears_more_than_a_fed_one() {
+        let (d, an) = (dials(), anemone());
+        let fed = tear_chance_per_h(0.0, &d, &an);
+        assert!((fed - d.0[AIP_TEAR_PER_H] as f64).abs() < 1e-12);
+        let starved = tear_chance_per_h(1.0, &d, &an);
+        assert!((starved / fed - (1.0 + an.tear_hunger)).abs() < 1e-9);
+        assert!(tear_chance_per_h(0.5, &d, &an) > fed);
+    }
+
+    #[test]
+    fn a_creeping_polyp_is_partly_closed() {
+        let d = dials();
+        let open = decide(&PolypSenses { light: 2.0, coral_in_reach: true, ..calm() }, &d, &body(), close_at());
+        let creeping = while_creeping(open, &d);
+        assert_eq!(creeping[COUT_EXTEND], d.0[AIP_TOUCH_EXT]);
+        assert_eq!(creeping[COUT_FEED], d.0[AIP_TOUCH_EXT]);
+        assert_eq!(creeping[COUT_ATTACK], 0.0, "closed to 0.05: no sting");
+        assert_eq!(creeping[COUT_EXPEL], open[COUT_EXPEL]);
     }
 
     #[test]

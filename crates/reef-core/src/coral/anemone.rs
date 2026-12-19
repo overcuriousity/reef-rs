@@ -129,6 +129,23 @@ pub fn body_cells(
     cells
 }
 
+/// Where the crown of a polyp whose foot is `foot` stands, or would stand: the fine cell
+/// `foot + column` cells out along the axis nearest `normal` (the crown row's middle, as
+/// `body_cells` lays it), or the last cell before that which lies in the tank and in water.
+/// Where a creeping polyp senses the light of a place (`World::crown_light`).
+pub fn crown_spot(fine: &Fine, foot: (usize, usize), normal: f32, an: &Anemone) -> (usize, usize) {
+    let ((ax, ay), _) = axes(normal);
+    let mut at = foot;
+    for k in 1..=below_crown(an) as i64 {
+        let (x, y) = (foot.0 as i64 + k * ax, foot.1 as i64 + k * ay);
+        if !fine.in_bounds(x, y) || fine.grid.kind(x as usize / FINE, y as usize / FINE) != CellKind::Water {
+            break;
+        }
+        at = (x as usize, y as usize);
+    }
+    at
+}
+
 /// The tentacles' tissue area on every cell of an anemone's colony, m²: `crown_m2_per_cell`
 /// for its crown cells (those past the foot and the column, in body order) and 0 elsewhere.
 pub fn crown_areas(colony: &Colony, an: &Anemone) -> Vec<f64> {

@@ -227,7 +227,9 @@ fn event_step(e: &Event) -> u64 {
         | Event::PieceAttached { step, .. }
         | Event::PieceLost { step, .. }
         | Event::AnimalAdded { step, .. }
-        | Event::AnimalRemoved { step, .. } => *step,
+        | Event::AnimalRemoved { step, .. }
+        | Event::PolypTorn { step, .. }
+        | Event::PolypDied { step, .. } => *step,
     }
 }
 

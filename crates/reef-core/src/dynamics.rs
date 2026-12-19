@@ -48,7 +48,8 @@ pub enum Event {
     /// pair of colonies in the first coral step of a tank hour only; the attack itself
     /// goes on in every coral step.
     CoralAttacked { attacker: u32, victim: u32, step: u64, lost_c: f64 },
-    /// A stalk of the soft colony `parent` let go and drifts as the piece `piece`.
+    /// A stalk of the soft colony `parent` let go and drifts as the piece `piece`. An
+    /// anemone's colony lets go whole and keeps its id: `parent` and `piece` are the same.
     PieceLetGo { parent: u32, piece: u32, step: u64 },
     /// The piece `id` attached at the fine cell (x, y) of `layer` and is a colony of that id.
     PieceAttached { id: u32, step: u64, layer: crate::config::Layer, x: u16, y: u16 },
@@ -61,6 +62,10 @@ pub enum Event {
     AnimalAdded { id: u64, step: u64, species: String },
     /// A forager was taken out by command.
     AnimalRemoved { id: u64, step: u64 },
+    /// The polyp `parent` tore a piece off its foot, the new polyp `piece` (pedal laceration).
+    PolypTorn { parent: u64, piece: u64, step: u64 },
+    /// The polyp `id` died with its colony.
+    PolypDied { id: u64, step: u64 },
 }
 
 /// How a piece adrift ended.
