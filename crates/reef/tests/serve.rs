@@ -22,11 +22,14 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-/// The smallest tank. Making a tank takes a second or two, so it is made once and cloned.
+/// The smallest tank, without the Aiptasia polyps a new tank's rock brings (the tests count the
+/// pictures of a tank whose only movers are its copepods). Making a tank takes a second or two,
+/// so it is made once and cloned.
 fn small_world() -> World {
     static MADE: std::sync::OnceLock<World> = std::sync::OnceLock::new();
     MADE.get_or_init(|| {
-        World::create(WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 }, Params::default_params(), 0).unwrap()
+        World::create_without_rock_polyps(WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 }, Params::default_params(), 0)
+            .unwrap()
     })
     .clone()
 }
