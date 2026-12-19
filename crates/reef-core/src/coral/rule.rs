@@ -30,7 +30,8 @@ impl CoralRule {
         }
     }
 
-    pub fn decide(self, x: &[f32; N_IN], d: &Dials, body: &Body) -> [f32; N_OUT] {
+    /// `touch_close_at` is `coral.touch_close_at` (`touched`).
+    pub fn decide(self, x: &[f32; N_IN], d: &Dials, body: &Body, touch_close_at: f32) -> [f32; N_OUT] {
         const EXT_LIT: usize = 0;
         const EXT_DARK: usize = 1;
         const TOUCH_EXT: usize = 2;
@@ -50,7 +51,7 @@ impl CoralRule {
         // Grottoli, Rodrigues & Palardy 2006). Other corals draw in under stress.
         let stressed = x[CIN_STRESS] >= 0.5;
         let feeds_harder = self == CoralRule::Montipora && stressed;
-        let retracted = x[CIN_TOUCH] > 0.0 || (stressed && !feeds_harder);
+        let retracted = touched(x[CIN_TOUCH], touch_close_at) || (stressed && !feeds_harder);
         if retracted {
             extend = d[TOUCH_EXT];
         }
@@ -80,6 +81,13 @@ impl CoralRule {
     }
 }
 
+/// Whether a touch `touch` keeps a coral's (or an anemone's) polyps drawn in: while it is above
+/// `close_at` (`coral.touch_close_at`). A touch fades exponentially (`coral.touch_fade_s`), so
+/// it ends at this threshold, not when it reaches 0 (owner, 2026-12-19).
+pub fn touched(touch: f32, close_at: f32) -> bool {
+    touch > close_at
+}
+
 /// The mucus output of a coral's rule (and an anemone's polyp's, `animal::polyp::decide`) for a
 /// reserve input `reserve` (`CIN_RESERVE`) and a stress `stress`: none while the reserve is
 /// nearly spent, else the stress, at least 0.1.
@@ -99,9 +107,12 @@ mod tests {
     use crate::behaviour::starting_dials;
     use crate::coral::species::built_in;
 
+    /// The default `coral.touch_close_at`.
+    const CLOSE_AT: f32 = 0.05;
+
     fn decide(rule: CoralRule, x: &[f32; N_IN]) -> [f32; N_OUT] {
         let def = built_in().into_iter().find(|d| d.rule == rule).unwrap();
-        rule.decide(x, &starting_dials(&def.dials), &def.body)
+        rule.decide(x, &starting_dials(&def.dials), &def.body, CLOSE_AT)
     }
 
     #[test]
@@ -113,11 +124,33 @@ mod tests {
         assert!((decide(CoralRule::Pocillopora, &x)[COUT_EXTEND] - 0.7125).abs() < 1e-6);
         x[CIN_LIGHT] = 0.049;
         assert!((decide(CoralRule::Pocillopora, &x)[COUT_EXTEND] - 0.7125).abs() < 1e-6);
-        x[CIN_TOUCH] = 0.001;
+        x[CIN_TOUCH] = CLOSE_AT + 0.001;
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.05);
         x[CIN_TOUCH] = 0.0;
         x[CIN_STRESS] = 0.5;
         assert_eq!(decide(CoralRule::Pocillopora, &x)[COUT_EXTEND], 0.05);
+    }
+
+    #[test]
+    fn a_touch_ends_at_the_threshold() {
+        assert_eq!(CLOSE_AT, crate::params::Params::default_params().coral.touch_close_at as f32);
+        let mut x = [0.0; N_IN];
+        x[CIN_LIGHT] = 1.0;
+        let open = decide(CoralRule::Pocillopora, &x)[COUT_EXTEND];
+        assert!(open > 0.05);
+        for rule in [CoralRule::Pocillopora, CoralRule::Xenia, CoralRule::Montipora] {
+            let def = built_in().into_iter().find(|d| d.rule == rule).unwrap();
+            let touch_ext = def.dials[2].start;
+            x[CIN_TOUCH] = CLOSE_AT + 1e-4;
+            assert_eq!(decide(rule, &x)[COUT_EXTEND], touch_ext, "{rule:?} just above");
+            x[CIN_TOUCH] = CLOSE_AT - 1e-4;
+            assert!(decide(rule, &x)[COUT_EXTEND] > touch_ext, "{rule:?} just below: open again");
+            x[CIN_TOUCH] = 0.0;
+        }
+        // a full touch fading at `touch_fade_s` ends after ln(1 / close_at) fade times
+        let fade_s = crate::params::Params::default_params().coral.touch_fade_s;
+        let ends_s = (1.0 / CLOSE_AT as f64).ln() * fade_s;
+        assert!((850.0..950.0).contains(&ends_s), "about a quarter hour: {ends_s} s");
     }
 
     #[test]

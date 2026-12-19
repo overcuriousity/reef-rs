@@ -35,10 +35,11 @@ impl CoralBehaviour {
         }
     }
 
-    pub fn answers(&self, rule: CoralRule, body: &Body, inputs: &[[f32; N_IN]]) -> Vec<[f32; N_OUT]> {
+    /// `touch_close_at` is `coral.touch_close_at`, for a rule (`CoralRule::decide`).
+    pub fn answers(&self, rule: CoralRule, body: &Body, inputs: &[[f32; N_IN]], touch_close_at: f32) -> Vec<[f32; N_OUT]> {
         match self {
             CoralBehaviour::Network(net) => crate::coral::brain::answers(net, inputs),
-            CoralBehaviour::Rule(dials) => inputs.iter().map(|x| rule.decide(x, dials, body)).collect(),
+            CoralBehaviour::Rule(dials) => inputs.iter().map(|x| rule.decide(x, dials, body, touch_close_at)).collect(),
             CoralBehaviour::Polyp(out) => vec![*out; inputs.len()],
         }
     }
@@ -106,8 +107,8 @@ mod tests {
         let inputs = vec![[0.0; N_IN], [0.3; N_IN], [1.0; N_IN]];
         let controller = CoralBehaviour::Network(net.clone());
         let body = built_in().remove(1).body;
-        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs), answers(&net, &inputs));
-        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs), controller.answers(CoralRule::Xenia, &body, &inputs));
+        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs, 0.05), answers(&net, &inputs));
+        assert_eq!(controller.answers(CoralRule::Xenia, &body, &inputs, 0.05), controller.answers(CoralRule::Xenia, &body, &inputs, 0.05));
     }
 
     #[test]
@@ -143,14 +144,14 @@ mod tests {
         // and holds only outputs between 0 and 1
         let polyp = CoralBehaviour::Polyp(out);
         let body = built_in().remove(3).body;
-        assert_eq!(polyp.answers(CoralRule::Anemone, &body, &[[0.0; N_IN], [1.0; N_IN]]), vec![out, out]);
+        assert_eq!(polyp.answers(CoralRule::Anemone, &body, &[[0.0; N_IN], [1.0; N_IN]], 0.05), vec![out, out]);
         assert_eq!(polyp.mutated(&[], 7, 11, 3, &Params::default_params()), polyp);
         assert!(polyp.is_valid(&[]) && polyp.network().is_none());
         out[0] = 1.5;
         assert!(!CoralBehaviour::Polyp(out).is_valid(&[]));
         out[0] = f32::NAN;
         assert!(!CoralBehaviour::Polyp(out).is_valid(&[]));
-        assert_eq!(CoralRule::Anemone.decide(&[1.0; N_IN], &starting_dials(&[]), &body), [0.0; N_OUT]);
+        assert_eq!(CoralRule::Anemone.decide(&[1.0; N_IN], &starting_dials(&[]), &body, 0.05), [0.0; N_OUT]);
     }
 
     #[test]

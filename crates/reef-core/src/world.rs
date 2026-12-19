@@ -2839,7 +2839,7 @@ impl World {
             let senses = self.polyp_senses_with(ci, light, in_reach);
             let body = &self.corals.species[self.corals.colonies[ci].species as usize].body;
             let p = &self.animals.polyps[i];
-            let out = crate::animal::polyp::decide(&senses, &p.dials, body);
+            let out = crate::animal::polyp::decide(&senses, &p.dials, body, self.params.coral.touch_close_at as f32);
             let p = &mut self.animals.polyps[i];
             p.state.out = out;
             p.state.since_touch_s = if senses.touch >= 1.0 { 0.0 } else { p.state.since_touch_s + DT_S };
@@ -3484,7 +3484,7 @@ impl World {
         let foreign = self.corals.foreign();
         let inputs = crate::coral::brain::colony_inputs(c, &envs, food, &foreign[colony]);
         let def = &self.corals.species[c.species as usize];
-        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs);
+        let outputs = c.behaviour.answers(def.rule, &def.body, &inputs, self.params.coral.touch_close_at as f32);
         c.cells
             .iter()
             .enumerate()
@@ -6737,6 +6737,48 @@ mod tests {
         let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
         assert!(exts.iter().all(|&e| e >= closed && e <= most + 1e-6), "{exts:?} vs {closed} to {most}");
         assert!(w.animals.polyps[0].state.since_touch_s > 0.0);
+    }
+
+    #[test]
+    fn a_touched_polyp_reopens_after_about_a_quarter_hour() {
+        let (mut w, _) = with_one_polyp();
+        let ci = w.corals.colonies.iter().position(|c| w.corals.is_anemone(c)).unwrap();
+        decide_polyps(&mut w);
+        let open = w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND];
+        let touch_ext = w.animals.polyps[0].dials.0[crate::animal::rule::AIP_TOUCH_EXT];
+        assert!(open > touch_ext);
+        // touched once, fully, at full extension: it closes
+        for k in &mut w.corals.colonies[ci].cells {
+            (k.ext, k.touch) = (open, 1.0);
+        }
+        decide_polyps(&mut w);
+        let b = w.corals.species[w.corals.colonies[ci].species as usize].body.clone();
+        let (fade_s, close_at) = (w.params.coral.touch_fade_s, w.params.coral.touch_close_at);
+        let ends = ((1.0 / close_at).ln() * fade_s / DT_S).ceil() as usize;
+        assert!((85..=95).contains(&ends), "about 15 min: {ends} steps");
+        // the step's two parts, step by step: the corals' sense (the touch fades, the cells
+        // follow the last outputs), then the polyp's rule
+        let cache = w.build_cache();
+        let mut reopened = None;
+        for n in 1..=120usize {
+            w.sense(&cache, cache.vol.pool_m3, None).unwrap();
+            decide_polyps(&mut w);
+            let out = w.animals.polyps[0].state.out[crate::coral::brain::COUT_EXTEND];
+            let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+            if n == 60 {
+                assert_eq!(out, touch_ext, "still closed at 10 min");
+                assert!(exts.iter().all(|&e| e == touch_ext), "{exts:?}");
+            }
+            if out > touch_ext && reopened.is_none() {
+                reopened = Some(n);
+            }
+        }
+        let reopened = reopened.expect("open again by 20 min");
+        assert!(reopened.abs_diff(ends) <= 1, "reopened at step {reopened}, the touch ended at {ends}");
+        // by 20 min the cells are rising at the tissue's extend rate
+        let most = touch_ext + (120 - reopened) as f32 * (DT_S / b.extend_s) as f32;
+        let exts: Vec<f32> = w.corals.colonies[ci].cells.iter().map(|k| k.ext).collect();
+        assert!(exts.iter().all(|&e| e > touch_ext && e <= most + 1e-5), "{exts:?}, at most {most}");
     }
 
     #[test]

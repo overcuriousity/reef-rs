@@ -40,9 +40,8 @@ use crate::fields::{Field, N_FIELDS, PoreFields};
 use crate::grid::Grid;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C, Ledger};
 use crate::net::Net;
-use crate::params::{
-    CoralParams, EquipmentParams, Hydro, LiveRock,  Organic, Physics, PlumeParams, Start,
-};
+use super::v13::CoralParams;
+use crate::params::{EquipmentParams, Hydro, LiveRock, Organic, Physics, PlumeParams, Start};
 use super::v23::AnimalParams;
 use super::v23::Microbe;
 use crate::plume::{Plume, PlumeDay};
@@ -123,7 +122,7 @@ impl Params {
             start: self.start,
             light: self.light.upgrade(),
             equipment: self.equipment,
-            coral: self.coral,
+            coral: self.coral.upgrade(),
             plume: self.plume,
             hydro: self.hydro,
             animal: self.animal.upgrade(),
@@ -139,7 +138,7 @@ impl Params {
             start: p.start.clone(),
             light: LightParams::from_current(&p.light),
             equipment: p.equipment.clone(),
-            coral: p.coral.clone(),
+            coral: CoralParams::from_current(&p.coral),
             plume: p.plume.clone(),
             hydro: p.hydro.clone(),
             animal: AnimalParams::from_current(&p.animal),

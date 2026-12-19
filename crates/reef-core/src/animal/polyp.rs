@@ -125,7 +125,9 @@ pub fn hunger(colony: &Colony, body: &Body) -> f32 {
 ///   `CoralRule::decide`), else `ext_dark`: "partly closed in the dark when fed" (design
 ///   section 4, accepted by the owner). Hunger opens it toward full, `max(base, hunger)`
 ///   (author's call, plan Task 4): a starved polyp keeps its tentacles out to catch. While
-///   touched or stressed (`stress >= 0.5`, as the corals) it closes to `touch_ext`: touched,
+///   touched (a touch above `touch_close_at`, `coral.touch_close_at`, as the corals:
+///   `coral::rule::touched`) or stressed (`stress >= 0.5`, as the corals) it closes to
+///   `touch_ext`: touched,
 ///   the column contracts "into a ball-like shape" in two to three seconds (Lam et al. 2017,
 ///   PeerJ 5:e2996, read 2026-12-18). How fast it closes and reopens is its tissue's
 ///   `retract_s` and `extend_s`, which the corals' step applies (`Corals::sense`).
@@ -138,12 +140,12 @@ pub fn hunger(colony: &Colony, body: &Body) -> f32 {
 /// - Mucus and expulsion (bleaching) as the corals' rule (`coral::rule::mucus`, `expel`): its
 ///   tissue bleaches by the corals' own rules (design section 3).
 /// - It neither spawns as a coral nor pulses: it breeds by tearing pieces (plan, Task 5).
-pub fn decide(s: &PolypSenses, d: &Dials, body: &Body) -> [f32; N_OUT] {
+pub fn decide(s: &PolypSenses, d: &Dials, body: &Body, touch_close_at: f32) -> [f32; N_OUT] {
     let d = &d.0;
     let mut o = [0.0; N_OUT];
     let base = if s.light >= 0.05 { d[AIP_EXT_LIT] } else { d[AIP_EXT_DARK] };
     let mut extend = base.max(s.hunger);
-    if s.touch > 0.0 || s.stress >= 0.5 {
+    if crate::coral::rule::touched(s.touch, touch_close_at) || s.stress >= 0.5 {
         extend = d[AIP_TOUCH_EXT];
     }
     let extend = extend.clamp(0.0, 1.0);
@@ -173,6 +175,11 @@ mod tests {
         starting_dials(&def.dials)
     }
 
+    /// The default `coral.touch_close_at`.
+    fn close_at() -> f32 {
+        crate::params::Params::default_params().coral.touch_close_at as f32
+    }
+
     fn body() -> Body {
         built_in().into_iter().find(|d| d.plan == BodyPlan::Anemone).unwrap().body
     }
@@ -194,16 +201,16 @@ mod tests {
     fn a_polyp_opens_in_light_and_when_hungry() {
         let (d, b) = (dials(), body());
         let lit = PolypSenses { light: 0.05, ..calm() };
-        assert_eq!(decide(&lit, &d, &b)[COUT_EXTEND], d.0[AIP_EXT_LIT]);
-        assert_eq!(decide(&PolypSenses { light: 0.049, ..calm() }, &d, &b)[COUT_EXTEND], d.0[AIP_EXT_DARK]);
-        assert_eq!(decide(&calm(), &d, &b)[COUT_EXTEND], d.0[AIP_EXT_DARK]);
-        assert_eq!(decide(&PolypSenses { hunger: 1.0, ..calm() }, &d, &b)[COUT_EXTEND], 1.0);
+        assert_eq!(decide(&lit, &d, &b, close_at())[COUT_EXTEND], d.0[AIP_EXT_LIT]);
+        assert_eq!(decide(&PolypSenses { light: 0.049, ..calm() }, &d, &b, close_at())[COUT_EXTEND], d.0[AIP_EXT_DARK]);
+        assert_eq!(decide(&calm(), &d, &b, close_at())[COUT_EXTEND], d.0[AIP_EXT_DARK]);
+        assert_eq!(decide(&PolypSenses { hunger: 1.0, ..calm() }, &d, &b, close_at())[COUT_EXTEND], 1.0);
         // half hungry: as open as the hunger, where that is more than the dark's dial
-        assert_eq!(decide(&PolypSenses { hunger: 0.7, ..calm() }, &d, &b)[COUT_EXTEND], 0.7);
-        assert_eq!(decide(&PolypSenses { hunger: 0.3, ..calm() }, &d, &b)[COUT_EXTEND], d.0[AIP_EXT_DARK]);
+        assert_eq!(decide(&PolypSenses { hunger: 0.7, ..calm() }, &d, &b, close_at())[COUT_EXTEND], 0.7);
+        assert_eq!(decide(&PolypSenses { hunger: 0.3, ..calm() }, &d, &b, close_at())[COUT_EXTEND], d.0[AIP_EXT_DARK]);
         // it feeds as far as it is open, and neither spawns nor pulses
         for s in [lit, calm(), PolypSenses { hunger: 0.7, ..calm() }] {
-            let o = decide(&s, &d, &b);
+            let o = decide(&s, &d, &b, close_at());
             assert_eq!(o[COUT_FEED], o[COUT_EXTEND]);
             assert_eq!((o[COUT_SPAWN], o[COUT_PULSE]), (0.0, 0.0));
             assert!(o[7..].iter().all(|&v| v == 0.0));
@@ -216,26 +223,26 @@ mod tests {
         let touch_ext = d.0[AIP_TOUCH_EXT];
         for s in [
             PolypSenses { touch: 1.0, light: 2.0, ..calm() },
-            PolypSenses { touch: 0.001, hunger: 1.0, ..calm() },
+            PolypSenses { touch: close_at() + 1e-3, hunger: 1.0, ..calm() },
             PolypSenses { stress: 0.5, light: 2.0, ..calm() },
         ] {
-            let o = decide(&s, &d, &b);
+            let o = decide(&s, &d, &b, close_at());
             assert_eq!((o[COUT_EXTEND], o[COUT_FEED]), (touch_ext, touch_ext), "{s:?}");
         }
-        assert_eq!(decide(&PolypSenses { stress: 0.49, light: 2.0, ..calm() }, &d, &b)[COUT_EXTEND], d.0[AIP_EXT_LIT]);
+        assert_eq!(decide(&PolypSenses { stress: 0.49, light: 2.0, ..calm() }, &d, &b, close_at())[COUT_EXTEND], d.0[AIP_EXT_LIT]);
     }
 
     #[test]
     fn it_stings_only_a_coral_in_reach_and_only_when_open() {
         let (mut d, b) = (dials(), body());
         let near = PolypSenses { coral_in_reach: true, ..calm() };
-        assert_eq!(decide(&near, &d, &b)[COUT_ATTACK], 1.0);
-        assert_eq!(decide(&calm(), &d, &b)[COUT_ATTACK], 0.0, "nothing in reach");
+        assert_eq!(decide(&near, &d, &b, close_at())[COUT_ATTACK], 1.0);
+        assert_eq!(decide(&calm(), &d, &b, close_at())[COUT_ATTACK], 0.0, "nothing in reach");
         // closed by a touch to 0.05: no sting
-        assert_eq!(decide(&PolypSenses { touch: 1.0, ..near }, &d, &b)[COUT_ATTACK], 0.0);
+        assert_eq!(decide(&PolypSenses { touch: 1.0, ..near }, &d, &b, close_at())[COUT_ATTACK], 0.0);
         // open just above 0.05: it stings
         d.0[AIP_TOUCH_EXT] = 0.06;
-        assert_eq!(decide(&PolypSenses { touch: 1.0, ..near }, &d, &b)[COUT_ATTACK], 1.0);
+        assert_eq!(decide(&PolypSenses { touch: 1.0, ..near }, &d, &b, close_at())[COUT_ATTACK], 1.0);
     }
 
     #[test]
@@ -246,17 +253,17 @@ mod tests {
         for stress in [0.0f32, 0.2, 0.49, 0.5, 0.8, 1.4] {
             for hunger in [0.0f32, 0.5, 0.999, 1.0] {
                 let s = PolypSenses { stress, hunger, ..calm() };
-                let o = decide(&s, &d, &b);
+                let o = decide(&s, &d, &b, close_at());
                 let mut x = [0.0; N_IN];
                 x[CIN_STRESS] = stress;
                 x[CIN_LIGHT] = 1.0;
                 x[CIN_RESERVE] = log_scaled((1.0 - hunger as f64) * b.reserve_max, 0.1);
-                let coral = CoralRule::Pocillopora.decide(&x, &poc_dials, &poc.body);
+                let coral = CoralRule::Pocillopora.decide(&x, &poc_dials, &poc.body, close_at());
                 assert_eq!(o[COUT_EXPEL], coral[COUT_EXPEL], "stress {stress}");
                 assert_eq!(o[COUT_MUCUS], coral[COUT_MUCUS], "stress {stress}, hunger {hunger}");
             }
         }
-        assert_eq!(decide(&PolypSenses { stress: 0.8, ..calm() }, &d, &b)[COUT_EXPEL], 0.8);
+        assert_eq!(decide(&PolypSenses { stress: 0.8, ..calm() }, &d, &b, close_at())[COUT_EXPEL], 0.8);
     }
 
     #[test]

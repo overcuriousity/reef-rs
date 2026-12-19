@@ -187,6 +187,7 @@ impl CoralParams {
             max_patches: self.max_patches,
             uptake_share: self.uptake_share,
             touch_fade_s: self.touch_fade_s,
+            touch_close_at: crate::params::Params::default_params().coral.touch_close_at,
             light_memory_h: self.light_memory_h,
             disturb_loss: self.disturb_loss,
             acclim_days: self.acclim_days,

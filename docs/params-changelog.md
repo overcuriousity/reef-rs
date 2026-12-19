@@ -3328,3 +3328,15 @@ Wording only, no value changes: the source of `[body].depth_min_m` (0.003 m) of
 the anemone's colony is as deep as its adult crown is wide, 15 mm at every stage and
 orientation (`anemone::depth_m`), so `depth_min_m` is a lower bound that does not bind;
 `adult_at_c` is unchanged.
+
+## 2026-12-19: a touch ends at a threshold (stage 3, patch 4)
+
+- **New `coral.touch_close_at` 0.05** (touch, 0 to 1; a fresh touch is 1). Source: author's
+  call, chosen with the owner 2026-12-19: one touch closed a polyp or coral for 8-9 h because
+  the exponential fade (`touch_fade_s` 300 s) only reaches 0 after that long; 0.05 ends it after
+  about 15 min (ln(20) × 300 s ≈ 900 s), after which the cells reopen at `extend_s`.
+- A coral's rule (`CoralRule::decide`) and an anemone's polyp's rule (`animal::polyp::decide`)
+  now stay drawn in while the touch is **above** this threshold (one helper,
+  `coral::rule::touched`), no longer while it is above 0. This changes the corals' behaviour as
+  well as Aiptasia's: a touched Pocillopora, xenia or Montipora run by its rule reopens after
+  about 15 min instead of 8-9 h. Corals run by a network read the touch as before.

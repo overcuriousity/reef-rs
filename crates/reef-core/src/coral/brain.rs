@@ -169,7 +169,7 @@ impl Corals {
                 let def = &species[colony.species as usize];
                 let b = &def.body;
                 let inputs = colony_inputs(colony, &envs[i], food_c_m3, &foreign[i]);
-                let outs = colony.behaviour.answers(def.rule, b, &inputs);
+                let outs = colony.behaviour.answers(def.rule, b, &inputs, p.coral.touch_close_at as f32);
                 let (up, down) = ((dt_s / b.extend_s) as f32, (dt_s / b.retract_s) as f32);
                 for ((cell, out), env) in colony.cells.iter_mut().zip(&outs).zip(&envs[i]) {
                     if env.area_m2 <= 0.0 || cell.host_c <= 0.0 {
