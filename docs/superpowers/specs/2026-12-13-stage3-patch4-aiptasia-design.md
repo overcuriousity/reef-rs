@@ -291,6 +291,9 @@ These replace the text above where they differ:
   an adult by its tissue carbon.
 - **Thin tissue kept:** host 0.3 mol C per m², with the derived symbiont share.
 - Format and protocol: this patch is format 27 (26 is the Montipora's) and protocol 13.
+- **Only adults tear (2026-12-19).** Pieces and young polyps never tear a piece; the hourly
+  tearing chance applies to adults only (Bedgood et al. 2020's 1.63 lacerates a week were
+  measured on adults; pieces do not split into ever smaller pieces).
 
 ## Left to the builder
 

@@ -2903,8 +2903,9 @@ impl World {
     ///    (one draw keyed by `SALT_POLYP_MOVE`, the step and its id): `move_cells` to go, away
     ///    from the light (`creep_direction`); a creeping polyp's foot advances up to
     ///    `creep_cells_per_h` cells along the rock (`creep`);
-    /// 3. tears a piece off its foot with the chance `polyp::tear_chance_per_h` (one draw keyed
-    ///    by `SALT_POLYP_TEAR`), whether or not it moves (`tear`);
+    /// 3. if it is an adult (owner, 2026-12-19), tears a piece off its foot with the chance
+    ///    `polyp::tear_chance_per_h` (one draw keyed by `SALT_POLYP_TEAR`), whether or not it
+    ///    moves (`tear`);
     /// 4. grows: its body is rebuilt from its foot when its tissue fills another number of
     ///    cells (`coral::anemone::cells_for`, `reshape`);
     /// 5. comes of age: a piece gets its tentacles (young) at `young_at_days` of age, by age
@@ -2950,10 +2951,12 @@ impl World {
                 changed |= moved;
                 left = from;
             }
-            // 3. tearing
+            // 3. tearing: adults only (owner, 2026-12-19: the 1.63 lacerates a week of Bedgood et
+            // al. 2020 were measured on adult anemones; pieces and young polyps do not tear, so a
+            // piece never splits into ever smaller pieces). The draw stays keyed by the polyp.
             let p = &self.animals.polyps[i];
             let draw = crate::rng::Rng::new(seed ^ SALT_POLYP_TEAR, step, pid).unit();
-            if draw < tear_chance_per_h(senses.hunger, &p.dials, &an) {
+            if p.stage == STAGE_ADULT && draw < tear_chance_per_h(senses.hunger, &p.dials, &an) {
                 changed |= self.tear(i, ci, left, &an);
             }
             // 4. growing
@@ -3220,7 +3223,8 @@ impl World {
     /// is still a free cell on the rock, a piece of its foot stays (keepers: "Even a tiny speck
     /// that you might miss will likely survive and recover", TFH, read 2026-12-18):
     /// `piece_share` of its host, symbionts and reserve, which are not exported, as a new polyp
-    /// in the piece stage with its dials. A piece that cannot stand is exported with the rest.
+    /// in the piece stage with its dials mutated (`Dials::mutated`, a draw keyed by
+    /// `SALT_POLYP_REGROW_DIALS`). A piece that cannot stand is exported with the rest.
     fn remove_polyp(&mut self, k: usize) {
         use crate::animal::polyp::STAGE_PIECE;
         let p = self.animals.polyps.remove(k);
@@ -3263,7 +3267,11 @@ impl World {
             .then(|| crate::coral::soft::way_out(foot.0 as i64, foot.1 as i64, occ, grid, behind))
             .flatten();
         let (host, sym, reserve) = kept;
-        let made = normal.and_then(|n| self.place_polyp(p.species, layer, foot, n, host, sym, reserve, p.dials, STAGE_PIECE).ok());
+        // its dials inherited with mutation, as a torn piece's (design section 4)
+        let sigma = self.params.animal.mutation_sigma as f32;
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_POLYP_REGROW_DIALS, self.step, p.id);
+        let dials = p.dials.mutated(&self.animals.defs[p.species as usize].dials, &mut rng, sigma);
+        let made = normal.and_then(|n| self.place_polyp(p.species, layer, foot, n, host, sym, reserve, dials, STAGE_PIECE).ok());
         match made {
             Some(_) => {
                 if let Some(c) = self.corals.colonies.last_mut() {
@@ -5292,6 +5300,7 @@ const SALT_POLYP_MOVE: u64 = 0xA43A_0001;
 const SALT_POLYP_TEAR: u64 = 0xA43A_0002;
 const SALT_POLYP_DIALS: u64 = 0xA43A_0003;
 const SALT_POLYP_REGROW: u64 = 0xA43A_0004;
+const SALT_POLYP_REGROW_DIALS: u64 = 0xA43A_0005;
 
 /// The slots a new tank's copepods are seeded into: the rock layer's rock outline slots, or
 /// where it has none its sand outline slots, or none.
@@ -7330,6 +7339,20 @@ mod tests {
     }
 
     #[test]
+    fn only_adults_tear() {
+        for (stage, tears) in [(STAGE_PIECE, false), (STAGE_YOUNG, false), (STAGE_ADULT, true)] {
+            let (mut w, id) = with_one_polyp();
+            w.animals.polyps[0].stage = stage;
+            set_dial(&mut w, AIP_MOVE_PER_H, 0.0);
+            set_dial(&mut w, AIP_TEAR_PER_H, 1e3);
+            w.polyps_hour();
+            assert_eq!(w.animals.polyps.len(), if tears { 2 } else { 1 }, "stage {stage}");
+            let torn = w.events.iter().any(|e| matches!(e, Event::PolypTorn { parent, .. } if *parent == id));
+            assert_eq!(torn, tears, "stage {stage}");
+        }
+    }
+
+    #[test]
     fn a_creeping_polyp_moves_along_the_rock_away_from_the_light() {
         let mut w = new_world(5);
         w.shift_clock(12 * 3600);
@@ -7504,6 +7527,7 @@ mod tests {
                 assert_eq!(w.animals.polyps.len(), 1);
                 let p = &w.animals.polyps[0];
                 assert!(p.id != id && p.stage == STAGE_PIECE);
+                assert_ne!(p.dials, w0.animals.polyps[0].dials, "its dials are the removed polyp's, mutated");
                 assert_eq!(foot_of(&w, 0), foot, "at the foot");
                 let piece = &w.corals.colonies[colony_of(&w, 0)];
                 let (e, m) = (piece.elements(), matter(piece));

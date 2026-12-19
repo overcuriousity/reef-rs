@@ -3340,3 +3340,7 @@ orientation (`anemone::depth_m`), so `depth_min_m` is a lower bound that does no
   `coral::rule::touched`), no longer while it is above 0. This changes the corals' behaviour as
   well as Aiptasia's: a touched Pocillopora, xenia or Montipora run by its rule reopens after
   about 15 min instead of 8-9 h. Corals run by a network read the touch as before.
+
+## 2026-12-19: only adult Aiptasia tear (stage 3, patch 4)
+
+- The owner decided that only adult polyps tear pieces off their foot; pieces and young polyps never tear, because Bedgood et al. 2020's 1.63 lacerates a week were measured on adults, and so that pieces do not split into ever smaller pieces. No number changes.
