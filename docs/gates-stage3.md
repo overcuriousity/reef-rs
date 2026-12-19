@@ -580,7 +580,7 @@ b720faf (patch 4 with the `coral_probe` options). One tank from `reef new --seed
 (two meals) and unfed, `NEAR_FRAGS=pocillopora_damicornis FAR_FRAGS=3`, `RAYON_NUM_THREADS=2`
 each, `nice -n 10`. Logs and tank outside git (session scratch, not kept). Wall time: fed 5,237 s
 (1 h 27 min), unfed 5,078 s (1 h 25 min), about 170 s a tank day; a normal test suite ran on the
-machine for a few minutes in the middle. Both runs passed; the books' drift stayed under 1.3e-13.
+machine for a few minutes in the middle. Both runs passed; the books' drift was at most 1.4e-13 (fed, day 7).
 
 Six Pocillopora frags (stock network 0) were set before day 0: frags 4, 5 and 16 beside the
 polyps (11.2, 5.0 and 14.1 fine cells from them, the nearest legal spots), frags 17, 18 and 19 as
@@ -611,26 +611,29 @@ fed (+80 %) and 2.92e-3 unfed (+55 %); reserve 2.7e-3 fed against 1.5e-3 unfed a
 - The clones stay at their parents: the feet span x 134 to 271 fine cells at day 30 against 134
   to 265 at day 0.
 
-**Corals within reach.** Frag 5 came within 1 fine cell of a polyp (the sting's reach) on day 15
+**Corals within reach.** Frag 5 came within 1 fine cell of a polyp (the sting's reach) on day 13
 (fed) and day 10 (unfed) and stayed there to day 30; at most 2 polyps had a coral in reach at a
 time. Frags 4 and 16 never came within reach (11 to 14 cells). Host carbon, day 0 to day 30:
 
 | frag | where | fed | unfed |
 |---|---|---|---|
-| 5 | in reach from day 15 fed, day 10 unfed | −9.3 % | −17.3 % |
+| 5 | in reach from day 13 fed, day 10 unfed | −9.3 % | −17.3 % |
 | 4 | 11 cells, never in reach | −9.3 % | −18.3 % |
 | 16 | 12 to 14 cells, never in reach | −0.5 % | −6.1 % |
 | 17, 18, 19 | controls, far | +12.5, +14.0, +5.1 % | +5.4, 0.0, −3.1 % |
 
-While in reach, frag 5 lost 3.5 % (days 15 to 30, fed) and 11.8 % (days 10 to 30, unfed); frag 4,
-never in reach, lost 2.7 % and 12.2 % over the same days. **No sting damage can be told apart from
-what frag 4 lost beside it.** Frag 5 had a higher mean light stress (about 0.03) than the other frags
-(0.005 or less) from day 1, before any contact. No frag died; none bleached (share bleaching 0 %
+While in reach, frag 5 lost 4.8 % (days 13 to 30, fed: 2.8406e-2 to 2.7050e-2 mol C) and 11.8 %
+(days 10 to 30, unfed); frag 4, never in reach, lost 3.8 % (2.5780e-2 to 2.4798e-2) and 12.2 %
+over the same days. Fed, frag 5 lost one point more than frag 4; unfed, a little less. **No sting
+damage can be told apart from what frag 4 lost beside it** (one frag in reach, a one-point
+difference of either sign). Frag 5's mean light stress was higher than the other frags' (0.005 or
+less) before any contact: 0.014 on day 1, 0.024 on day 2 and about 0.03 from day 3. No frag died; none bleached (share bleaching 0 %
 in every report).
 
 **Bleaching under the lamp.** None: Aiptasia's share bleaching stayed 0 %, its light stress p90
-at most 0.07 and max at most 0.11. Its symbionts per host carbon **rose** from 0.28 to 0.69 by day
-10 and then stayed at 0.60 (fed, day 30) and 0.74 (unfed); its symbionts' mean pigment share fell
+at most 0.07 and max at most 0.11. Its symbionts per host carbon **rose** from 0.28 to 0.69 (fed) and
+0.72 (unfed) by day 10; fed it then eased to 0.60 by day 30, unfed it peaked at 0.739 on day 20 and
+read 0.735 on day 30; its symbionts' mean pigment share fell
 from 1.0 to 0.41 (fed) and 0.38 (unfed) by day 30, as Pocillopora's fell from 1.0 to 0.30.
 
 ### For the owner
