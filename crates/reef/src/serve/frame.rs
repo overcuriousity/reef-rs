@@ -72,6 +72,10 @@ pub struct Frame {
     pub lamp: Vec<f64>,
     /// Since the previous frame.
     pub events: Vec<Event>,
+    /// Each settled polyp's id (its low 32 bits, as the polyps picture names it) and the id of
+    /// its colony, in the order of the polyps picture: an event naming a colony (a sting's
+    /// `CoralAttacked`) is so told to be a polyp's.
+    pub polyp_colonies: Vec<(u32, u32)>,
     /// The pictures this frame carries and those viewers hold. Kinds: `corals::kinds`. Films:
     /// transmission of the film per band, 255 = clear, slot-major: the 16 bands of slot 0 in the
     /// order of `Hello::band_centres_nm`, then slot 1, and so on; slot `i` is the `i`-th cell of
@@ -372,6 +376,7 @@ impl Frame {
             colonies: corals::colonies(world),
             lamp,
             events,
+            polyp_colonies: world.animals.polyps.iter().filter(|p| !p.adrift).map(|p| (p.id as u32, p.colony)).collect(),
             pictures,
             storage_error: None,
             behind_s: 0,

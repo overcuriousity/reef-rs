@@ -1006,3 +1006,35 @@ test("a_dying_polyp_sets_particle_motes_at_its_body", () => {
   assert.ok(near() > before, `${near()} against ${before}`);
   assert.equal(set.cs.motes.count, count, "moved, not added");
 });
+
+test("a_polyps_sting_sets_particle_motes_where_the_stung_coral_loses_tissue", () => {
+  // a coral (colony id 5) with one cell four fine cells right of the polyp's foot
+  const set = setUp({ cells: [{ x: 24, y: 150, colony: 0, layer: 0 }], patches: [{}], colonies: [colony(5)] });
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: true };
+  set.tank.polyps = [polyp];
+  set.tank.frame = { ...set.tank.frame, readings: { pom_c: 1e-3 }, polyp_colonies: [[41, 77]], events: [] };
+  set.cs.stepMotes(set.tank, set.corals, 0);
+  set.cs.stepMotes(set.tank, set.corals, 10);
+  // the victim's cell (24, 150) is environment cell place (12.25, 75.25)
+  const near = () => set.cs.motes.snow.filter((m) => Math.abs(m.x - 12.25) <= 0.5 && Math.abs(m.y - 75.25) <= 0.5).length;
+  const before = near();
+  const count = set.cs.motes.count;
+  // a stinging polyp without an event (it hit nothing) sets none
+  set.tank.polyps = [{ ...polyp }];
+  set.tank.frame = { ...set.tank.frame, step: 2, events: [] };
+  set.cs.stepMotes(set.tank, set.corals, 20);
+  assert.equal(near(), before, "no event, no flakes");
+  // nor does a coral's attack
+  set.tank.frame = { ...set.tank.frame, step: 3, events: [{ CoralAttacked: { attacker: 9, victim: 5, step: 3, lost_c: 1e-6 } }] };
+  set.cs.stepMotes(set.tank, set.corals, 30);
+  assert.equal(near(), before, "a coral's attack is not a polyp's");
+  // the polyp's colony stings the coral: flakes at the stung cell, once per event
+  const event = { CoralAttacked: { attacker: 77, victim: 5, step: 4, lost_c: 1e-6 } };
+  set.tank.frame = { ...set.tank.frame, step: 4, events: [event] };
+  set.cs.stepMotes(set.tank, set.corals, 40);
+  const after = near();
+  assert.ok(after > before, `${after} against ${before}`);
+  assert.equal(set.cs.motes.count, count, "moved, not added");
+  set.cs.stepMotes(set.tank, set.corals, 41);
+  assert.ok(near() <= after, "the same frame's event is not taken again");
+});

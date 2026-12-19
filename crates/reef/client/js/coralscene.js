@@ -55,9 +55,10 @@ import { formPigments, hostReflectance, emitted } from "./fluorescence.js";
 
 const NB = 16;
 const LONGEST_STEP_MS = 1000;
-// The particle motes a stinging polyp sets at its crown with each polyps picture, and a dying
-// polyp at its body. Display choices: a few, to be seen leaving, without emptying the water.
-const STING_MOTES = 2;
+// The particle motes a polyp's sting sets where the stung coral lost tissue, once per
+// `CoralAttacked`, and a dying polyp at its body. Display choices: a few, to be seen leaving,
+// without emptying the water.
+const STING_MOTES = 3;
 const DEATH_MOTES = 12;
 const FLAG_PATCH = 1;
 const FLAG_SOFT = 2;
@@ -668,35 +669,69 @@ export class CoralScene {
     this.releasePolypMotes(tank);
   }
 
-  // What leaves a polyp shows where it leaves (design, section 7): a stinging polyp of a new
-  // polyps picture sets STING_MOTES of the particle motes at its crown, and a polyp's death (a
-  // frame's `PolypDied`) DEATH_MOTES at its body, where it was last drawn. The motes are moved
-  // there, not added: their number still follows the open water's particles (motes.js:
-  // release).
+  // What leaves a polyp shows where it leaves (design, section 7). A frame's `CoralAttacked`
+  // whose attacker is a polyp's colony (the frame's `polyp_colonies`) sets STING_MOTES of the
+  // particle motes at the stung coral's cell nearest that polyp, where the tissue was lost, once
+  // per event; a polyp's death (`PolypDied`) DEATH_MOTES at its body, where it was last drawn.
+  // The motes are moved there, not added: their number still follows the open water's
+  // particles (motes.js: release).
   releasePolypMotes(tank) {
     const polyps = tank.polyps;
     if (polyps && polyps !== this.motePolyps) {
       this.motePolyps = polyps;
       const now = new Map();
-      for (const p of polyps) {
-        const at = this.polypMoteAt(p);
-        now.set(p.id, at);
-        if (p.stinging) this.motes.release(at.crown[0], at.crown[1], at.depth, STING_MOTES);
-      }
+      for (const p of polyps) now.set(p.id, this.polypMoteAt(p));
       this.gonePolypPlaces = new Map([...this.polypPlaces].filter(([id]) => !now.has(id)));
       this.polypPlaces = now;
     }
     const frame = tank.frame;
     if (!frame || frame === this.moteFrame) return;
     this.moteFrame = frame;
+    // the pictures name a polyp by the low 32 bits of its id
+    const placeOf = (id) => {
+      const low = Number(id) % 4294967296;
+      return this.polypPlaces.get(low) ?? this.gonePolypPlaces.get(low);
+    };
+    const polypOfColony = new Map((frame.polyp_colonies || []).map(([polyp, colony]) => [colony, polyp]));
     for (const e of frame.events || []) {
       const died = e && e.PolypDied;
-      if (!died) continue;
-      // the pictures name a polyp by the low 32 bits of its id
-      const id = Number(died.id) % 4294967296;
-      const at = this.polypPlaces.get(id) ?? this.gonePolypPlaces.get(id);
-      if (at) this.motes.release(at.body[0], at.body[1], at.depth, DEATH_MOTES);
+      if (died) {
+        const at = placeOf(died.id);
+        if (at) this.motes.release(at.body[0], at.body[1], at.depth, DEATH_MOTES);
+        continue;
+      }
+      const sting = e && e.CoralAttacked;
+      if (!sting || !polypOfColony.has(sting.attacker)) continue;
+      const at = this.stungAt(tank, sting.victim, placeOf(polypOfColony.get(sting.attacker)));
+      if (at) this.motes.release(at[0], at[1], at[2], STING_MOTES);
     }
+  }
+
+  // Where colony `victim` (an id) lost tissue to a sting from the polyp at `from` (polypMoteAt,
+  // or undefined): its cell nearest the polyp's crown (its first cell without one), as
+  // `[x, y, depth]` in environment cells and the colony's depth share; null when the shapes do
+  // not hold the colony.
+  stungAt(tank, victim, from) {
+    const rows = tank.frame && tank.frame.colonies;
+    const shapes = tank.shapes;
+    if (!rows || !shapes) return null;
+    const colony = rows.findIndex((r) => r.id === victim);
+    if (colony < 0) return null;
+    const c = shapes.cells, per = this.scene.cellPx / CORAL_PX;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < c.colony.length; i++) {
+      if (c.colony[i] !== colony) continue;
+      const d = from ? ((c.x[i] + 0.5) / per - from.crown[0]) ** 2 + ((c.y[i] + 0.5) / per - from.crown[1]) ** 2 : 0;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+      if (!from) break;
+    }
+    if (best < 0) return null;
+    const depth = this.colonyDepth && this.colonyDepth[colony] !== undefined ? this.colonyDepth[colony]
+      : c.layer[best] === 1 ? DEPTH.front : DEPTH.rock;
+    return [(c.x[best] + 0.5) / per, (c.y[best] + 0.5) / per, depth];
   }
 
   // Where a polyp's motes start, environment cells (fractional) and a depth share: `body` a

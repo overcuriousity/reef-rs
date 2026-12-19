@@ -15,6 +15,9 @@
 //! - `GET /api/colony/{id}` of a polyp's colony and `GET /api/patch` at a cell of its body answer
 //!   the polyp's entry, as `/api/animal/{id}` does; the layers `reserve` and `stress` leave
 //!   anemones' colonies out, and the layer `animals` counts each settled polyp at its foot.
+//! - The frame gains `polyp_colonies`: `[[polyp, colony], ...]`, each settled polyp's id (low
+//!   32 bits, as the polyps picture) and its colony's id, in the polyps picture's order, so that
+//!   a `CoralAttacked` whose `attacker` is a polyp's colony is told to be a polyp's sting.
 //!
 //! Added within protocol 11 (copepod pools, 2026-12-10): `readings` gains `larvae_n`, the
 //! drifting eggs and larvae per m³ of open water; `GET /api/cell` answers `"copepods"`
@@ -659,6 +662,7 @@ struct FrameText<'a> {
     colonies: &'a [ColonyRow],
     lamp: &'a [f64],
     events: &'a [Event],
+    polyp_colonies: &'a [(u32, u32)],
     /// The tags of the pictures that follow, in wire order.
     pictures: &'a [u8],
     light_gain: f32,
@@ -692,6 +696,7 @@ pub fn encode_text(frame: &Frame, follow: &[u8]) -> String {
         colonies: &frame.colonies,
         lamp: &frame.lamp,
         events: &frame.events,
+        polyp_colonies: &frame.polyp_colonies,
         pictures: follow,
         light_gain: frame.light_gain,
         storage_error: &frame.storage_error,
@@ -837,6 +842,19 @@ mod tests {
                 assert!((j["flow"][k].as_f64().unwrap() - c.flow[k] as f64).abs() < 1e-6);
             }
         }
+    }
+
+    #[test]
+    fn the_frame_text_names_each_polyps_colony() {
+        let w = crate::test_world::with_polyp(3);
+        let f = Frame::of(&w, None, Mode::Live, Vec::new());
+        let v: Value = serde_json::from_str(&encode(&f).text).unwrap();
+        let p = &w.animals.polyps[0];
+        assert_eq!(v["polyp_colonies"], serde_json::json!([[p.id as u32, p.colony]]));
+        // a tank without polyps sends an empty list
+        let f = Frame::of(&crate::test_world::corals(3), None, Mode::Live, Vec::new());
+        let v: Value = serde_json::from_str(&encode(&f).text).unwrap();
+        assert_eq!(v["polyp_colonies"], serde_json::json!([]));
     }
 
     #[test]
