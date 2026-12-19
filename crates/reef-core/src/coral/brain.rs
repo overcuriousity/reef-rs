@@ -77,7 +77,7 @@ pub const INPUT_NAMES: [&str; N_IN] =
 pub const OUTPUT_NAMES: [&str; N_OUT] =
     ["extend", "feed", "attack", "mucus", "expel", "spawn", "pulse", "unused", "unused", "unused"];
 
-fn log_scaled(value: f64, reference: f64) -> f32 {
+pub(crate) fn log_scaled(value: f64, reference: f64) -> f32 {
     (1.0 + value.max(0.0) / reference).ln() as f32
 }
 
@@ -268,6 +268,35 @@ impl Corals {
                     .collect()
             })
             .collect()
+    }
+
+    /// Whether any living cell of colony `i` has another colony's living cell within its
+    /// reach: what `foreign` gives the colony's cells, worked out for this one colony alone
+    /// (for an anemone's polyp, `World::polyp_senses`). False for a dead colony.
+    pub fn reaches_another(&self, i: usize) -> bool {
+        let c = &self.colonies[i];
+        let reach = self.species[c.species as usize].body.reach_cells;
+        if !c.alive || reach <= 0.0 {
+            return false;
+        }
+        let anemone = self.is_anemone(c);
+        let far = reach.floor() as i64;
+        let mine: Vec<(i64, i64)> =
+            c.cells.iter().filter(|k| k.host_c > 0.0).map(|k| (k.x as i64, k.y as i64)).collect();
+        self.colonies.iter().enumerate().any(|(o, other)| {
+            o != i
+                && other.alive
+                && other.layer == c.layer
+                && !(anemone && self.is_anemone(other))
+                && other.cells.iter().filter(|k| k.host_c > 0.0).any(|k| {
+                    let (x, y) = (k.x as i64, k.y as i64);
+                    mine.iter().any(|&(cx, cy)| {
+                        (x - cx).abs() <= far
+                            && (y - cy).abs() <= far
+                            && ((x - cx).pow(2) + (y - cy).pow(2)) as f64 <= reach * reach
+                    })
+                })
+        })
     }
 
     /// Every pair of living patches (`host_c > 0`) of two living colonies of one layer where

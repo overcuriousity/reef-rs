@@ -60,8 +60,8 @@ impl CoralRule {
         if self == CoralRule::Pocillopora && x[CIN_FOREIGN] > 0.5 {
             o[COUT_ATTACK] = 0.5;
         }
-        o[COUT_MUCUS] = if x[CIN_RESERVE] < 0.05 { 0.0 } else { x[CIN_STRESS].max(0.1).clamp(0.0, 1.0) };
-        o[COUT_EXPEL] = if x[CIN_STRESS] >= body.bleach_at as f32 { x[CIN_STRESS].clamp(0.0, 1.0) } else { 0.0 };
+        o[COUT_MUCUS] = mucus(x[CIN_RESERVE], x[CIN_STRESS]);
+        o[COUT_EXPEL] = expel(x[CIN_STRESS], body);
         if self == CoralRule::Pocillopora
             && x[CIN_RESERVE] >= (1.0 + body.reserve_keep / 0.1).ln() as f32
         {
@@ -80,6 +80,18 @@ impl CoralRule {
     }
 }
 
+/// The mucus output of a coral's rule (and an anemone's polyp's, `animal::polyp::decide`) for a
+/// reserve input `reserve` (`CIN_RESERVE`) and a stress `stress`: none while the reserve is
+/// nearly spent, else the stress, at least 0.1.
+pub fn mucus(reserve: f32, stress: f32) -> f32 {
+    if reserve < 0.05 { 0.0 } else { stress.max(0.1).clamp(0.0, 1.0) }
+}
+
+/// The expel output of a coral's rule (and an anemone's polyp's) for a stress `stress`: the
+/// stress from the species' `bleach_at` up, else none.
+pub fn expel(stress: f32, body: &Body) -> f32 {
+    if stress >= body.bleach_at as f32 { stress.clamp(0.0, 1.0) } else { 0.0 }
+}
 
 #[cfg(test)]
 mod tests {

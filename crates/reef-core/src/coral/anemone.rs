@@ -30,7 +30,7 @@ pub fn depth_m(sp: &SpeciesDef) -> f64 {
 }
 
 /// The cells of the foot and the column: the body below the crown.
-fn below_crown(an: &Anemone) -> usize {
+pub fn below_crown(an: &Anemone) -> usize {
     (an.foot_cells + an.column_cells) as usize
 }
 
