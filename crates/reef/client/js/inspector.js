@@ -206,6 +206,10 @@ export class Inspector {
   }
 
   renderAnimal(a) {
+    if (a.kind === "polyp") {
+      this.renderPolyp(a);
+      return;
+    }
     const layer = { rock: "rock layer", front: "front layer", back: "open water behind the rock", glass: "front glass" }[a.layer] ??
       a.layer;
     const brain = a.brain ? [
@@ -397,13 +401,47 @@ export class Inspector {
     this.part("body").replaceChildren(...parts);
   }
 
-  // Takes forager `id` out of the tank, after a confirmation; the refusal in the server's words.
-  async takeOutAnimal(id) {
+  // A polyp (Aiptasia; the server's `kind` "polyp"): labels and values only, and Remove with
+  // the key.
+  renderPolyp(a) {
+    const pct = (v) => `${figure(100 * v) ?? "?"} %`;
+    const molC = (v) => `${figure(v) ?? "?"} mol C`;
+    const where = a.adrift ? "adrift" : `${a.layer === "front" ? "front layer" : "rock layer"}, cell ${a.x}, ${a.y}`;
+    const parts = [
+      this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
+      this.facts([
+        ["stage", a.stage ?? "?"],
+        ["where", where],
+        ["age", `${figure(a.age) ?? "?"} days`],
+        ["tissue", molC(a.tissue)],
+        ["symbionts", molC(a.symbionts)],
+        ["reserve", molC(a.reserve)],
+        ["extension", pct(a.extension)],
+        ["stress", figure(a.stress) ?? "?"],
+      ]),
+      this.stamp(),
+    ];
+    if (this.keyNow() !== null) {
+      const out = this.el("button", "Remove");
+      out.type = "button";
+      out.dataset.i = "take-out";
+      const id = a.id;
+      out.addEventListener("click", () => this.takeOutAnimal(id, "polyp"));
+      parts.push(out);
+    }
+    this.part("body").replaceChildren(...parts);
+  }
+
+  // Takes forager or polyp `id` out of the tank, after a confirmation; the refusal in the
+  // server's words.
+  async takeOutAnimal(id, what = "animal") {
     const key = this.keyNow();
     if (key === null) return;
+    // (a polyp's foot may leave a piece on the rock that grows again: the server's remove_polyp)
     const sure = this.doc.defaultView.confirm(
-      `Take animal ${id} out of the tank?\n\nAll it is made of leaves the tank. This cannot be undone except by ` +
-      "going back to a daily copy.");
+      `Take ${what} ${id} out of the tank?\n\nAll it is made of leaves the tank.` +
+      (what === "polyp" ? " A piece of its foot may stay and grow again." : "") +
+      " This cannot be undone except by going back to a daily copy.");
     if (!sure) return;
     try {
       await this.api.post("api/command", { RemoveAnimal: { id } }, key);

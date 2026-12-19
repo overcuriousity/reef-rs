@@ -960,3 +960,49 @@ test("a_copepod_settling_on_the_sand_glides_there_and_never_jumps", () => {
   assert.ok(most < 1.5, `no hop: the largest move between two moments is ${most} art pixels`);
   assert.ok(Math.abs(last - settled.py) < 1e-6, `it ends where the picture puts it: ${last} vs ${settled.py}`);
 });
+
+test("a_polyp_is_drawn_standing_on_its_foot_and_found_by_a_click", () => {
+  const set = setUp({ emptyShapes: true, colonies: [] });
+  // an adult, open, on the rock layer: its foot's fine cell (20, 150)
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: false };
+  set.tank.polyps = [polyp];
+  set.cs.draw(set.tank, set.corals, 0);
+  const b = bounds(set);
+  // about 17 art pixels tall, its lowest row at the foot's cell, drawn at the rock layer's depth
+  const [fx, fy] = project(PW, 20 * CORAL_PX + 1.5, 150 * CORAL_PX + 1.5, DEPTH.rock).map(Math.floor);
+  assert.equal(b.y1, fy, `${JSON.stringify(b)}`);
+  assert.ok(b.y1 - b.y0 + 1 >= 16 && b.y1 - b.y0 + 1 <= 17, `${JSON.stringify(b)}`);
+  assert.ok(b.x0 < fx && b.x1 > fx);
+  assert.equal(set.cs.polypAt(set.tank, fx, fy), 0);
+  assert.equal(set.cs.polypAt(set.tank, fx, fy - 30), -1, "nothing above its crown");
+  // closed, it is shorter
+  set.tank.polyps = [{ ...polyp, ext: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  const shut = bounds(set);
+  assert.ok(shut.y1 - shut.y0 < b.y1 - b.y0);
+  // a bleached one is paler where it is drawn
+  set.tank.polyps = [{ ...polyp, ext: 0, sym: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  const pale = brightness(px(set.cs.pixels, fx, fy - 2));
+  set.tank.polyps = [{ ...polyp, ext: 0 }];
+  set.cs.draw(set.tank, set.corals, 0);
+  assert.ok(pale > brightness(px(set.cs.pixels, fx, fy - 2)), "paler without symbionts");
+});
+
+test("a_dying_polyp_sets_particle_motes_at_its_body", () => {
+  const set = setUp({ emptyShapes: true, colonies: [] });
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: false };
+  set.tank.polyps = [polyp];
+  set.tank.frame = { ...set.tank.frame, readings: { pom_c: 1e-3 } };
+  set.cs.stepMotes(set.tank, set.corals, 0);
+  set.cs.stepMotes(set.tank, set.corals, 10);
+  const near = () => set.cs.motes.snow.filter((m) => Math.abs(m.x - 10.25) < 1.5 && Math.abs(m.y - 74.25) < 1.5).length;
+  const before = near();
+  const count = set.cs.motes.count;
+  // the frame that brings its death; the picture without it
+  set.tank.frame = { ...set.tank.frame, step: 2, events: [{ PolypDied: { id: 41, step: 2 } }] };
+  set.tank.polyps = [];
+  set.cs.stepMotes(set.tank, set.corals, 20);
+  assert.ok(near() > before, `${near()} against ${before}`);
+  assert.equal(set.cs.motes.count, count, "moved, not added");
+});

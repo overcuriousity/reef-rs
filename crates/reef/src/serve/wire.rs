@@ -12,6 +12,9 @@
 //!   polyp is the picture's, not a coral's), and a polyp adrift is no piece of the colonies.
 //! - `GET /api/animal/{id}` answers a polyp (`"kind":"polyp"`); `GET /api/species` lists no
 //!   anemone and no polyp.
+//! - `GET /api/colony/{id}` of a polyp's colony and `GET /api/patch` at a cell of its body answer
+//!   the polyp's entry, as `/api/animal/{id}` does; the layers `reserve` and `stress` leave
+//!   anemones' colonies out, and the layer `animals` counts each settled polyp at its foot.
 //!
 //! Added within protocol 11 (copepod pools, 2026-12-10): `readings` gains `larvae_n`, the
 //! drifting eggs and larvae per m³ of open water; `GET /api/cell` answers `"copepods"`

@@ -282,9 +282,9 @@ function showEntries() {
 showEntries();
 // A click on the tank (not a drag) while no frag is being placed: with a
 // species sheet open, the fit of a frag at that place (shop.js: placeUnder); otherwise the
-// animal drawn there opens in the inspector (coralscene.js: animalAt), else the
-// coral drawn on top there is selected (coralscene.js: colonyAt), and a click on water, rock
-// or sand selects nothing; with a layer shown it opens that cell's sheet.
+// animal drawn there opens in the inspector (coralscene.js: animalAt), then a polyp
+// (polypAt), else the coral drawn on top there is selected (coralscene.js: colonyAt), and a
+// click on water, rock or sand selects nothing; with a layer shown it opens that cell's sheet.
 let downAt = null;
 canvas.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
 canvas.addEventListener("click", (e) => {
@@ -302,6 +302,13 @@ canvas.addEventListener("click", (e) => {
   if (animal >= 0) {
     selection.select(null);
     inspector.showAnimal(tank.animals.id[animal]);
+    return;
+  }
+  // a polyp (Aiptasia) is an animal too: its entry, not a coral's
+  const polyp = shown.coralScene ? shown.coralScene.polypAt(tank, art.x, art.y) : -1;
+  if (polyp >= 0) {
+    selection.select(null);
+    inspector.showAnimal(tank.polyps[polyp].id);
     return;
   }
   const colony = shown.coralScene ? shown.coralScene.colonyAt(art.x, art.y) : null;

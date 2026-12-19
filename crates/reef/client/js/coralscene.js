@@ -29,12 +29,13 @@
 
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
-import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE } from "./animals.js";
+import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE, PICK_PX } from "./animals.js";
 import { drawPlace, footOf, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
+import { aiptasiaSprite } from "./aiptasia.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
   REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH, SYMBIONT_DEPTH_MAX, HOST_PASSES,
@@ -54,6 +55,10 @@ import { formPigments, hostReflectance, emitted } from "./fluorescence.js";
 
 const NB = 16;
 const LONGEST_STEP_MS = 1000;
+// The particle motes a stinging polyp sets at its crown with each polyps picture, and a dying
+// polyp at its body. Display choices: a few, to be seen leaving, without emptying the water.
+const STING_MOTES = 2;
+const DEATH_MOTES = 12;
 const FLAG_PATCH = 1;
 const FLAG_SOFT = 2;
 const FLAG_DEAD = 8;
@@ -271,6 +276,12 @@ export class CoralScene {
     // the animals' colours per environment cell, made from the light there (cleared with it)
     this.animalColours = new Map();
     this.animalLight = null;
+    // the polyps' places for the motes (polypMoteAt) by id, of the last polyps picture and of
+    // the polyps gone from it, and the picture and frame the motes last took
+    this.polypPlaces = new Map();
+    this.gonePolypPlaces = new Map();
+    this.motePolyps = null;
+    this.moteFrame = null;
     // the stream turbines (`api/equipment`'s `turbines`), drawn unless the viewer turned them
     // off (the Layers panel); their colours per palette index from the light at their cell
     this.pumps = [];
@@ -410,12 +421,14 @@ export class CoralScene {
     }
     this.drawLayer(0);
     this.drawAdrift(rows, false);
+    if (tank) this.drawPolyps(tank, 0);
     if (tank) this.drawMotes(tank);
     if (tank) this.drawAnimals(tank, "rock");
     if (tank) this.drawPumps(tank, timeS, false);
     this.drawFront();
     this.drawLayer(1);
     this.drawAdrift(rows, true);
+    if (tank) this.drawPolyps(tank, 1);
     if (tank) this.drawAnimals(tank, "front");
     if (tank) this.drawPumps(tank, timeS, true);
   }
@@ -637,6 +650,9 @@ export class CoralScene {
     if (corals.epoch !== this.moteEpoch) {
       this.moteEpoch = corals.epoch;
       motes.clear();
+      this.polypPlaces = new Map();
+      this.gonePolypPlaces = new Map();
+      this.motePolyps = null;
       this.moteMs = null;
     }
     const dt = this.moteMs === null ? 0 : Math.min(Math.max(nowMs - this.moteMs, 0), LONGEST_STEP_MS);
@@ -649,6 +665,133 @@ export class CoralScene {
     );
     motes.setWater(tank);
     motes.step(dt);
+    this.releasePolypMotes(tank);
+  }
+
+  // What leaves a polyp shows where it leaves (design, section 7): a stinging polyp of a new
+  // polyps picture sets STING_MOTES of the particle motes at its crown, and a polyp's death (a
+  // frame's `PolypDied`) DEATH_MOTES at its body, where it was last drawn. The motes are moved
+  // there, not added: their number still follows the open water's particles (motes.js:
+  // release).
+  releasePolypMotes(tank) {
+    const polyps = tank.polyps;
+    if (polyps && polyps !== this.motePolyps) {
+      this.motePolyps = polyps;
+      const now = new Map();
+      for (const p of polyps) {
+        const at = this.polypMoteAt(p);
+        now.set(p.id, at);
+        if (p.stinging) this.motes.release(at.crown[0], at.crown[1], at.depth, STING_MOTES);
+      }
+      this.gonePolypPlaces = new Map([...this.polypPlaces].filter(([id]) => !now.has(id)));
+      this.polypPlaces = now;
+    }
+    const frame = tank.frame;
+    if (!frame || frame === this.moteFrame) return;
+    this.moteFrame = frame;
+    for (const e of frame.events || []) {
+      const died = e && e.PolypDied;
+      if (!died) continue;
+      // the pictures name a polyp by the low 32 bits of its id
+      const id = Number(died.id) % 4294967296;
+      const at = this.polypPlaces.get(id) ?? this.gonePolypPlaces.get(id);
+      if (at) this.motes.release(at.body[0], at.body[1], at.depth, DEATH_MOTES);
+    }
+  }
+
+  // Where a polyp's motes start, environment cells (fractional) and a depth share: `body` a
+  // cell out from its foot along the normal, `crown` two.
+  polypMoteAt(p) {
+    const per = this.scene.cellPx / CORAL_PX;
+    const fx = (p.x + 0.5) / per, fy = (p.y + 0.5) / per;
+    const nx = Math.sin(p.normal), ny = -Math.cos(p.normal);
+    return { body: [fx + nx, fy + ny], crown: [fx + 2 * nx, fy + 2 * ny], depth: this.polypDepth(p) };
+  }
+
+  // The depth a polyp is drawn at, as its colony's would be (depthOf): the rock layer's, or the
+  // front layer's unless its foot's cell is the rock's.
+  polypDepth(p) {
+    if (p.layer !== 1) return DEPTH.rock;
+    const per = this.scene.cellPx / CORAL_PX, cw = this.scene.cellsWide, kinds = this.scene.kinds;
+    const ex = Math.floor(p.x / per), ey = Math.floor(p.y / per);
+    return kinds && kinds[ey * cw + ex] === ROCK ? DEPTH.rock : DEPTH.front;
+  }
+
+  // Where polyp `p` is drawn: `{ px, py, depth }`, the picture's art pixel of its anchor (its
+  // foot's middle): the art pixel of its foot's fine cell on the side of the rock it stands
+  // on, projected at its depth.
+  polypPlace(p) {
+    const depth = this.polypDepth(p);
+    const nx = Math.sin(p.normal), ny = -Math.cos(p.normal);
+    const x = Math.floor(p.x * CORAL_PX + 1 - 0.5 * nx), y = Math.floor(p.y * CORAL_PX + 1 - 0.5 * ny);
+    const [px, py] = project(this.width, x + 0.5, y + 0.5, depth);
+    return { px: Math.floor(px), py: Math.floor(py), depth };
+  }
+
+  // The polyps of the rock layer (`layer` 0, drawn over its corals) or the front layer (1):
+  // each its sprite (aiptasia.js) at its place, its palette lit by the light of its foot's
+  // environment cell and hazed by its depth. Its colony's cells are not drawn as coral (the
+  // server leaves them out of the shapes).
+  drawPolyps(tank, layer) {
+    const polyps = tank.polyps;
+    if (!polyps || polyps.length === 0 || !tank.light) return;
+    const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
+    if (light !== this.animalLight) {
+      this.animalLight = light;
+      this.animalColours.clear();
+    }
+    const W = this.hello.width, H = this.hello.height, per = this.scene.cellPx / CORAL_PX;
+    const spectrum = new Float32Array(NB);
+    const hz = [0, 0, 0];
+    const haze = (r, g, b, py, d) => this.scene.hazed(r, g, b, py, d, hz);
+    for (const p of polyps) {
+      if ((p.layer === 1 ? 1 : 0) !== layer) continue;
+      const sprite = aiptasiaSprite("side", p);
+      const cx = Math.min(W - 1, Math.max(0, Math.floor(p.x / per)));
+      const cy = Math.min(H - 1, Math.max(0, Math.floor(p.y / per)));
+      const cell = cy * W + cx;
+      const colours = sprite.refl.map((r, k) => {
+        if (!r) return null;
+        const key = `aiptasia:${cell}:${r[0]}:${r[15]}:${k}`;
+        let rgb = this.animalColours.get(key);
+        if (!rgb) {
+          for (let b = 0; b < NB; b++) spectrum[b] = light[NB * cell + b];
+          this.lit(spectrum, r, 1, null);
+          rgb = [this.rgb[0], this.rgb[1], this.rgb[2]];
+          this.animalColours.set(key, rgb);
+        }
+        return rgb;
+      });
+      const at = this.polypPlace(p);
+      drawSprite(this.pixels, this.width, this.height, sprite, colours, at.px, at.py, at.depth, haze);
+    }
+  }
+
+  // The polyp drawn at the picture's art pixel (px, py), front layer first, within PICK_PX of
+  // one of its pixels: its index in the tank's polyps picture, or -1.
+  polypAt(tank, px, py) {
+    const polyps = tank && tank.polyps;
+    if (!polyps || !this.hello) return -1;
+    let best = -1, bestKey = Infinity;
+    polyps.forEach((p, i) => {
+      const s = aiptasiaSprite("side", p);
+      const at = this.polypPlace(p);
+      const x0 = at.px - s.ax, y0 = at.py - s.ay;
+      let d2 = Infinity;
+      for (let sy = 0; sy < s.h; sy++) {
+        for (let sx = 0; sx < s.w; sx++) {
+          if (s.px[sy * s.w + sx] === 0) continue;
+          d2 = Math.min(d2, (x0 + sx + 0.5 - px) ** 2 + (y0 + sy + 0.5 - py) ** 2);
+        }
+      }
+      if (d2 > PICK_PX * PICK_PX) return;
+      const key = (p.layer === 1 ? 0 : 1e6) + d2;
+      if (key < bestKey) {
+        bestKey = key;
+        best = i;
+      }
+    });
+    return best;
   }
 
   drawMotes(tank) {

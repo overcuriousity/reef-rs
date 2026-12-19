@@ -620,7 +620,8 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
             .colonies
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.alive)
+            // an anemone's colony is a polyp's body, drawn and asked as an animal
+            .filter(|(_, c)| c.alive && !world.corals.is_anemone(c))
             .map(|(i, c)| json!([c.id, layer_byte(value(i), 0.0, 1.0, false)]))
             .collect();
         json!({ "name": name, "unit": "share", "lo": 0.0, "hi": 1.0, "log": false, "colonies": rows })
@@ -675,6 +676,16 @@ fn layer(world: &World, name: &str) -> Result<Value, InspectError> {
                 {
                     let rep = defs.get(sp).map_or(1, |d| d.represents);
                     per[y * g.w + x] += f64::from(rep);
+                }
+            }
+            // a settled polyp at its foot's cell (one adrift is a piece in the water, not counted)
+            for p in world.animals.polyps.iter().filter(|p| !p.adrift) {
+                let (x, y) = (usize::from(p.foot.0) / FINE, usize::from(p.foot.1) / FINE);
+                if let Some(per) = heads.get_mut(usize::from(p.species))
+                    && x < g.w
+                    && y < g.h
+                {
+                    per[y * g.w + x] += 1.0;
                 }
             }
             for p in &world.animals.pools {
@@ -938,8 +949,15 @@ fn layer_name(layer: Layer) -> &'static str {
     }
 }
 
+/// The entry of the polyp whose body colony `id` is (`polyp`), or None for a coral's colony: an
+/// anemone's colony and its cells are asked as the animal (design, section 7).
+fn polyp_of(world: &World, id: u32) -> Option<Value> {
+    world.animals.polyps.iter().position(|p| p.colony == id).map(|i| polyp(world, i))
+}
+
 /// A coral colony: what it is, its stores, the flow round it and the mean of what its living
-/// patches sense and answer (empty for a dead colony).
+/// patches sense and answer (empty for a dead colony). A polyp's colony answers the polyp's
+/// entry (`polyp`).
 fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
     let i = world
         .corals
@@ -948,6 +966,9 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
         .position(|c| c.id == id)
         .ok_or_else(|| InspectError::NotFound(format!("no colony {id}")))?;
     let c = &world.corals.colonies[i];
+    if let Some(v) = polyp_of(world, c.id) {
+        return Ok(v);
+    }
     let sp = &world.corals.species[c.species as usize];
     let patches = c.cells.iter().filter(|cell| cell.host_c > 0.0).count();
     let (mut mean_in, mut mean_out) = (Vec::new(), Vec::new());
@@ -1001,7 +1022,8 @@ fn colony(world: &World, id: u32) -> Result<Value, InspectError> {
 
 /// One coral patch (a fine cell of a layer): its light, its tissue per m² of its face and
 /// what its network senses and answers. A cell inside a branch or of a dead colony has no
-/// tissue: its tissue values are 0 and `inputs` and `outputs` are empty.
+/// tissue: its tissue values are 0 and `inputs` and `outputs` are empty. A cell of a polyp's
+/// body answers the polyp's entry (`polyp`).
 fn patch(world: &World, layer: Layer, x: usize, y: usize) -> Result<Value, InspectError> {
     let occ = &world.corals.occ[layer as usize];
     if x >= occ.w || y >= occ.h {
@@ -1021,6 +1043,9 @@ fn patch(world: &World, layer: Layer, x: usize, y: usize) -> Result<Value, Inspe
         return Err(InspectError::NotFound(format!("no coral at ({x}, {y})")));
     };
     let c = &world.corals.colonies[i];
+    if let Some(v) = polyp_of(world, c.id) {
+        return Ok(v);
+    }
     let cell = &c.cells[k];
     let area = c.patch_area_m2(&world.corals.species[c.species as usize]);
     // one pass over the colony gives the light and the network's view of every cell
@@ -2518,6 +2543,38 @@ mod tests {
         assert_eq!(v["reserve"].as_f64(), Some(reserve));
         assert_eq!((v["extension"].as_f64(), v["stress"].as_f64(), v["age"].as_f64()), (Some(0.5), Some(0.25), Some(3.0)));
         assert!(matches!(answer(&w, &Question::Animal { id: u32::MAX }, false), Err(InspectError::NotFound(_))));
+    }
+
+    #[test]
+    fn a_polyps_colony_and_cells_answer_the_polyp_not_a_coral() {
+        let w = crate::test_world::with_polyp(3);
+        let p = &w.animals.polyps[0];
+        let c = w.corals.colonies.iter().find(|c| c.id == p.colony).unwrap();
+        assert!(w.corals.is_anemone(c));
+        // the colony asked by its id: the polyp's entry
+        let v = answer(&w, &Question::Colony { id: c.id }, false).unwrap();
+        assert_eq!((v["kind"].as_str(), v["id"].as_u64()), (Some("polyp"), Some(u64::from(p.id as u32))));
+        // a cell of its body (the foot and the crown alike): the polyp's entry
+        for cell in [&c.cells[0], c.cells.last().unwrap()] {
+            let v = answer(&w, &Question::Patch { layer: c.layer, x: cell.x as usize, y: cell.y as usize }, false).unwrap();
+            assert_eq!(v["kind"], "polyp", "{v}");
+        }
+        // the corals' layers leave it out
+        for name in ["reserve", "stress"] {
+            let v = answer(&w, &Question::Layer { name: name.into() }, false).unwrap();
+            let ids: Vec<u64> = v["colonies"].as_array().unwrap().iter().map(|r| r[0].as_u64().unwrap()).collect();
+            let corals = w.corals.colonies.iter().filter(|k| k.alive && !w.corals.is_anemone(k)).count();
+            assert!(!ids.contains(&u64::from(c.id)) && ids.len() == corals, "{name}: {ids:?}");
+        }
+        // the animals layer counts it at its foot, as one of its species
+        let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
+        let sp = usize::from(p.species);
+        assert_eq!(v["species"][sp]["name"], "aiptasia");
+        let g = &w.grid;
+        let at = (p.foot.1 as usize / FINE) * g.w + p.foot.0 as usize / FINE;
+        assert_eq!(v["species"][sp]["heads"][at].as_u64(), Some(1));
+        let all: u64 = v["species"][sp]["heads"].as_array().unwrap().iter().map(|h| h.as_u64().unwrap()).sum();
+        assert_eq!(all, 1);
     }
 
     #[test]
