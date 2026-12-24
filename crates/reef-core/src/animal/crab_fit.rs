@@ -1,0 +1,200 @@
+//! The first crabs' network (design `2026-12-19-stage3-patch5-crab-design.md`, section 4): crabs
+//! on the written behaviour (`crab::seed_rule`) are watched in a tank, and a network is fitted to
+//! what they chose. Run on demand by `reef seed-crab`; the program ships the result
+//! (`animals/crab/stock.bin`) and what crabs of another tank chose (`samples.bin`), on which the
+//! gate below is checked.
+
+use rayon::prelude::*;
+
+use crate::animal::crab::{self, CIN_CORAL, CIN_PREY, CIN_RESERVE, CIN_SINCE_MEAL, SEED_LAMP_H, hours_past, seed_rule};
+use crate::animal::crab_net::{self, Genome, Learning, N_CIN, N_OPT, Opt, W_MAX, Weights};
+use crate::animal::Forager;
+use crate::rng::Rng;
+use crate::world::World;
+
+/// What a crab sensed and what the written behaviour chooses there.
+pub type Sample = ([f32; N_CIN], Opt);
+
+/// The chance the fit leaves to the options the rule does not choose, all together (author's
+/// call): without it a crab would never try anything else, and so learn nothing.
+const TRIES: f32 = 0.05;
+/// How much more a sample counts where the choice matters most (`hard`).
+const HARD_WEIGHT: f32 = 3.0;
+/// The gate the shipped network must pass (design, section 4).
+pub const AGREE: f64 = 0.90;
+pub const AGREE_HARD: f64 = 0.80;
+
+/// Sets `crabs` adult crabs on the written behaviour at shelters all over the rock, with
+/// reserves from none to full, steps the world `steps` steps and returns what each sensed and
+/// the rule's choice there once a minute.
+pub fn record(w: &mut World, crabs: usize, steps: u64) -> Vec<Sample> {
+    let sp = w.animals.defs.iter().position(|d| d.crab.is_some()).expect("a crab species");
+    let def = w.animals.defs[sp].clone();
+    let sites = crab::shelters(w);
+    let first = w.animals.next_id;
+    for i in 0..crabs {
+        let (layer, face, x, y) = sites[(2 * i + 1) * sites.len() / (2 * crabs)];
+        let mut f = Forager::of(&def, sp as u16, w.animals.next_id);
+        w.animals.next_id += 1;
+        (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, face, f32::from(x) + 0.5, f32::from(y) + 0.5);
+        f.a.reserve = i as f64 / crabs as f64 * def.body.reserve_max * f.a.c;
+        f.crab.as_mut().expect("a crab").written = true;
+        w.animals.foragers.push(f);
+    }
+    let mut all = Vec::new();
+    for _ in 0..steps {
+        w.step();
+        if w.step.is_multiple_of(6) {
+            let mut seen: Vec<Sample> = crab::sense_all(w).into_iter().filter(|(id, _)| *id >= first).map(|(_, x)| (x, seed_rule(&x))).collect();
+            all.append(&mut seen);
+        }
+    }
+    all
+}
+
+/// Whether the choice at `x` matters most: within an hour of the lamp going on or off, prey
+/// near, or a coral near.
+pub fn hard(x: &[f32; N_CIN]) -> bool {
+    let turning = |h: f64| hours_past(x, h).abs() <= 1.0;
+    turning(SEED_LAMP_H.0) || turning(SEED_LAMP_H.1) || x[CIN_PREY] > 0.2 || x[CIN_CORAL] > 0.5
+}
+
+/// `samples`, each followed by the same place met with another reserve and another time since
+/// the last meal, one in three with one to five prey animals near, and the rule's choice then:
+/// the crabs watched seldom starve, and the young tank they live in holds little prey.
+pub fn varied(samples: &[Sample]) -> Vec<Sample> {
+    let mut rng = Rng::new(0xC4AB, 1, 0);
+    let mut out = Vec::with_capacity(2 * samples.len());
+    for &(x, opt) in samples {
+        out.push((x, opt));
+        let mut y = x;
+        (y[CIN_RESERVE], y[CIN_SINCE_MEAL]) = (rng.unit() as f32, rng.unit() as f32);
+        if rng.unit() < 1.0 / 3.0 {
+            y[CIN_PREY] = (1.0 + (5.0 * rng.unit()).floor() as f32).min(5.0) / 5.0;
+        }
+        out.push((y, seed_rule(&y)));
+    }
+    out
+}
+
+/// A network that chooses as `samples` do, by `epochs` steps down the slope of the mean
+/// cross-entropy over all of them (Adam, Kingma and Ba 2015), with the learning numbers `learn`.
+/// The same samples give the same network on any number of threads. It expects nothing yet.
+pub fn fit(samples: &[Sample], learn: Learning, epochs: usize) -> Genome {
+    const RATE: f32 = 0.02;
+    const PART: usize = 512;
+    let mut g = Genome::random(learn, &mut Rng::new(0xC4AB, 0, 0), 0.1);
+    let weight = |x: &[f32; N_CIN]| if hard(x) { HARD_WEIGHT } else { 1.0 };
+    let total: f32 = samples.iter().map(|(x, _)| weight(x)).sum();
+    let n = g.start.0.len();
+    let (mut m, mut v) = (vec![0.0f32; n], vec![0.0f32; n]);
+    for epoch in 1..=epochs {
+        let parts: Vec<Weights> = samples
+            .par_chunks(PART)
+            .map(|part| {
+                let mut slope = Weights::zero();
+                for (x, opt) in part {
+                    let mut want = [TRIES / (N_OPT - 1) as f32; N_OPT];
+                    want[*opt as usize] = 1.0 - TRIES;
+                    crab_net::add_fit_slope(&mut slope, &g.start, x, &want, weight(x) / total);
+                }
+                slope
+            })
+            .collect();
+        let rate = RATE * (1.0 - epoch as f32 / (epochs + 1) as f32);
+        let (c1, c2) = (1.0 - 0.9f32.powi(epoch as i32), 1.0 - 0.999f32.powi(epoch as i32));
+        for i in 0..n {
+            let s: f32 = parts.iter().map(|p| p.0[i]).sum();
+            m[i] = 0.9 * m[i] + 0.1 * s;
+            v[i] = 0.999 * v[i] + 0.001 * s * s;
+            let w = &mut g.start.0[i];
+            *w = (*w - rate * (m[i] / c1) / ((v[i] / c2).sqrt() + 1e-8)).clamp(-W_MAX, W_MAX);
+        }
+    }
+    crab_net::expect_nothing(&mut g.start);
+    g
+}
+
+/// The share of `samples` where the network's most likely option is the sample's.
+pub fn agreement(g: &Genome, samples: &[Sample]) -> f64 {
+    let likely = |x: &[f32; N_CIN]| {
+        let (_, p, _) = crab_net::forward(&g.start, x, 1.0);
+        Opt::ALL[(0..N_OPT).max_by(|&a, &b| p[a].total_cmp(&p[b])).expect("options")]
+    };
+    samples.iter().filter(|(x, opt)| likely(x) == *opt).count() as f64 / samples.len().max(1) as f64
+}
+
+/// Writes the network's starting weights and the gate's samples where the program reads them.
+pub fn write(dir: &std::path::Path, g: &Genome, samples: &[Sample]) -> std::io::Result<()> {
+    std::fs::write(dir.join("stock.bin"), postcard::to_allocvec(&g.start).expect("weights always serialise"))?;
+    std::fs::write(dir.join("samples.bin"), postcard::to_allocvec(samples).expect("samples always serialise"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animal::crab::{CIN_CLOCK_COS, CIN_CLOCK_SIN, starting_genome};
+
+    fn learn_numbers() -> Learning {
+        crate::animal::species::built_in_animals()[5].crab.as_ref().unwrap().seed
+    }
+
+    #[test]
+    fn the_fit_learns_a_simple_rule() {
+        let mut rng = Rng::new(5, 0, 0);
+        let mut draw = |n: usize| -> Vec<Sample> {
+            (0..n)
+                .map(|_| {
+                    let mut x = [0.0; N_CIN];
+                    x[0] = rng.unit() as f32;
+                    (x, if x[0] > 0.4 { Opt::Shelter } else { Opt::Graze })
+                })
+                .collect()
+        };
+        let (seen, new) = (draw(400), draw(400));
+        let g = fit(&seen, learn_numbers(), 500);
+        assert!(agreement(&g, &new) > 0.98, "{}", agreement(&g, &new));
+        assert_eq!(crab_net::forward(&g.start, &new[0].0, 1.0).2, 0.0, "it expects nothing yet");
+        // the other options keep a small chance
+        let (_, p, _) = crab_net::forward(&g.start, &new[0].0, 1.0);
+        assert!(p.iter().all(|p| *p > 1e-4), "{p:?}");
+    }
+
+    #[test]
+    fn a_choice_is_hard_at_dusk_near_prey_and_near_a_coral() {
+        let at = |h: f64| {
+            let mut x = [0.0f32; N_CIN];
+            let a = h / 12.0 * std::f64::consts::PI;
+            (x[CIN_CLOCK_SIN], x[CIN_CLOCK_COS]) = (a.sin() as f32, a.cos() as f32);
+            x
+        };
+        assert!(hard(&at(7.5)) && hard(&at(19.5)) && !hard(&at(1.0)) && !hard(&at(13.0)));
+        for (i, v) in [(CIN_PREY, 0.4), (CIN_CORAL, 1.0)] {
+            let mut x = at(1.0);
+            x[i] = v;
+            assert!(hard(&x));
+        }
+    }
+
+    #[test]
+    fn watched_crabs_follow_the_rule() {
+        let mut w = crate::testutil::small_world(3);
+        let all = record(&mut w, 2, 12);
+        assert_eq!(all.len(), 4, "two crabs, two minutes");
+        assert!(all.iter().all(|(x, opt)| seed_rule(x) == *opt));
+        assert_eq!(varied(&all).len(), 8);
+        assert_eq!(w.animals.foragers.len(), 2);
+    }
+
+    /// The gate of the shipped network (design, section 4), on crabs it was not fitted to.
+    #[test]
+    fn the_shipped_network_agrees_with_the_written_behaviour() {
+        let samples: Vec<Sample> = postcard::from_bytes(include_bytes!("../../animals/crab/samples.bin")).unwrap();
+        assert!(samples.len() >= 2_000 && samples.iter().all(|(x, opt)| seed_rule(x) == *opt), "{}", samples.len());
+        let g = starting_genome(crate::animal::species::built_in_animals()[5].crab.as_ref().unwrap());
+        let of_hard: Vec<Sample> = samples.iter().copied().filter(|(x, _)| hard(x)).collect();
+        assert!(of_hard.len() >= 200, "{}", of_hard.len());
+        let (all, hard) = (agreement(&g, &samples), agreement(&g, &of_hard));
+        assert!(all >= AGREE && hard >= AGREE_HARD, "{all:.3} of all, {hard:.3} of the hard ones");
+    }
+}

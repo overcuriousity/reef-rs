@@ -189,6 +189,22 @@ enum Cmd {
         #[arg(long)]
         resume: bool,
     },
+    /// Fit the first crabs' network to the written behaviour, watched in two small tanks, offline
+    SeedCrab {
+        /// Directory for stock.bin and samples.bin
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days the crabs are watched
+        #[arg(long, default_value_t = 3.0)]
+        days: f64,
+        /// Tank days the tanks run before the crabs come
+        #[arg(long, default_value_t = 6.0)]
+        run_in_days: f64,
+        #[arg(long, default_value_t = 8)]
+        crabs: usize,
+        #[arg(long, default_value_t = 1000)]
+        epochs: usize,
+    },
     /// Show what a world file holds
     Info { file: PathBuf },
     /// Say whether this program can serve a data directory: exit 0 if it holds no tank or one of this program's file format, 1 otherwise
@@ -356,6 +372,11 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Cmd::Run { file, days, threads, log, no_feed, feed_share, out } => {
             run_forward(&file, days, threads, log.as_deref(), !no_feed, feed_share, &out)
+        }
+        Cmd::SeedCrab { out, days, run_in_days, crabs, epochs } => {
+            let s = reef::seed_crab::Settings { run_in_days, days, crabs, epochs };
+            println!("{}", reef::seed_crab::run(&out, &s)?);
+            Ok(())
         }
         Cmd::Hatch {
             species,

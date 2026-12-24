@@ -52,6 +52,10 @@ pub struct CrabState {
     pub reward_yesterday: f64,
     /// Whether it learns; off only in the comparison crabs of the 30-day check.
     pub learning: bool,
+    /// Whether it chooses by the written behaviour (`seed_rule`) and not by its network: only
+    /// in the recording its first network is fitted to (`crab_fit`).
+    #[serde(skip)]
+    pub(crate) written: bool,
 }
 
 /// A bite to come: a colony's fine cell and the time left, s.
@@ -87,6 +91,7 @@ impl CrabState {
             reward_today: 0.0,
             reward_yesterday: 0.0,
             learning: true,
+            written: false,
         }
     }
 
@@ -111,6 +116,54 @@ impl CrabState {
             return Err("a crab's reward of the day, place or harm is not a number".into());
         }
         Ok(())
+    }
+}
+
+/// It is day where a crab feels more light than this (`CIN_LIGHT`): about 5 µmol photons per m²
+/// per s, the light a trochus takes for day (author's call).
+pub const SEED_DAY_LIGHT: f32 = 0.05;
+/// The lamp's hours a new tank has (`light::default_schedule`), h of the local day.
+pub const SEED_LAMP_H: (f64, f64) = (8.0, 19.0);
+/// Food worth grazing on (`CIN_FOOD_HERE`).
+pub const SEED_FOOD: f32 = 0.2;
+
+/// How far the clock a crab reads (`CIN_CLOCK_SIN`) is past `hour`, h, -12 to 12.
+pub(crate) fn hours_past(x: &[f32; N_CIN], hour: f64) -> f64 {
+    let now = f64::from(x[CIN_CLOCK_SIN]).atan2(f64::from(x[CIN_CLOCK_COS])) * 12.0 / std::f64::consts::PI;
+    (now - hour + 12.0).rem_euclid(24.0) - 12.0
+}
+
+/// The known behaviour of rubble crabs as a plain rule of the choices, which the first crabs'
+/// network is fitted to (design, section 4; the numbers are author's calls):
+///
+/// - Soft after a moult: in the shelter (crabs hide until hard).
+/// - By day: in the shelter, unless it starves (small xanthids are nocturnal and hide in rubble).
+/// - An adult near a receptive mate goes to it.
+/// - In the hour before the lamp comes on: home, unless it starves (they come back at dawn).
+/// - Several prey animals near: it hunts.
+/// - A coral near, half a day without a meal and little reserve: it nips, which is rare.
+/// - Food underfoot: it grazes.
+/// - Nothing here: home from far off, else on to another place.
+pub fn seed_rule(x: &[f32; N_CIN]) -> Opt {
+    let day = x[CIN_LIGHT] > SEED_DAY_LIGHT;
+    let starving = x[CIN_RESERVE] <= 0.2;
+    let dawn = (-1.0..0.0).contains(&hours_past(x, SEED_LAMP_H.0));
+    if x[CIN_SOFT] > 0.5 || (day && !starving) {
+        Opt::Shelter
+    } else if x[CIN_MATE] > 0.0 && x[CIN_ADULT] > 0.5 {
+        Opt::Mate
+    } else if dawn && !starving {
+        Opt::Shelter
+    } else if x[CIN_PREY] > 0.3 {
+        Opt::Hunt
+    } else if x[CIN_CORAL] > 0.5 && x[CIN_SINCE_MEAL] > 0.5 && x[CIN_RESERVE] < 0.4 {
+        Opt::Nip
+    } else if x[CIN_FOOD_HERE] > SEED_FOOD {
+        Opt::Graze
+    } else if x[CIN_HOME_DISTANCE] > 0.5 {
+        Opt::Shelter
+    } else {
+        Opt::Explore
     }
 }
 
@@ -242,7 +295,6 @@ impl Around {
 }
 
 /// What the network of the crab `f` reads.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn sense_crab(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager) -> [f32; N_CIN] {
     Around::look(w, cache, def, f).inputs(w, cache, def, f)
 }
@@ -315,6 +367,26 @@ fn is_rock(w: &World, slot: u32) -> bool {
     let (grid, at) = if slot < n { (&w.grid, slot) } else { (&w.front, slot - n) };
     let (x, y) = grid.cell_of(at);
     grid.kind(x, y) == crate::grid::CellKind::Rock
+}
+
+/// Every shelter of the tank: its layer, whether on the rock's face, and its first fine cell.
+pub(crate) fn shelters(w: &World) -> Vec<(Layer3, bool, u16, u16)> {
+    let (sites, _, _) = w.pool_sites();
+    sites.iter().filter(|s| is_rock(w, s.slot)).filter_map(|s| s.cells.first().map(|&(x, y)| (s.layer, s.face, x, y))).collect()
+}
+
+/// What every crab's network would read now, by its id.
+pub(crate) fn sense_all(w: &World) -> Vec<(u64, [f32; N_CIN])> {
+    let fresh;
+    let cache = match &w.cache {
+        Some(c) => c,
+        None => {
+            fresh = w.build_cache();
+            &fresh
+        }
+    };
+    let crabs = w.animals.foragers.iter().filter(|f| f.crab.is_some());
+    crabs.map(|f| (f.a.id, sense_crab(w, cache, &w.animals.defs[f.a.species as usize], f))).collect()
 }
 
 /// The shelter at `slot`, if an animal can still stand at it.
@@ -436,7 +508,11 @@ fn choose_anew(w: &World, c: &mut CrabState, x: &[f32; N_CIN], id: u64) {
     }
     let dt_days = c.opt_s / 86_400.0;
     crab_net::learn(&c.genome, &mut c.mind, x, dt_days, c.learning);
-    c.opt = crab_net::choose(&c.genome, &c.mind, x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, id).unit());
+    c.opt = if c.written {
+        seed_rule(x)
+    } else {
+        crab_net::choose(&c.genome, &c.mind, x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, id).unit())
+    };
     crab_net::note_choice(&c.genome, &mut c.mind, x, c.opt, dt_days);
     (c.opt_s, c.lack_s, c.walked, c.done, c.bite) = (0.0, 0.0, 0.0, false, None);
 }
@@ -1413,5 +1489,44 @@ pub(crate) mod tests {
         };
         let ((still, _), (touched, bit)) = (ext_after(false), ext_after(true));
         assert!(bit && touched < still, "{touched} against {still}");
+    }
+
+    /// A crab's senses at `hour` with half its reserve, near home, by day in the light.
+    fn at_hour(hour: f64) -> [f32; N_CIN] {
+        let mut x = [0.0; N_CIN];
+        let a = hour / 12.0 * std::f64::consts::PI;
+        (x[CIN_CLOCK_SIN], x[CIN_CLOCK_COS]) = (a.sin() as f32, a.cos() as f32);
+        x[CIN_LIGHT] = if (9.0..18.5).contains(&hour) { 0.4 } else { 0.0 };
+        (x[CIN_RESERVE], x[CIN_ADULT], x[CIN_ONE], x[CIN_FOOD_HERE]) = (0.5, 1.0, 1.0, 0.5);
+        x
+    }
+
+    fn with(mut x: [f32; N_CIN], set: &[(usize, f32)]) -> [f32; N_CIN] {
+        set.iter().for_each(|&(i, v)| x[i] = v);
+        x
+    }
+
+    #[test]
+    fn the_seed_rule_hides_by_day() {
+        let noon = at_hour(12.0);
+        assert_eq!(seed_rule(&noon), Opt::Shelter);
+        assert_eq!(seed_rule(&with(noon, &[(CIN_PREY, 1.0), (CIN_MATE, 1.0)])), Opt::Shelter);
+        assert_eq!(seed_rule(&with(noon, &[(CIN_RESERVE, 0.1)])), Opt::Graze, "unless it starves");
+        assert_eq!(seed_rule(&at_hour(7.5)), Opt::Shelter, "home before the light");
+        assert_eq!(seed_rule(&with(at_hour(23.0), &[(CIN_SOFT, 1.0)])), Opt::Shelter);
+    }
+
+    #[test]
+    fn the_seed_rule_forages_by_night() {
+        let night = at_hour(23.0);
+        assert_eq!(seed_rule(&night), Opt::Graze);
+        assert_eq!(seed_rule(&with(night, &[(CIN_PREY, 0.4)])), Opt::Hunt);
+        assert_eq!(seed_rule(&with(night, &[(CIN_MATE, 1.0)])), Opt::Mate);
+        let hungry = [(CIN_CORAL, 1.0), (CIN_SINCE_MEAL, 0.6), (CIN_RESERVE, 0.3)];
+        assert_eq!(seed_rule(&with(night, &hungry)), Opt::Nip);
+        assert_eq!(seed_rule(&with(night, &hungry[..1])), Opt::Graze, "a fed crab leaves corals alone");
+        let bare = with(night, &[(CIN_FOOD_HERE, 0.0)]);
+        assert_eq!(seed_rule(&bare), Opt::Explore);
+        assert_eq!(seed_rule(&with(bare, &[(CIN_HOME_DISTANCE, 0.8)])), Opt::Shelter);
     }
 }

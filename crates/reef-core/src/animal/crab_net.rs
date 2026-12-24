@@ -65,7 +65,7 @@ impl Opt {
 pub struct Weights(pub Vec<f32>);
 
 impl Weights {
-    fn zero() -> Weights {
+    pub(crate) fn zero() -> Weights {
         Weights(vec![0.0; N_W])
     }
 
@@ -170,6 +170,33 @@ fn grad_log_choice(w: &Weights, x: &[f32; N_CIN], opt: Opt, temperature: f32) ->
     }
     backward(&mut g, x, &h, &d_h);
     g
+}
+
+/// The chances of the options and the slope, in every weight, of the cross-entropy between the
+/// chances `want` and them, added to `g` times `by` (`crab_fit`).
+pub(crate) fn add_fit_slope(g: &mut Weights, w: &Weights, x: &[f32; N_CIN], want: &[f32; N_OPT], by: f32) {
+    let (h, p, _) = forward(w, x, 1.0);
+    let mut d_h = [0.0; N_CHID];
+    for k in 0..N_OPT {
+        let d = by * (p[k] - want[k]);
+        g.0[BP + k] += d;
+        for j in 0..N_CHID {
+            g.0[WP + k * N_CHID + j] += d * h[j];
+            d_h[j] += d * w.0[WP + k * N_CHID + j];
+        }
+    }
+    for j in 0..N_CHID {
+        let d = d_h[j] * (1.0 - h[j].abs()).powi(2);
+        for (gw, xi) in g.0[j * N_CIN..(j + 1) * N_CIN].iter_mut().zip(x) {
+            *gw += d * xi;
+        }
+        g.0[B1 + j] += d;
+    }
+}
+
+/// Sets what a network expects to nothing: a first crab has no experience.
+pub(crate) fn expect_nothing(w: &mut Weights) {
+    w.0[WV..].fill(0.0);
 }
 
 /// The option the draw `u` (from 0 to 1) falls on, by the chances the network gives them.
