@@ -3849,6 +3849,11 @@ impl World {
             self.animals.today.died += real;
             self.animals.species_today_mut(f.a.species).died += real;
             self.leave_shell(f);
+            // a brooding crab's eggs die with her
+            let eggs = f.crab.as_mut().and_then(|c| c.brood.take()).map_or(0.0, |b| b.carbon());
+            self.pool[Field::PomC as usize] += eggs;
+            self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
+            self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
             return false;
         }
         f.a.c += r.d_c;
@@ -3861,6 +3866,7 @@ impl World {
         if f.crab.is_some() {
             // a crab's shell grows only at its moults
             self.crab_moult(f, cache.vol.pool_m3, dt_s);
+            self.crab_brood(f, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
         } else if r.ate_c > 0.0 {

@@ -2,8 +2,9 @@
 //! 6): moults, mating, the brood under the female's abdomen, and what crabs do to each other.
 
 use crate::animal::species::{AnimalDef, CrabDef};
+use crate::animal::crab::Brood;
 use crate::animal::crab_net::Opt;
-use crate::animal::{Animal, Forager, Layer3};
+use crate::animal::{Animal, Cohort, Forager, Layer3};
 use crate::fields::Field;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
 use crate::world::World;
@@ -102,6 +103,8 @@ impl World {
     ///   particles; of its carbonate the crab keeps `moult_reclaim`, the rest is left as an
     ///   empty shell.
     /// - It is soft for `soft_days`; a grown female is receptive as long.
+    ///
+    /// A female with a brood does not moult: the eggs hang on the shell she would shed.
     pub(crate) fn crab_moult(&mut self, f: &mut Forager, pool_m3: f64, dt_s: f64) {
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return };
         let (Some(cd), Some(c)) = (&def.crab, f.crab.as_deref_mut()) else { return };
@@ -113,7 +116,7 @@ impl World {
             f.shell_mol += self.build_shell(pool_m3, want);
             return;
         }
-        if c.moult_s < moult_due_s(def, cd, c.size_c) {
+        if c.brood.is_some() || c.moult_s < moult_due_s(def, cd, c.size_c) {
             return;
         }
         c.size_c = c.size_c.max(f.a.c);
@@ -126,6 +129,58 @@ impl World {
         self.pool[Field::PomN as usize] += organic * BIOMASS_N_PER_C;
         self.pool[Field::PomP as usize] += organic * BIOMASS_P_PER_C;
         self.leave_shell_of(f, left);
+    }
+
+    /// `dt_s` of the brood of the crab `f`, after its moult. A grown female that has sperm, no
+    /// brood, a hard shell and a reserve of at least `brood_reserve` of her structure lays
+    /// `brood_size` eggs, or as many as her reserve pays for; the sperm lasts for one brood
+    /// less, and is gone after the last. She carries them for `brood_days` at 25 degrees,
+    /// shorter or longer by `q10`; then they hatch as a cohort in the open water that keeps her
+    /// genome and the father's. The step of a hatch lays no new eggs, so that an overdue moult
+    /// comes first.
+    ///
+    /// The eggs' own breathing is not modelled (author's call: over nine days it is a small
+    /// part of their carbon).
+    pub(crate) fn crab_brood(&mut self, f: &mut Forager, dt_s: f64) {
+        let Some(def) = self.animals.defs.get(f.a.species as usize) else { return };
+        let Some(c) = f.crab.as_deref_mut() else { return };
+        let b = &def.body;
+        if let Some(brood) = &mut c.brood {
+            brood.left_s = (brood.left_s - dt_s * b.q10.powf((self.temp_c - 25.0) / 10.0)).max(0.0);
+            if brood.left_s > 0.0 {
+                return;
+            }
+            let Some(brood) = c.brood.take() else { return };
+            let zoeae = Cohort {
+                species: f.a.species,
+                mother: f.a.id,
+                dials: f.a.dials,
+                signature: f.a.signature,
+                eggs: 0.0,
+                larvae: brood.eggs,
+                c_each: brood.c_each,
+                age_s: 0.0,
+                settled: 0.0,
+                parents: Some(Box::new((c.genome.clone(), *brood.father))),
+            };
+            self.animals.water.today.eggs += brood.eggs;
+            self.animals.water.today.fertilised += brood.eggs;
+            self.animals.species_today_mut(f.a.species).eggs += brood.eggs;
+            self.animals.water.cohorts.push(zoeae);
+            return;
+        }
+        let ready = f.a.female && is_adult(def, &f.a) && c.soft_s <= 0.0 && f.a.reserve >= b.brood_reserve * f.a.c;
+        if !ready || c.broods_left == 0 {
+            return;
+        }
+        let eggs = b.brood_size.min((f.a.reserve / b.c_egg).floor());
+        let Some(father) = c.sperm.clone().filter(|_| eggs >= 1.0) else { return };
+        f.a.reserve = (f.a.reserve - eggs * b.c_egg).max(0.0);
+        c.brood = Some(Brood { eggs, c_each: b.c_egg, left_s: b.brood_days * 86_400.0, father });
+        c.broods_left -= 1;
+        if c.broods_left == 0 {
+            c.sperm = None;
+        }
     }
 }
 
@@ -396,5 +451,175 @@ mod tests {
         assert_eq!(c(0).sperm.as_ref().unwrap().learn.w_mate, 3.0);
         assert_eq!((c(0).reward_today, c(1).reward_today, c(2).reward_today), (2.0, 3.0, 0.0));
         assert_eq!((c(1).done, c(2).done), (true, false));
+    }
+
+    /// A small world with one mated, well fed female, and the genome of her mate.
+    fn mated() -> (World, crate::animal::crab_net::Genome) {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        settle_crab(&mut w);
+        w.temp_c = 25.0;
+        let f = &mut w.animals.foragers[0];
+        f.a.reserve = 0.25 * f.a.c;
+        let c = f.crab.as_mut().unwrap();
+        let mut father = c.genome.clone();
+        father.learn.w_mate = 7.0;
+        (c.sperm, c.broods_left) = (Some(Box::new(father.clone())), 2);
+        (w, father)
+    }
+
+    fn egg_c(w: &World) -> f64 {
+        w.animals.defs[5].body.c_egg
+    }
+
+    #[test]
+    fn a_mated_female_lays_and_releases() {
+        let (mut w, _) = mated();
+        let reserve = w.animals.foragers[0].a.reserve;
+        digest(&mut w);
+        let c_egg = egg_c(&w);
+        let b = of(&mut w).brood.clone().expect("she laid");
+        assert_eq!((b.eggs, b.c_each, b.left_s, of(&mut w).broods_left), (1300.0, c_egg, 9.0 * DAY, 1));
+        assert!((reserve - w.animals.foragers[0].a.reserve - 1300.0 * c_egg).abs() < 0.01 * 1300.0 * c_egg);
+        let f = &w.animals.foragers[0];
+        assert_eq!(crate::animal::crab::sense_crab(&w, &w.build_cache(), &w.animals.defs[5], f)[crate::animal::crab::CIN_BROOD], 1.0);
+        digest(&mut w);
+        assert!((of(&mut w).brood.as_ref().unwrap().left_s - (9.0 * DAY - 60.0)).abs() < 1e-6);
+        // warmer water hatches them sooner
+        w.temp_c = 35.0;
+        digest(&mut w);
+        assert!((of(&mut w).brood.as_ref().unwrap().left_s - (9.0 * DAY - 60.0 - 1.48 * 60.0)).abs() < 1e-6);
+        w.temp_c = 25.0;
+        of(&mut w).brood.as_mut().unwrap().left_s = 60.0;
+        digest(&mut w);
+        assert!(of(&mut w).brood.is_none(), "hatched, and no new eggs in that step");
+        let z = &w.animals.water.cohorts[0];
+        assert_eq!((z.species, z.eggs, z.larvae, z.c_each, z.age_s, z.settled), (5, 0.0, 1300.0, c_egg, 0.0, 0.0));
+        assert_eq!(w.animals.water.today.eggs, 1300.0);
+        // a second brood from the same mating, and no third
+        w.animals.foragers[0].a.reserve = 1.0e-3;
+        digest(&mut w);
+        assert!(of(&mut w).brood.is_some() && of(&mut w).broods_left == 0 && of(&mut w).sperm.is_none());
+        of(&mut w).brood.as_mut().unwrap().left_s = 60.0;
+        digest(&mut w);
+        w.animals.foragers[0].a.reserve = 1.0e-3;
+        digest(&mut w);
+        assert!(of(&mut w).brood.is_none() && w.animals.water.cohorts.len() == 2);
+        w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn a_thin_female_waits() {
+        let lays = |edit: &dyn Fn(&mut World)| {
+            let (mut w, _) = mated();
+            edit(&mut w);
+            digest(&mut w);
+            of(&mut w).brood.as_ref().map(|b| b.eggs)
+        };
+        assert_eq!(lays(&|_| {}), Some(1300.0));
+        assert_eq!(lays(&|w| w.animals.foragers[0].a.reserve = 0.11 * w.animals.foragers[0].a.c), None, "thin");
+        assert_eq!(lays(&|w| of(w).soft_s = DAY), None, "soft");
+        assert_eq!(lays(&|w| w.animals.foragers[0].a.stage = 0), None, "young");
+        assert_eq!(lays(&|w| of(w).sperm = None), None, "not mated");
+        // a small female lays what she can pay for
+        let few = lays(&|w| {
+            let f = &mut w.animals.foragers[0];
+            f.a.c *= 0.3;
+            f.a.reserve = 0.2 * f.a.c;
+        });
+        assert!(few.is_some_and(|n| n > 900.0 && n < 1000.0 && n.fract() == 0.0), "{few:?}");
+    }
+
+    #[test]
+    fn the_brood_is_booked() {
+        let (mut w, _) = mated();
+        let before = w.inventory();
+        digest(&mut w);
+        assert!(of(&mut w).brood.is_some());
+        assert!(w.drift_since(before) < 1e-12, "laid: {:e}", w.drift_since(before));
+        of(&mut w).brood.as_mut().unwrap().left_s = 60.0;
+        digest(&mut w);
+        assert_eq!(w.animals.water.cohorts.len(), 1);
+        assert!(w.drift_since(before) < 1e-12, "hatched: {:e}", w.drift_since(before));
+    }
+
+    #[test]
+    fn a_dead_mothers_eggs_go_with_her() {
+        let brooding = || {
+            let (mut w, _) = mated();
+            digest(&mut w);
+            let c = of(&mut w).brood.as_ref().unwrap().carbon();
+            assert!(c > 3.0e-4);
+            (w, c)
+        };
+        // she dies: her eggs become particles
+        let (mut w, eggs_c) = brooding();
+        w.animals.foragers[0].a.c = 1.0e-9; // (below half an egg)
+        let (before, pom) = (w.inventory(), w.pool[Field::PomC as usize]);
+        assert!(!digest(&mut w));
+        w.animals.foragers.clear();
+        assert!(w.pool[Field::PomC as usize] - pom > eggs_c);
+        assert!(w.drift_since(before) < 1e-12, "died: {:e}", w.drift_since(before));
+        // she is taken out
+        let (mut w, _) = brooding();
+        let before = w.inventory();
+        let id = w.animals.foragers[0].a.id;
+        w.apply(crate::equipment::Command::RemoveAnimal { id }).unwrap();
+        assert!(w.drift_since(before) < 1e-12 && w.animals.foragers.is_empty(), "removed");
+        // she is carried over the overflow
+        let (mut w, _) = brooding();
+        w.current = crate::current::Current::still(w.grid.w, w.grid.h);
+        let over = w.equip.pumps.iter().find(|p| p.kind == crate::flow::PumpKind::Overflow).unwrap();
+        let fine = crate::config::FINE;
+        let (gx, gy) = ((over.x * fine) as f32 + 1.0, (over.y * fine) as f32 + 1.0);
+        let a = &mut w.animals.foragers[0].a;
+        (a.x, a.y, a.layer, a.on_surface) = (gx, gy, Layer3::Back, false);
+        let before = w.inventory();
+        w.step();
+        assert!(w.animals.foragers.is_empty(), "exported");
+        assert!(w.drift_since(before) < 1e-12, "exported: {:e}", w.drift_since(before));
+    }
+
+    #[test]
+    fn a_brood_keeps_its_fathers_genes() {
+        let mut w = courting(1);
+        while w.animals.foragers[0].crab.as_ref().unwrap().sperm.is_none() {
+            w.step();
+            assert!(w.step < 60);
+        }
+        let father = w.animals.foragers[1].crab.as_ref().unwrap().genome.clone();
+        w.apply(crate::equipment::Command::RemoveAnimal { id: w.animals.foragers[1].a.id }).unwrap();
+        let mother = of(&mut w).genome.clone();
+        assert_ne!(mother, father);
+        of(&mut w).soft_s = 0.0;
+        w.animals.foragers[0].a.reserve = 1.0e-3;
+        digest(&mut w);
+        of(&mut w).brood.as_mut().unwrap().left_s = 1.0;
+        digest(&mut w);
+        assert_eq!(w.animals.water.cohorts[0].parents, Some(Box::new((mother, father))));
+    }
+
+    #[test]
+    fn a_brooding_female_does_not_moult() {
+        let (mut w, _) = mated();
+        digest(&mut w);
+        of(&mut w).moult_s = 61.0 * DAY;
+        digest(&mut w);
+        assert_eq!(of(&mut w).soft_s, 0.0);
+        of(&mut w).brood.as_mut().unwrap().left_s = 60.0;
+        digest(&mut w);
+        w.animals.foragers[0].a.reserve = 1.0e-3;
+        digest(&mut w);
+        let c = of(&mut w);
+        assert!(c.soft_s > 0.0 && c.receptive && c.brood.is_none(), "the overdue moult comes before the second brood");
+    }
+
+    #[test]
+    fn a_brood_survives_a_save() {
+        let (mut w, father) = mated();
+        digest(&mut w);
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.animals, w.animals);
+        assert_eq!(*back.animals.foragers[0].crab.as_ref().unwrap().brood.as_ref().unwrap().father, father);
     }
 }

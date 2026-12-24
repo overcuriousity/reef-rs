@@ -337,6 +337,7 @@ impl Around {
         x[CIN_HOME_DISTANCE] = 1.0;
         if let Some(c) = &f.crab {
             x[CIN_SOFT] = f32::from(u8::from(c.soft_s > 0.0));
+            x[CIN_BROOD] = f32::from(u8::from(c.brood.is_some()));
             x[CIN_HIDDEN] = f32::from(u8::from(c.hidden));
             if let Some((_, dx, dy)) = c.home.and_then(|slot| way_home(w, cache, slot, &f.a)) {
                 x[CIN_HOME_DISTANCE] = (dx * dx + dy * dy).sqrt() / 100.0;
