@@ -3406,3 +3406,7 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   `c_adult`, half the greatest reserve, start of the adult stage, a drawn time of the moult cycle
   (author's calls). Their bodies are paid from the pores' dead material, at most half of it; the
   rest, and the shells, are booked as imported.
+- **Young crabs hide more** (author's call, frozen with plan 5c): in the written behaviour a crab that
+  is not grown and has more than `SEED_YOUNG_FED` = 0.4 of its fullest reserve stays in its shelter by
+  night too. The first network (`stock.bin`, `samples.bin`) is fitted again with every fourth crab
+  watched young; a young crab's night counts as a hard case. The gate stays at 90 and 80 %.

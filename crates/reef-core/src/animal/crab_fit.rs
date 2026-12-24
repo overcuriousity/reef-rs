@@ -6,7 +6,7 @@
 
 use rayon::prelude::*;
 
-use crate::animal::crab::{self, CIN_ADULT, CIN_CORAL, CIN_MATE, CIN_PREY, CIN_RESERVE, CIN_SINCE_MEAL, SEED_LAMP_H, hours_past, seed_rule};
+use crate::animal::crab::{self, CIN_ADULT, CIN_CORAL, CIN_LIGHT, CIN_MATE, CIN_PREY, CIN_RESERVE, CIN_SINCE_MEAL, SEED_DAY_LIGHT, SEED_LAMP_H, hours_past, seed_rule};
 use crate::animal::crab_net::{self, Genome, Learning, N_CIN, N_OPT, Opt, W_MAX, Weights};
 use crate::animal::crab_life::moult_due_s;
 use crate::animal::Forager;
@@ -26,8 +26,9 @@ const HARD_WEIGHT: f32 = 3.0;
 pub const AGREE: f64 = 0.90;
 pub const AGREE_HARD: f64 = 0.80;
 
-/// Sets `crabs` adult crabs on the written behaviour at shelters all over the rock, females and
-/// males in turn, with reserves from none to full. Every second female moults at a drawn time
+/// Sets `crabs` crabs on the written behaviour at shelters all over the rock, females and males
+/// in turn, every fourth young (half the size a young one grows to), with reserves from none to
+/// full. Every second female moults at a drawn time
 /// within the watch, so that males meet receptive females; the others are at drawn times of
 /// their cycle. Then steps the world `steps` steps and returns what each sensed and
 /// the rule's choice there once a minute.
@@ -42,6 +43,12 @@ pub fn record(w: &mut World, crabs: usize, steps: u64) -> Vec<Sample> {
         let mut f = Forager::of(&def, sp as u16, w.animals.next_id);
         w.animals.next_id += 1;
         (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, face, f32::from(x) + 0.5, f32::from(y) + 0.5);
+        if i % 4 == 3 {
+            f.a.stage = 0;
+            f.a.c = 0.5 * def.stages[0].c_share * def.body.c_adult;
+            f.shell_mol = f.a.c * def.body.shell_mol_per_c;
+            f.crab.as_mut().expect("a crab").size_c = f.a.c;
+        }
         f.a.reserve = i as f64 / crabs as f64 * def.body.reserve_max * f.a.c;
         f.a.female = i % 2 == 0;
         let c = f.crab.as_mut().expect("a crab");
@@ -65,13 +72,14 @@ pub fn record(w: &mut World, crabs: usize, steps: u64) -> Vec<Sample> {
 pub type Kind = fn(&[f32; N_CIN]) -> bool;
 
 /// Where the choice matters most: within an hour of the lamp going on or off, prey near, a
-/// coral near, or a mate near.
-pub const HARD: [(&str, Kind); 5] = [
+/// coral near, a mate near, or a young crab's night.
+pub const HARD: [(&str, Kind); 6] = [
     ("lamp going on", |x| hours_past(x, SEED_LAMP_H.0).abs() <= 1.0),
     ("lamp going off", |x| hours_past(x, SEED_LAMP_H.1).abs() <= 1.0),
     ("prey near", |x| x[CIN_PREY] > 0.2),
     ("coral near", |x| x[CIN_CORAL] > 0.5),
     ("mate near", |x| x[CIN_MATE] > 0.0),
+    ("young at night", |x| x[CIN_ADULT] < 0.5 && x[CIN_LIGHT] <= SEED_DAY_LIGHT),
 ];
 
 /// Whether the choice at `x` matters most (`HARD`).
@@ -81,7 +89,7 @@ pub fn hard(x: &[f32; N_CIN]) -> bool {
 
 /// `samples`, each followed by the same place met with another reserve and another time since
 /// the last meal, one in three with one to five prey animals near, one in five of a grown crab
-/// with a mate near, and the rule's choice then: the crabs watched seldom starve, the young tank
+/// with a mate near, one in four of a young crab, and the rule's choice then: the crabs watched seldom starve, the young tank
 /// they live in holds little prey, and a female is receptive for a few hours in two months.
 pub fn varied(samples: &[Sample]) -> Vec<Sample> {
     let mut rng = Rng::new(0xC4AB, 1, 0);
@@ -95,6 +103,9 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
         }
         if y[CIN_ADULT] > 0.5 && rng.unit() < 0.2 {
             y[CIN_MATE] = 1.0 - rng.unit() as f32;
+        }
+        if rng.unit() < 0.25 {
+            (y[CIN_ADULT], y[CIN_MATE]) = (0.0, 0.0);
         }
         out.push((y, seed_rule(&y)));
     }
@@ -190,6 +201,7 @@ mod tests {
             let mut x = [0.0f32; N_CIN];
             let a = h / 12.0 * std::f64::consts::PI;
             (x[CIN_CLOCK_SIN], x[CIN_CLOCK_COS]) = (a.sin() as f32, a.cos() as f32);
+            x[CIN_ADULT] = 1.0;
             x
         };
         assert!(hard(&at(7.5)) && hard(&at(19.5)) && !hard(&at(1.0)) && !hard(&at(13.0)));
@@ -197,6 +209,41 @@ mod tests {
             let mut x = at(1.0);
             x[i] = v;
             assert!(hard(&x));
+        }
+        let mut young = at(1.0);
+        young[CIN_ADULT] = 0.0;
+        assert!(hard(&young));
+        young[CIN_LIGHT] = 0.4;
+        assert!(!hard(&young), "by day it hides as the grown ones do");
+    }
+
+    #[test]
+    fn every_fourth_crab_watched_is_young() {
+        let mut w = crate::testutil::small_world(3);
+        record(&mut w, 4, 6);
+        assert_eq!([0, 1, 2, 3].map(|k| w.animals.foragers[k].a.stage), [1, 1, 1, 0]);
+        let x = { let mut x = [0.0; N_CIN]; x[CIN_ADULT] = 1.0; x };
+        let more = varied(&[(x, seed_rule(&x)); 200]);
+        let young = more.iter().filter(|(x, _)| x[CIN_ADULT] < 0.5).count();
+        assert!((30..70).contains(&young) && more.iter().all(|(x, _)| x[CIN_ADULT] > 0.5 || x[CIN_MATE] == 0.0), "{young}");
+    }
+
+    /// By night a young crab with reserve enough stays in, or goes home.
+    #[test]
+    fn the_shipped_network_hides_the_young() {
+        use crate::animal::crab::*;
+        let g = starting_genome(&crate::animal::species::built_in_animals()[5], learn_numbers());
+        for hour in [22.0f64, 0.0, 3.0] {
+            for (hidden, doing, home) in [(1.0, Opt::Shelter, 0.0), (0.0, Opt::Explore, 0.2)] {
+                let mut x = [0.0f32; N_CIN];
+                let a = hour / 12.0 * std::f64::consts::PI;
+                (x[CIN_CLOCK_SIN], x[CIN_CLOCK_COS]) = (a.sin() as f32, a.cos() as f32);
+                (x[CIN_ONE], x[CIN_RESERVE], x[CIN_SINCE_MEAL], x[CIN_FOOD_HERE]) = (1.0, 0.7, 0.1, 0.3);
+                (x[CIN_HIDDEN], x[CIN_HOME_DISTANCE]) = (hidden, home);
+                x[CIN_DOING + doing as usize] = 1.0;
+                assert_eq!(seed_rule(&x), Opt::Shelter);
+                assert_eq!(agreement(&g, &[(x, Opt::Shelter)]), 1.0, "{hour} h, hidden {hidden}");
+            }
         }
     }
 

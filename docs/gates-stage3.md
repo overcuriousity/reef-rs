@@ -744,3 +744,28 @@ crabs, not 60.
 
 Normal suites, `reef-core` and `reef` in two lanes, then the page's client tests: all passed,
 128 s together (limit 8 minutes).
+
+## Patch 5c: the first network fitted again, with young crabs (2026-12-24)
+
+`reef seed-crab` with its defaults (3 days watched after 6 days of run-in, 8 crabs, every fourth
+young, 1,000 epochs), 8 threads. The written behaviour now keeps a young crab with more than 0.4 of
+its fullest reserve in its shelter by night too (`SEED_YOUNG_FED`). First of at most three fits.
+The tanks' own pair of crabs is taken out before the run-in.
+
+Agreement with the written behaviour on 3,808 samples of the other tank: **94.4 % of all (gate 90),
+90.0 % of the 1,550 hard ones (gate 80).** By kind: lamp going on 81.6 % of 321, lamp going off
+90.7 % of 313, prey near 97.4 % of 234, coral near 91.1 % of 719, mate near 80.0 % of 5, young at
+night 90.9 % of 519. (Plan 5b's network: 93.1 and 87.1 %, without the last kind.)
+
+**Young caught** (`watch_young` in `crab_probe.rs`): the smallest tank, 20 settlers at drawn shelters
+beside 2 grown crabs, 20:00 to 01:00; animals of their own kind caught, seeds 7, 8, 9:
+
+| network | reserve 0 | mean | reserve 0.7 | mean |
+|---|---|---|---|---|
+| 5b's | 11, 10, 8 | 9.7 | 11, 12, 11 | 11.3 |
+| new | 6, 5, 9 | 6.7 | 5, 4, 7 | 5.3 |
+
+The new network lowers the count, by more than half with a reserve. It does not hide them well: on
+average only 2 to 3 of the 20 were in a shelter at a time (1.9 to 2.9 at reserve 0.7, 5b's network
+1.9 to 2.9 too). Why was not looked into; nothing was tuned. This is a hard case, 22 crabs in the
+smallest tank; the 30-day check counts the young caught in the default tank.

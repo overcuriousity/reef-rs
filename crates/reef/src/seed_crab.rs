@@ -26,10 +26,12 @@ const KEPT: usize = 4_000;
 /// Frags in each tank, so that the crabs meet some.
 const CORALS: usize = 8;
 
-/// A small tank of `seed` with its rock's animals, `CORALS` frags spread along the rock and a feeder, run in.
+/// A small tank of `seed` with its rock's animals but no crab, `CORALS` frags spread along the rock and a feeder, run in.
 fn tank(seed: u64, run_in: u64) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut w = World::create(cfg, Params::default_params(), 0).expect("the smallest tank can be made");
+    // the rock's own pair of crabs would live by the network that is being replaced
+    w.animals.foragers.retain(|f| f.crab.is_none());
     w.equip.feeder.times_s = vec![10 * 3600, 20 * 3600];
     for i in 0..CORALS {
         let species = i % 3;

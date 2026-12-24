@@ -1,10 +1,14 @@
 //! On-demand tools for the crab (stage 3, patch 5); never part of the normal suite.
 
-use reef_core::animal::Layer3;
+use reef_core::animal::crab_net::Opt;
+use reef_core::animal::{Forager, Layer3, crab, crab_life};
 use reef_core::animal::senses::{Spot, where_is};
 use reef_core::equipment::{BrainChoice, Command};
 use reef_core::fields::Field;
+use reef_core::rng::Rng;
 use reef_core::world::World;
+use reef_core::{Params, WorldConfig};
+use serde_json::json;
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -57,7 +61,6 @@ fn add_crabs() {
 #[test]
 #[ignore = "a probe: runs whole tank days"]
 fn watch_crabs() {
-    use reef_core::animal::crab_net::Opt;
     let mut w = reef_core::load(std::path::Path::new(&env("WORLD").expect("WORLD"))).expect("a tank");
     let days: u64 = env("DAYS").map_or(1, |v| v.parse().expect("DAYS is a number"));
     let before = w.inventory();
@@ -144,4 +147,267 @@ fn watch_food() {
         );
         assert!(low > 0.0 && high.is_finite() && drift < 1e-6, "day {day}");
     }
+}
+
+/// The number `name` in the environment, or `d`.
+fn number(name: &str, d: u64) -> u64 {
+    env(name).map_or(d, |v| v.parse().unwrap_or_else(|_| panic!("{name} is a number")))
+}
+
+/// The place of the crab in the species' order.
+fn crab_species(w: &World) -> usize {
+    w.animals.defs.iter().position(|d| d.crab.is_some()).expect("a crab species")
+}
+
+/// Puts a crab of `share` of a grown one's structural carbon and with `reserve` of the fullest
+/// reserve at a shelter drawn by `rng`; a grown one at a drawn time of its moult cycle.
+fn put_crab(w: &mut World, rng: &mut Rng, female: bool, share: f64, reserve: f64) -> u64 {
+    let sp = crab_species(w);
+    let def = w.animals.defs[sp].clone();
+    let sites = crab::shelters(w);
+    let (layer, face, x, y) = sites[(rng.next_u64() % sites.len() as u64) as usize];
+    let id = w.animals.next_id;
+    w.animals.next_id += 1;
+    let mut f = Forager::of(&def, sp as u16, id);
+    (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, face, f32::from(x) + 0.5, f32::from(y) + 0.5);
+    f.a.female = female;
+    f.a.c = share * def.body.c_adult;
+    f.a.reserve = reserve * def.body.reserve_max * f.a.c;
+    f.shell_mol = f.a.c * def.body.shell_mol_per_c;
+    let grown = share >= 1.0;
+    f.a.stage = if grown { def.stages.len() as u8 - 1 } else { 0 };
+    f.a.age_s = if grown { def.stages.iter().rev().skip(1).map(|s| s.days).sum::<f64>() * 86_400.0 } else { 0.0 };
+    let c = f.crab.as_mut().expect("a crab");
+    c.size_c = f.a.c;
+    c.moult_s = rng.unit() * crab_life::moult_due_s(&def, def.crab.as_ref().expect("a crab"), c.size_c);
+    w.animals.foragers.push(f);
+    id
+}
+
+/// How many settlers of 20 are caught in the first 5 hours of a night beside 2 grown crabs, in
+/// the smallest tank, 3 seeds each, by settlers' reserve (none, 0.7 of the fullest) and by
+/// network: that of the file `NET` and the one shipped.
+#[test]
+#[ignore = "a probe: 12 runs of 1,800 steps"]
+fn watch_young() {
+    let old: reef_core::animal::crab_net::Weights =
+        postcard::from_bytes(&std::fs::read(env("NET").expect("NET")).expect("a file")).expect("a network");
+    let run = |seed: u64, reserve: f64, old: Option<&reef_core::animal::crab_net::Weights>| {
+        let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
+        let mut w = World::create(cfg, Params::default_params(), 0).expect("a tank");
+        w.animals.foragers.clear();
+        w.shift_clock(20 * 3600);
+        let mut rng = Rng::new(seed ^ 0x5C0E, 1, 0);
+        for female in [true, false] {
+            put_crab(&mut w, &mut rng, female, 1.0, 0.5);
+        }
+        let sp = crab_species(&w);
+        let share = w.animals.defs[sp].larva().and_then(|l| l.feeding).expect("feeding larvae").settle_c / w.animals.defs[sp].body.c_adult;
+        let young: Vec<u64> = (0..20).map(|i| put_crab(&mut w, &mut rng, i % 2 == 0, share, reserve)).collect();
+        for c in w.animals.foragers.iter_mut().filter_map(|f| f.crab.as_mut()) {
+            if let Some(net) = old {
+                c.genome.start = net.clone();
+                c.mind = reef_core::animal::crab_net::Mind::new(&c.genome);
+            }
+        }
+        let mut hidden = 0;
+        for _ in 0..1_800 {
+            w.step();
+            hidden += w.animals.foragers.iter().filter(|f| young.contains(&f.a.id) && f.crab.as_ref().is_some_and(|c| c.hidden)).count();
+        }
+        let caught = w.animals.today_by_species.get(sp).map_or(0, |d| d.caught);
+        let left = w.animals.foragers.iter().filter(|f| young.contains(&f.a.id)).count();
+        (caught, left, hidden as f64 / 1_800.0)
+    };
+    let mut cases = Vec::new();
+    for (net, name) in [(Some(&old), "old"), (None, "new")] {
+        for reserve in [0.0, 0.7] {
+            for seed in [7, 8, 9] {
+                cases.push((net, name, reserve, seed));
+            }
+        }
+    }
+    let done: Vec<_> = std::thread::scope(|t| {
+        let all: Vec<_> = cases.iter().map(|&(net, _, reserve, seed)| t.spawn(move || run(seed, reserve, net))).collect();
+        all.into_iter().map(|h| h.join().expect("a run")).collect()
+    });
+    println!("network, reserve, seed: caught of 20, left, mean hidden");
+    for ((_, name, reserve, seed), (caught, left, hidden)) in cases.iter().zip(&done) {
+        println!("{name} {reserve} {seed}: {caught} {left} {hidden:.1}");
+    }
+}
+
+/// What the first crabs did since the start of the check.
+#[derive(Default)]
+struct Doings {
+    moults: u32,
+    matings: u32,
+    broods: u32,
+    hatched: u32,
+    zoeae: f64,
+    /// The carbon of the broods they released, mol.
+    released_c: f64,
+}
+
+/// The one multi-day check of patch 5 (design, section 9), one JSON line a tank day into `OUT`:
+/// the default tank of `SEED` (7), kept as in patch 4's check with 6 frags of Pocillopora along
+/// the rock, the rock's own pair taken out and 4 grown crabs of each sex put in; with `LEARN=0`
+/// no crab learns. `DAYS` (30) of `HOURS` (24).
+#[test]
+#[ignore = "the 30-day check: runs whole tank days"]
+fn crab_check() {
+    use std::io::Write;
+    let (seed, days, hours, learn) = (number("SEED", 7), number("DAYS", 30), number("HOURS", 24), number("LEARN", 1) == 1);
+    let mut out = std::fs::File::create(env("OUT").expect("OUT")).expect("a file to write");
+    let cfg = WorldConfig::reference(seed);
+    let mut w = World::create(cfg, Params::default_params(), 0).expect("a tank");
+    as_patch_4_kept(&mut w);
+    let sp = crab_species(&w);
+    w.animals.foragers.retain(|f| f.crab.is_none());
+    let frags = put_frags(&mut w, 6);
+    let mut rng = Rng::new(seed ^ 0x5C0E, 0, 0);
+    let first: Vec<u64> = (0..8).map(|i| put_crab(&mut w, &mut rng, i % 2 == 0, 1.0, 0.5)).collect();
+    w.drain_events();
+    let start = w.inventory();
+    let worth = |f: &Forager| f.a.carbon() + f.crab.as_ref().and_then(|c| c.brood.as_ref()).map_or(0.0, |b| b.carbon());
+    let at_start: f64 = w.animals.foragers.iter().filter(|f| first.contains(&f.a.id)).map(worth).sum();
+    let mut did = Doings::default();
+    let (mut settled, mut nips, mut nipped_c) = (0u32, vec![0u32; frags.len()], vec![0.0f64; frags.len()]);
+    // before a step: per crab its id, time since its moult, whether she carries sperm, the eggs and their carbon
+    type Before = (u64, f64, bool, Option<(f64, f64)>);
+    for day in 1..=days {
+        let begun = std::time::Instant::now();
+        let (mut seen, mut outside, mut chose) = ([0u32; 24], [0u32; 24], [[0u32; 6]; 24]);
+        let (mut food, mut prefer) = ([0.0f64; 2], Vec::new());
+        for minute in 0..hours * 60 {
+            for _ in 0..6 {
+                for c in w.animals.foragers.iter_mut().filter_map(|f| f.crab.as_mut()) {
+                    c.learning = learn;
+                }
+                let before: Vec<Before> = w
+                    .animals
+                    .foragers
+                    .iter()
+                    .filter_map(|f| {
+                        let c = f.crab.as_ref()?;
+                        Some((f.a.id, c.moult_s, c.sperm.is_some(), c.brood.as_ref().map(|b| (b.eggs, b.carbon()))))
+                    })
+                    .collect();
+                w.step();
+                for f in &w.animals.foragers {
+                    let Some(c) = &f.crab else { continue };
+                    let Some((_, moult_s, sperm, brood)) = before.iter().find(|b| b.0 == f.a.id) else {
+                        settled += 1;
+                        continue;
+                    };
+                    if !first.contains(&f.a.id) {
+                        continue;
+                    }
+                    did.moults += u32::from(c.moult_s < *moult_s);
+                    did.matings += u32::from(c.sperm.is_some() && !sperm);
+                    did.broods += u32::from(c.brood.is_some() && brood.is_none());
+                    if let (None, Some((eggs, carbon))) = (&c.brood, brood) {
+                        did.hatched += 1;
+                        did.zoeae += eggs;
+                        did.released_c += carbon;
+                    }
+                }
+                for e in w.drain_events() {
+                    if let reef_core::Event::CoralNipped { colony, lost_c, .. } = e
+                        && let Some(k) = frags.iter().position(|id| *id == colony)
+                    {
+                        nips[k] += 1;
+                        nipped_c[k] += lost_c;
+                    }
+                }
+            }
+            let hour = (w.clock.second_of_day(w.step) / 3600) as usize;
+            for f in w.animals.foragers.iter().filter(|f| first.contains(&f.a.id)) {
+                let Some(c) = &f.crab else { continue };
+                seen[hour] += 1;
+                outside[hour] += u32::from(!c.hidden);
+                chose[hour][c.opt as usize] += 1;
+            }
+            let now = larvae_food(&w);
+            food = [food[0] + now[0], food[1] + now[1]];
+            if minute % 720 == 719 || minute + 1 == hours * 60 {
+                let crabs: Vec<_> = w.animals.foragers.iter().filter(|f| first.contains(&f.a.id)).map(|f| crab::preferences(&w, f)).collect();
+                let mean = |of: fn(&(Opt, f32, f32)) -> f32| -> Vec<f64> {
+                    (0..6).map(|k| crabs.iter().map(|p| f64::from(of(&p[k]))).sum::<f64>() / crabs.len().max(1) as f64).collect()
+                };
+                prefer.push(json!({ "second_of_day": w.clock.second_of_day(w.step), "now": mean(|p| p.1), "at_first": mean(|p| p.2) }));
+            }
+        }
+        let minutes = (hours * 60) as f64;
+        let of_species: Vec<_> = w
+            .animals
+            .defs
+            .iter()
+            .enumerate()
+            .map(|(k, def)| {
+                let rep = u64::from(def.represents);
+                let listed = w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a)).filter(|a| usize::from(a.species) == k);
+                let (young, grown): (Vec<_>, Vec<_>) = listed.partition(|a| usize::from(a.stage) + 1 < def.stages.len());
+                let pooled: f64 = w.animals.pools.iter().filter(|p| usize::from(p.species) == k).map(|p| p.young.n + p.adult.n).sum();
+                // (a whole day's counts are yesterday's by now; a shorter one's still today's)
+                let day = |d: &[reef_core::animal::AnimalSpeciesDay]| d.get(k).copied().unwrap_or_default();
+                let (a, b) = (day(&w.animals.today_by_species), day(&w.animals.yesterday_by_species));
+                json!({ "name": def.name, "young": young.len() as u64 * rep, "adults": grown.len() as u64 * rep, "pooled": pooled,
+                    "eaten_c": a.eaten_c + b.eaten_c, "caught": a.caught + b.caught, "died": a.died + b.died, "born": a.born + b.born })
+            })
+            .collect();
+        let crabs: Vec<_> = first
+            .iter()
+            .map(|id| match w.animals.foragers.iter().find(|f| f.a.id == *id) {
+                None => json!({ "id": id, "alive": false }),
+                Some(f) => {
+                    let c = f.crab.as_ref().expect("a crab");
+                    let learned = c.mind.now.0.iter().zip(&c.genome.start.0).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                    json!({ "id": id, "alive": true, "female": f.a.female, "c": f.a.c, "reserve": f.a.reserve, "harm": f.a.harm,
+                        "eggs_c": c.brood.as_ref().map_or(0.0, |b| b.carbon()), "reward": c.reward_yesterday + c.reward_today, "learned": learned })
+                }
+            })
+            .collect();
+        let have: f64 = w.animals.foragers.iter().filter(|f| first.contains(&f.a.id)).map(|f| {
+            f.a.carbon() + f.crab.as_ref().and_then(|c| c.brood.as_ref()).map_or(0.0, |b| b.carbon())
+        }).sum();
+        let later = w.animals.foragers.iter().filter(|f| f.crab.is_some() && !first.contains(&f.a.id)).count();
+        let larvae: Vec<_> = w.animals.water.cohorts.iter().filter(|c| usize::from(c.species) == sp)
+            .map(|c| json!({ "age_days": c.age_s / 86_400.0, "larvae": c.larvae, "settled": c.settled, "c_each": c.c_each })).collect();
+        let corals: Vec<_> = frags.iter().enumerate().map(|(k, id)| {
+            let c = w.corals.colonies.iter().find(|c| c.id == *id);
+            json!({ "id": id, "alive": c.is_some_and(|c| c.alive), "tissue_c": c.map_or(0.0, |c| c.tissue_c()), "nips": nips[k], "nipped_c": nipped_c[k] })
+        }).collect();
+        let share: Vec<f64> = (0..24).map(|h| f64::from(outside[h]) / f64::from(seen[h].max(1))).collect();
+        let line = json!({
+            "seed": seed, "learn": learn, "day": day, "wall_s": begun.elapsed().as_secs_f64(), "drift": w.drift_since(start), "temp_c": w.temp_c,
+            "start_c": at_start, "gain_c": have + did.released_c - at_start, "released_c": did.released_c,
+            "moults": did.moults, "matings": did.matings, "broods": did.broods, "hatched": did.hatched, "zoeae": did.zoeae,
+            "settled": settled, "later_alive": later, "larvae": larvae, "crabs": crabs, "outside_by_hour": share, "chose_by_hour": chose,
+            "prefer": prefer, "food": { "cells": food[0] / minutes, "particles": food[1] / minutes }, "species": of_species, "corals": corals,
+        });
+        writeln!(out, "{line}").expect("written");
+        assert!(w.drift_since(start) < 1e-6 && w.check_finite().is_ok(), "day {day}");
+    }
+}
+
+/// Sets `n` frags of Pocillopora with their stock's first network, spread along the rock.
+fn put_frags(w: &mut World, n: usize) -> Vec<u32> {
+    let sp = w.corals.species.iter().position(|s| s.name == "pocillopora_damicornis").expect("Pocillopora");
+    (0..n)
+        .map(|i| {
+            let occ = &w.corals.occ[0];
+            let (fw, fh) = (occ.w, occ.h);
+            let at = (2 * i + 1) * fw / (2 * n);
+            let free = |x: usize, y: usize| w.corals.can_place_shop([&w.grid, &w.front], sp, reef_core::config::Layer::Rock, x, y, &w.params).is_ok();
+            let places = (0..fw * fh).map(|k| (k % fw, k / fw)).filter(|&(x, y)| free(x, y));
+            let (x, y) = places.min_by_key(|&(x, _)| x.abs_diff(at)).expect("a place for a frag");
+            let s = &w.corals.species[sp];
+            let brain = if s.stock.is_empty() { BrainChoice::Naive } else { BrainChoice::Stock(0) };
+            let (species, form) = (s.name.clone(), s.forms[0].name.clone());
+            let before: Vec<u32> = w.corals.colonies.iter().map(|c| c.id).collect();
+            w.apply(Command::AddCoral { species, form, brain, layer: reef_core::config::Layer::Rock, x, y }).expect("the place is free");
+            w.corals.colonies.iter().map(|c| c.id).find(|id| !before.contains(id)).expect("a frag")
+        })
+        .collect()
 }

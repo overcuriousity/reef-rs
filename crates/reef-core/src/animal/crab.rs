@@ -176,6 +176,10 @@ pub const SEED_LAMP_H: (f64, f64) = (8.0, 19.0);
 /// Food worth grazing on (`CIN_FOOD_HERE`).
 pub const SEED_FOOD: f32 = 0.2;
 
+/// A young crab with more reserve than this (`CIN_RESERVE`) stays hidden by night too: twice what
+/// it takes to drive any crab out by day (author's call).
+pub const SEED_YOUNG_FED: f32 = 0.4;
+
 /// How far the clock a crab reads (`CIN_CLOCK_SIN`) is past `hour`, h, -12 to 12.
 pub(crate) fn hours_past(x: &[f32; N_CIN], hour: f64) -> f64 {
     let now = f64::from(x[CIN_CLOCK_SIN]).atan2(f64::from(x[CIN_CLOCK_COS])) * 12.0 / std::f64::consts::PI;
@@ -189,6 +193,7 @@ pub(crate) fn hours_past(x: &[f32; N_CIN], hour: f64) -> f64 {
 /// - By day: in the shelter, unless it starves (small xanthids are nocturnal and hide in rubble).
 /// - An adult near a receptive mate goes to it.
 /// - In the hour before the lamp comes on: home, unless it starves (they come back at dawn).
+/// - A young one with reserve enough: in the shelter (small crabs are what the large ones eat).
 /// - Several prey animals near: it hunts.
 /// - A coral near, half a day without a meal and little reserve: it nips, which is rare.
 /// - Food underfoot: it grazes.
@@ -201,7 +206,7 @@ pub fn seed_rule(x: &[f32; N_CIN]) -> Opt {
         Opt::Shelter
     } else if x[CIN_MATE] > 0.0 && x[CIN_ADULT] > 0.5 {
         Opt::Mate
-    } else if dawn && !starving {
+    } else if (dawn && !starving) || (x[CIN_ADULT] < 0.5 && x[CIN_RESERVE] > SEED_YOUNG_FED) {
         Opt::Shelter
     } else if x[CIN_PREY] > 0.3 {
         Opt::Hunt
@@ -475,7 +480,7 @@ pub(crate) fn is_rock(w: &World, slot: u32) -> bool {
 }
 
 /// Every shelter of the tank: its layer, whether on the rock's face, and its first fine cell.
-pub(crate) fn shelters(w: &World) -> Vec<(Layer3, bool, u16, u16)> {
+pub fn shelters(w: &World) -> Vec<(Layer3, bool, u16, u16)> {
     let (sites, _, _) = w.pool_sites();
     sites.iter().filter(|s| is_rock(w, s.slot)).filter_map(|s| s.cells.first().map(|&(x, y)| (s.layer, s.face, x, y))).collect()
 }
@@ -1693,6 +1698,53 @@ pub(crate) mod tests {
         let bare = with(night, &[(CIN_FOOD_HERE, 0.0)]);
         assert_eq!(seed_rule(&bare), Opt::Explore);
         assert_eq!(seed_rule(&with(bare, &[(CIN_HOME_DISTANCE, 0.8)])), Opt::Shelter);
+    }
+
+    #[test]
+    fn a_fed_young_crab_stays_in_at_night() {
+        let young = with(at_hour(23.0), &[(CIN_ADULT, 0.0), (CIN_RESERVE, 0.7)]);
+        assert_eq!(seed_rule(&young), Opt::Shelter);
+        assert_eq!(seed_rule(&with(young, &[(CIN_PREY, 1.0), (CIN_RESERVE, 0.41)])), Opt::Shelter);
+        assert_eq!(seed_rule(&with(young, &[(CIN_ADULT, 1.0)])), Opt::Graze, "a grown one forages");
+    }
+
+    #[test]
+    fn a_hungry_young_crab_goes_out() {
+        let young = with(at_hour(23.0), &[(CIN_ADULT, 0.0), (CIN_RESERVE, 0.4)]);
+        assert_eq!(seed_rule(&young), Opt::Graze);
+        assert_eq!(seed_rule(&with(young, &[(CIN_RESERVE, 0.0), (CIN_PREY, 0.4)])), Opt::Hunt);
+        assert_eq!(seed_rule(&with(at_hour(12.0), &[(CIN_ADULT, 0.0), (CIN_RESERVE, 0.4)])), Opt::Shelter, "not by day");
+    }
+
+    #[test]
+    fn an_adult_is_as_before() {
+        // the rule as the first network was fitted to it in plan 5b
+        let before = |x: &[f32; N_CIN]| {
+            let starving = x[CIN_RESERVE] <= 0.2;
+            let dawn = (-1.0..0.0).contains(&hours_past(x, SEED_LAMP_H.0));
+            match () {
+                () if x[CIN_SOFT] > 0.5 || (x[CIN_LIGHT] > SEED_DAY_LIGHT && !starving) => Opt::Shelter,
+                () if x[CIN_MATE] > 0.0 => Opt::Mate,
+                () if dawn && !starving => Opt::Shelter,
+                () if x[CIN_PREY] > 0.3 => Opt::Hunt,
+                () if x[CIN_CORAL] > 0.5 && x[CIN_SINCE_MEAL] > 0.5 && x[CIN_RESERVE] < 0.4 => Opt::Nip,
+                () if x[CIN_FOOD_HERE] > SEED_FOOD => Opt::Graze,
+                () if x[CIN_HOME_DISTANCE] > 0.5 => Opt::Shelter,
+                () => Opt::Explore,
+            }
+        };
+        let mut rng = Rng::new(9, 0, 0);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            let mut x = at_hour(24.0 * rng.unit());
+            for i in [CIN_RESERVE, CIN_SINCE_MEAL, CIN_PREY, CIN_CORAL, CIN_FOOD_HERE, CIN_HOME_DISTANCE] {
+                x[i] = rng.unit() as f32;
+            }
+            x[CIN_MATE] = (rng.unit() as f32 - 0.8).max(0.0);
+            assert_eq!(seed_rule(&x), before(&x));
+            seen.insert(seed_rule(&x) as u8);
+        }
+        assert!(seen.len() >= 5, "the samples meet most of the rule: {seen:?}");
     }
 
     #[test]
