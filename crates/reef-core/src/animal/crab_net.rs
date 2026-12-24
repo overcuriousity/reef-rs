@@ -39,7 +39,7 @@ const DELTA_MAX: f32 = 10.0;
 /// the policy's (a row per option) and its biases, the value's and its bias.
 const B1: usize = N_CHID * N_CIN;
 const WP: usize = B1 + N_CHID;
-const BP: usize = WP + N_OPT * N_CHID;
+pub const BP: usize = WP + N_OPT * N_CHID;
 const WV: usize = BP + N_OPT;
 const BV: usize = WV + N_CHID;
 /// How many weights a network has.

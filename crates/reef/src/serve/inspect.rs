@@ -787,8 +787,40 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         v["sex"] = json!(if f.a.female { "female" } else { "male" });
         v["blocked_steps"] = json!(f.state.blocked_steps);
         v["shell_mol"] = json!(f.shell_mol);
+        if let (Some(cd), Some(c)) = (&def.crab, &f.crab) {
+            v["crab"] = crab(world, def, cd, f, c);
+        }
     }
     Ok(v)
+}
+
+/// What a crab does, how its body is, and what it tends to choose for what it senses now, by its
+/// network as learned and as it was born with.
+fn crab(
+    world: &World,
+    def: &reef_core::animal::species::AnimalDef,
+    cd: &reef_core::animal::species::CrabDef,
+    f: &reef_core::animal::Forager,
+    c: &reef_core::animal::crab::CrabState,
+) -> Value {
+    const DAY: f64 = 86_400.0;
+    let warm = def.body.q10.powf((world.temp_c - 25.0) / 10.0);
+    let due_s = reef_core::animal::crab_life::moult_due_s(def, cd, c.size_c) - c.moult_s;
+    let choices: Vec<Value> = reef_core::animal::crab::preferences(world, f)
+        .into_iter()
+        .map(|(o, now, first)| json!({ "name": format!("{o:?}").to_lowercase(), "now": now, "at_first": first }))
+        .collect();
+    json!({
+        "doing": format!("{:?}", c.opt).to_lowercase(),
+        "hidden": c.hidden,
+        "soft_h": c.soft_s / 3_600.0,
+        "next_moult_days": due_s.max(0.0) / DAY,
+        "reward_today": c.reward_today,
+        "reward_yesterday": c.reward_yesterday,
+        "eggs": c.brood.as_ref().map_or(0.0, |b| b.eggs),
+        "hatch_days": c.brood.as_ref().map(|b| b.left_s / warm / DAY),
+        "choices": choices,
+    })
 }
 
 /// A polyp (`Animals::polyps[i]`): labels and values only. `stage` is `"piece"`, `"young"` or
@@ -1536,6 +1568,83 @@ mod tests {
         let low = w.animals.list[0].id as u32;
         let v = answer(&w, &Question::Animal { id: low }, false).unwrap();
         assert!(v.get("sex").is_none(), "a copepod has none");
+    }
+
+    /// A tank with one crab of the first network, and the crab's id.
+    fn with_a_crab() -> (World, u32) {
+        let mut w = world(7);
+        let id = w.animals.next_id;
+        w.animals.next_id += 1;
+        let mut f = reef_core::animal::Forager::of(&w.animals.defs[5].clone(), 5, id);
+        (f.a.x, f.a.y, f.a.on_surface) = (10.0, 10.0, true);
+        w.animals.foragers = vec![f];
+        (w, id as u32)
+    }
+
+    fn asked(w: &World, id: u32) -> Value {
+        answer(w, &Question::Animal { id }, false).unwrap()["crab"].clone()
+    }
+
+    #[test]
+    fn a_crab_answers_what_it_does_and_prefers() {
+        let (mut w, id) = with_a_crab();
+        let chances = |v: &Value, which: &str| -> Vec<f64> {
+            v["choices"].as_array().unwrap().iter().map(|c| c[which].as_f64().unwrap()).collect()
+        };
+        let v = asked(&w, id);
+        assert_eq!((v["doing"].as_str(), v["hidden"].as_bool()), (Some("shelter"), Some(false)));
+        let names: Vec<&str> = v["choices"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["shelter", "graze", "hunt", "nip", "explore", "mate"]);
+        let (now, first) = (chances(&v, "now"), chances(&v, "at_first"));
+        assert!((now.iter().sum::<f64>() - 1.0).abs() < 1e-5 && (first.iter().sum::<f64>() - 1.0).abs() < 1e-5);
+        assert_eq!(now, first, "it has learned nothing yet");
+
+        let c = w.animals.foragers[0].crab.as_mut().unwrap();
+        // the bias of its second choice, to graze
+        c.mind.now.0[reef_core::animal::crab_net::BP + 1] += 1.0;
+        let v = asked(&w, id);
+        let (now, still) = (chances(&v, "now"), chances(&v, "at_first"));
+        assert_eq!(still, first, "what it was born with stays");
+        assert!(now[1] > first[1] && (now.iter().sum::<f64>() - 1.0).abs() < 1e-5, "{now:?} {first:?}");
+
+        let c = f_crab(&mut w);
+        let father = Box::new(c.genome.clone());
+        c.brood = Some(reef_core::animal::crab::Brood { eggs: 700.0, c_each: 1e-7, left_s: 2.0 * 86_400.0, father });
+        (c.soft_s, c.reward_yesterday) = (7_200.0, 1.5);
+        w.temp_c = 25.0;
+        let v = asked(&w, id);
+        assert_eq!((v["eggs"].as_f64(), v["hatch_days"].as_f64()), (Some(700.0), Some(2.0)));
+        assert_eq!((v["soft_h"].as_f64(), v["reward_yesterday"].as_f64()), (Some(2.0), Some(1.5)));
+
+        let low = w.animals.list[0].id as u32;
+        assert!(asked(&w, low).is_null(), "a copepod has no such answer");
+    }
+
+    #[test]
+    fn every_crab_answers_finite_numbers() {
+        let numbers = |v: &Value| {
+            for name in ["soft_h", "next_moult_days", "reward_today", "reward_yesterday", "eggs"] {
+                assert!(v[name].as_f64().is_some_and(|x| x.is_finite() && x >= 0.0), "{name}: {v}");
+            }
+            let choices = v["choices"].as_array().unwrap();
+            assert!(choices.len() == 6 && choices.iter().all(|c| c["now"].is_number() && c["at_first"].is_number()), "{v}");
+        };
+        let (mut w, id) = with_a_crab();
+        numbers(&asked(&w, id));
+        // one just settled: tiny, without a reserve or a shell
+        let f = &mut w.animals.foragers[0];
+        (f.a.c, f.a.reserve, f.a.stage, f.shell_mol) = (1e-9, 0.0, 0, 0.0);
+        f.crab.as_mut().unwrap().size_c = 1e-9;
+        numbers(&asked(&w, id));
+        // one whose moult is long overdue
+        f_crab(&mut w).moult_s = 1e9;
+        numbers(&asked(&w, id));
+        assert_eq!(asked(&w, id)["next_moult_days"], 0.0);
+        assert!(asked(&w, id)["hatch_days"].is_null(), "no eggs, no day of hatching");
+    }
+
+    fn f_crab(w: &mut World) -> &mut reef_core::animal::crab::CrabState {
+        w.animals.foragers[0].crab.as_mut().unwrap()
     }
 
     #[test]

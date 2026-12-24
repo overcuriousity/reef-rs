@@ -11,6 +11,11 @@
 //!   soft after a moult; bit 5 carrying a brood). A page of protocol 13 would refuse the picture.
 //! - The living report names a crab species' empty shells `shed_shells` and gives 0 `shells`: most
 //!   are moults, not deaths; its `brooding` counts the females carrying eggs.
+//! - `GET /api/animal/{id}` of a crab gains `"crab"`: `{"doing","hidden","soft_h" (hours its
+//!   shell stays soft),"next_moult_days","reward_today","reward_yesterday" (what the day was
+//!   worth to it, in days of its resting upkeep),"eggs","hatch_days" (null without eggs),
+//!   "choices":[{"name","now","at_first"}]}`: for what it senses now, the chance of each choice
+//!   by its network as it has learned and as it was born with.
 //!
 //! What changed from protocol 12 (Aiptasia; stage 3, patch 4):
 //! - Picture 9 is the polyps: where every settled Aiptasia polyp stands (see the tags below). A

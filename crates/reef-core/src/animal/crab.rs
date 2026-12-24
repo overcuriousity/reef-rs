@@ -370,6 +370,26 @@ pub(crate) fn sense_crab(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager)
     Around::look(w, cache, def, f).inputs(w, cache, def, f)
 }
 
+/// For what the crab `f` senses now, the chance of each choice by its network as it has learned
+/// and as it was born with; all nothing for another animal.
+pub fn preferences(w: &World, f: &Forager) -> [(Opt, f32, f32); 6] {
+    let (Some(def), Some(c)) = (w.animals.defs.get(f.a.species as usize), &f.crab) else {
+        return Opt::ALL.map(|o| (o, 0.0, 0.0));
+    };
+    let fresh;
+    let cache = match &w.cache {
+        Some(cache) => cache,
+        None => {
+            fresh = w.build_cache();
+            &fresh
+        }
+    };
+    let x = sense_crab(w, cache, def, f);
+    let chances = |of: &Weights| crab_net::forward(of, &x, c.genome.learn.temperature).1;
+    let (now, first) = (chances(&c.mind.now), chances(&c.genome.start));
+    Opt::ALL.map(|o| (o, now[o as usize], first[o as usize]))
+}
+
 /// What a body step of `dt_s` was worth to a crab, in days of its resting upkeep at 25 degrees
 /// (`resp_25` of an adult's carbon): the carbon it gained, less new harm and stress by its
 /// inherited drives. Healing earns nothing.
