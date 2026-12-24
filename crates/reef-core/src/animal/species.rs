@@ -983,8 +983,8 @@ impl AnimalDef {
 pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
     for d in defs {
         for prey in &d.eats_animals {
-            if prey == &d.name {
-                return Err(format!("{} eats its own kind", d.name));
+            if prey == &d.name && d.crab_prey_stage(prey) != Some(Stage::Young) {
+                return Err(format!("{} eats its own kind, grown ones too", d.name));
             }
             if !defs.iter().any(|o| &o.name == prey) {
                 return Err(format!("{} eats {prey:?}, which is no animal species of the tank", d.name));
@@ -1253,7 +1253,7 @@ mod tests {
         let c = &all[5];
         assert_eq!((c.name.as_str(), c.plan, c.rule, c.represents), ("crab", AnimalPlan::Forager, Some(Rule::Crab), 1));
         assert!(c.touches_anemones && !c.coral_prey && c.dials.is_empty());
-        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus"]);
+        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab"]);
         assert!(c.forager.as_ref().unwrap().sold && !c.walks_glass());
         let k = c.crab.as_ref().unwrap();
         assert_eq!(k.bite_delay_s, (10.0, 30.0));
@@ -1358,6 +1358,9 @@ mod tests {
         check_eaten(&more).unwrap();
         more[1].eats_animals = vec!["nobody".into()];
         assert!(check_eaten(&more).unwrap_err().contains("nobody"));
+        let mut more = defs.clone();
+        more[5].prey_stage.retain(|(n, _)| n != "crab");
+        assert!(check_eaten(&more).unwrap_err().contains("own kind"), "only its young");
         let text = include_str!("../../animals/trochus/species.toml").replace("plan = \"Forager\"", "plan = \"Forager\"\neats_animals = [\"tisbe\"]");
         assert_eq!(AnimalDef::from_toml(&text).unwrap().eats_animals, ["tisbe"]);
     }

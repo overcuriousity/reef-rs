@@ -3739,6 +3739,8 @@ impl World {
                 (out, m)
             })
             .collect();
+        let held: Vec<(u64, u32)> =
+            self.animals.foragers.iter().filter_map(|f| Some((f.a.id, crate::animal::crab_life::shelter_of(f)?))).collect();
         self.animals.foragers.clear();
         let mut outs = Vec::with_capacity(foragers.len());
         let mut kept = Vec::with_capacity(foragers.len());
@@ -3756,6 +3758,7 @@ impl World {
                 outs.push(out);
             }
         }
+        crate::animal::crab_life::crabs_contest(&mut kept, &held);
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);

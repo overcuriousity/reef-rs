@@ -58,6 +58,48 @@ fn nearest_receptive(all: &[Forager], f: &Forager, reach: f32) -> Option<usize> 
         .map(|(_, k)| k)
 }
 
+/// Whether the crab `me` drives the crab `holder` out of its shelter: the one with more
+/// structural carbon wins, the holder at a tie. A male never fights a soft female, his mate or one
+/// that would be.
+fn drives_out(me: &Animal, holder: &Forager) -> bool {
+    let soft_female = holder.a.female && holder.crab.as_ref().is_some_and(|c| c.soft_s > 0.0);
+    me.c > holder.a.c && (me.female || !soft_female)
+}
+
+/// The shelters held by crabs that the crab `me` would not drive out.
+pub(crate) fn held_against(w: &World, me: &Animal) -> Vec<u32> {
+    let others = w.animals.foragers.iter().filter(|f| f.a.id != me.id);
+    others.filter(|f| !drives_out(me, f)).filter_map(shelter_of).collect()
+}
+
+/// The shelter the crab `f` hides in.
+pub(crate) fn shelter_of(f: &Forager) -> Option<u32> {
+    f.crab.as_ref().filter(|c| c.hidden)?.home
+}
+
+/// The crabs' contests for shelters of a step, after all have moved: a shelter holds one crab.
+/// `held` names those that were in their shelter before the step, by id and slot; they hold it.
+/// Then the others that came to hide are settled one after another, in forager order: one that
+/// comes to a held shelter drives the holder out or is sent off (`drives_out`). Who loses has no
+/// home, stands outside and chooses anew.
+pub(crate) fn crabs_contest(foragers: &mut [Forager], held: &[(u64, u32)]) {
+    let was_in = |f: &Forager| shelter_of(f).is_some_and(|slot| held.contains(&(f.a.id, slot)));
+    let mut order: Vec<usize> = (0..foragers.len()).filter(|&k| shelter_of(&foragers[k]).is_some()).collect();
+    order.sort_by_key(|&k| !was_in(&foragers[k])); // (stable: forager order within both)
+    let mut holders: Vec<(u32, usize)> = Vec::new();
+    for k in order {
+        let Some(slot) = shelter_of(&foragers[k]) else { continue };
+        let Some(at) = holders.iter().position(|h| h.0 == slot) else {
+            holders.push((slot, k));
+            continue;
+        };
+        let loser = if drives_out(&foragers[k].a, &foragers[holders[at].1]) { std::mem::replace(&mut holders[at].1, k) } else { k };
+        if let Some(c) = foragers[loser].crab.as_deref_mut() {
+            (c.home, c.hidden, c.done) = (None, false, true);
+        }
+    }
+}
+
 /// A male so near to a receptive female mates with her, fine cells (author's call).
 const MATES_WITHIN: f32 = 2.0;
 
@@ -621,5 +663,153 @@ mod tests {
         let back = World::from_bytes(&w.to_bytes()).unwrap();
         assert_eq!(back.animals, w.animals);
         assert_eq!(*back.animals.foragers[0].crab.as_ref().unwrap().brood.as_ref().unwrap().father, father);
+    }
+
+    /// Two grown crabs of `sizes` (shares of `c_adult`), both in the shelter 7, the ids in `held`
+    /// there before; who is still in it.
+    fn contest(sizes: [f64; 2], held: &[u64], edit: &dyn Fn(&mut [Forager])) -> [bool; 2] {
+        let def = built_in_animals().remove(5);
+        let mut all: Vec<Forager> = (0..2).map(|k| Forager::of(&def, 5, k)).collect();
+        for (f, size) in all.iter_mut().zip(sizes) {
+            f.a.c *= size;
+            let c = f.crab.as_mut().unwrap();
+            (c.home, c.hidden) = (Some(7), true);
+        }
+        edit(&mut all);
+        crabs_contest(&mut all, &held.iter().map(|id| (*id, 7)).collect::<Vec<_>>());
+        for f in &all {
+            let c = f.crab.as_ref().unwrap();
+            assert_eq!((c.home.is_some(), c.done), (c.hidden, !c.hidden), "who loses has no home and chooses anew");
+        }
+        [0, 1].map(|k| all[k].crab.as_ref().unwrap().hidden)
+    }
+
+    #[test]
+    fn the_larger_crab_takes_the_shelter() {
+        assert_eq!(contest([0.9, 1.0], &[0], &|_| {}), [false, true]);
+        assert_eq!(contest([1.0, 0.9], &[0], &|_| {}), [true, false]);
+        assert_eq!(contest([1.0, 0.9], &[1], &|_| {}), [true, false]);
+        // in different shelters nobody loses
+        let apart = contest([0.9, 1.0], &[], &|f| f[1].crab.as_mut().unwrap().home = Some(8));
+        assert_eq!(apart, [true, true]);
+    }
+
+    #[test]
+    fn the_holder_keeps_it_at_a_tie() {
+        assert_eq!(contest([1.0, 1.0], &[0], &|_| {}), [true, false]);
+        assert_eq!(contest([1.0, 1.0], &[1], &|_| {}), [false, true]);
+    }
+
+    #[test]
+    fn two_arrivals_one_holder() {
+        assert_eq!(contest([1.0, 1.0], &[], &|_| {}), [true, false], "the first in order");
+        assert_eq!(contest([0.9, 1.0], &[], &|_| {}), [false, true]);
+    }
+
+    #[test]
+    fn a_male_does_not_fight_his_mate() {
+        let pair = |f: &mut [Forager]| {
+            (f[0].a.female, f[1].a.female) = (true, false);
+            f[0].crab.as_mut().unwrap().soft_s = 60.0;
+        };
+        assert_eq!(contest([0.5, 1.0], &[0], &pair), [true, false], "he leaves the soft female alone");
+        assert_eq!(contest([0.5, 1.0], &[0], &|f| f[0].crab.as_mut().unwrap().soft_s = 60.0), [false, true], "a female does not");
+        // seeking a mate he does not hide, so he is in no contest at all
+        let mut w = courting(1);
+        for _ in 0..30 {
+            w.step();
+            assert!(w.animals.foragers[0].crab.as_ref().unwrap().home.is_some(), "she keeps her shelter");
+        }
+        assert!(of(&mut w).sperm.is_some() && of(&mut w).hidden);
+    }
+
+    #[test]
+    fn a_crab_looks_for_a_free_shelter() {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        settle_crab(&mut w);
+        let id = settle_crab(&mut w);
+        w.animals.foragers[0].crab.as_mut().unwrap().opt = Opt::Shelter;
+        let first = w.animals.foragers[0].a.id;
+        walk(&mut w, first, 2);
+        let taken = shelter_of(&w.animals.foragers[0]).expect("hidden");
+        walk(&mut w, id, 1);
+        let home = w.animals.foragers[1].crab.as_ref().unwrap().home.unwrap();
+        assert_ne!(home, taken);
+        // a larger one goes for the nearest all the same
+        w.animals.foragers[0].a.c *= 0.5;
+        w.animals.foragers[1].crab.as_mut().unwrap().home = None;
+        w.animals.foragers[0].crab.as_mut().unwrap().soft_s = 0.0;
+        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        (w.animals.foragers[1].a.x, w.animals.foragers[1].a.y) = (x, y);
+        walk(&mut w, id, 1);
+        assert_eq!(w.animals.foragers[1].crab.as_ref().unwrap().home, Some(taken));
+    }
+
+    #[test]
+    fn a_grown_crab_eats_a_young_one_outside() {
+        use crate::animal::crab::tests::{hunt, sure_hunter};
+        let meet = |edit: &dyn Fn(&mut World)| {
+            let (mut w, x, y) = sure_hunter();
+            settle_crab(&mut w);
+            let young = &mut w.animals.foragers[1];
+            (young.a.x, young.a.y, young.a.stage) = (x + 1.0, y, 0);
+            young.a.c *= 0.01;
+            young.a.reserve = 0.0;
+            young.shell_mol *= 0.01;
+            edit(&mut w);
+            let before = w.inventory();
+            let prey = crate::animal::crab::sense_crab(&w, &w.build_cache(), &w.animals.defs[5], &w.animals.foragers[0])[crate::animal::crab::CIN_PREY];
+            hunt(&mut w);
+            assert!(w.drift_since(before) < 1e-12);
+            assert_eq!(prey > 0.0, w.animals.foragers.len() == 1, "it senses what it can eat");
+            w.animals.foragers.len()
+        };
+        assert_eq!(meet(&|_| {}), 1);
+        assert_eq!(meet(&|w| w.animals.foragers[1].crab.as_mut().unwrap().hidden = true), 2, "safe in its shelter");
+        assert_eq!(meet(&|w| w.animals.foragers[1].a.stage = 1), 2, "grown");
+        assert_eq!(meet(&|w| w.animals.foragers[0].a.stage = 0), 2, "a young crab eats none");
+    }
+
+    #[test]
+    fn a_small_crab_hunts_small() {
+        use crate::animal::crab::tests::{hunt, sure_hunter};
+        let caught = |size: f64, far: f32, prey_c: f64| {
+            let (mut w, x, y) = sure_hunter();
+            w.animals.foragers[0].a.c *= size;
+            let mut a = crate::animal::tests::animal(900, x + far, y);
+            a.c = prey_c;
+            w.animals.list.push(a);
+            hunt(&mut w);
+            w.animals.list.is_empty()
+        };
+        assert!(caught(1.0, 3.5, 2.0e-7) && !caught(0.125, 3.5, 2.0e-7), "its claws are half as long");
+        assert!(caught(0.125, 1.9, 2.0e-7));
+        assert!(!caught(1.0e-3, 0.5, 6.6e-5), "an amphipod is larger than it is");
+    }
+
+    #[test]
+    fn a_hunt_is_paid_before_the_next_choice() {
+        use crate::animal::crab::tests::sure_hunter;
+        for phase in 0..6 {
+            let (mut w, x, y) = sure_hunter();
+            while w.step % 6 != phase {
+                w.step += 1;
+            }
+            let mut snail = crate::animal::tests::forager(900, x + 1.0, y);
+            snail.a.stage = 0;
+            w.animals.foragers.push(snail);
+            w.step();
+            let c = of(&mut w);
+            assert!(c.done && w.animals.foragers.len() == 1, "phase {phase}: caught at once");
+            let steps = (0..7).find(|_| {
+                let (gut, reward) = (of(&mut w).gut_c, of(&mut w).mind.reward);
+                w.step();
+                let chose = !of(&mut w).done;
+                assert!(!chose || (gut == 0.0 && reward > 1.0), "phase {phase}: {gut} {reward}");
+                chose
+            });
+            assert!(steps.is_some_and(|n| n <= 5), "phase {phase}: {steps:?}");
+        }
     }
 }

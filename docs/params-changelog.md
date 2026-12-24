@@ -3393,3 +3393,9 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
 - **Sexes**: `female_share` 0.5 is now read; until now every crab was female.
 - **Tastes**: the weights of `[[food]]` are now each crab's own, inherited with mutation as its
   learning numbers are; the first crabs have the file's.
+- **Crabs among crabs**: young crabs are prey of grown ones (`[[prey]]`, caught at `crack_per_s`);
+  the crab with more structural carbon wins a shelter, its holder at a tie (design, section 5).
+- **A small crab does small things** (author's call, no new number): `strike_reach_fine` is a
+  12 mm crab's own width and shrinks with the width, `nip_c` with the claw's area, the take from
+  the pools with the body as any animal's intake; no crab takes an animal heavier than itself.
+  Grown crabs are as before.

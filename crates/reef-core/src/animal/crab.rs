@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::animal::body::{intake_scale, speed_scale};
 use crate::animal::brain::*;
 use crate::animal::crab_life;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
@@ -299,10 +300,10 @@ pub(crate) struct Around {
 impl Around {
     /// What the crab `f` finds about it.
     pub(crate) fn look(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager) -> Around {
-        let reach = def.crab.as_ref().map_or(0.0, |c| c.strike_reach_fine);
+        let reach = def.crab.as_ref().map_or(0.0, |c| claws(def, c, &f.a));
         let mut prey_n = 0;
         let mut nearest: Option<(f32, f32, f32)> = None;
-        for a in w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a)) {
+        for a in w.animals.list.iter().chain(w.animals.foragers.iter().filter(|f| !in_shelter(f)).map(|f| &f.a)) {
             let (dx, dy) = (a.x - f.a.x, a.y - f.a.y);
             let d2 = dx * dx + dy * dy;
             if d2 <= (2.0 * reach).powi(2) && is_prey(w, def, &f.a, a) {
@@ -386,10 +387,24 @@ pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
     }
 }
 
-/// Whether the crab `me` of species `def` would eat `a`, which must be in its layer.
+/// How far the claws of the crab `a` reach, fine cells: its own width, `strike_reach_fine` when
+/// grown.
+fn claws(def: &AnimalDef, cd: &CrabDef, a: &Animal) -> f32 {
+    cd.strike_reach_fine * speed_scale(a.c, def.body.c_adult) as f32
+}
+
+/// Whether `f` is a crab in its shelter, out of the others' reach.
+fn in_shelter(f: &Forager) -> bool {
+    f.crab.as_ref().is_some_and(|c| c.hidden)
+}
+
+/// Whether the crab `me` of species `def` would eat `a`, which must be in its layer and not
+/// heavier than itself; only a grown crab eats its own kind.
 fn is_prey(w: &World, def: &AnimalDef, me: &Animal, a: &Animal) -> bool {
     a.id != me.id
         && a.layer == me.layer
+        && a.c <= me.c
+        && (a.species != me.species || crab_life::is_adult(def, me))
         && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage))
 }
 
@@ -475,8 +490,8 @@ fn way_home<'a>(w: &World, cache: &'a Cache, slot: u32, a: &Animal) -> Option<(&
 }
 
 /// The shelter nearest to the fine cell (fx, fy) of `layer`, at most `within` fine cells away:
-/// a rock slot small animals can hide in (`World::pool_sites`) and its cell nearest to that
-/// place; ties to the first slot.
+/// a rock slot small animals can hide in (`World::pool_sites`) that is none of `taken`, and its
+/// cell nearest to that place; ties to the first slot.
 pub(crate) fn nearest_shelter(
     w: &World,
     cache: &Cache,
@@ -484,9 +499,10 @@ pub(crate) fn nearest_shelter(
     fx: usize,
     fy: usize,
     within: usize,
+    taken: &[u32],
 ) -> Option<(u32, usize, usize)> {
     let mut best: Option<(usize, u32, usize, usize)> = None;
-    for s in cache.pool_sites.iter().filter(|s| s.layer == layer) {
+    for s in cache.pool_sites.iter().filter(|s| s.layer == layer && !taken.contains(&s.slot)) {
         for &(x, y) in &s.cells {
             let (x, y) = (x as usize, y as usize);
             let d2 = x.abs_diff(fx).pow(2) + y.abs_diff(fy).pow(2);
@@ -552,6 +568,12 @@ pub(crate) fn crab_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
     let hurt = f.a.harm - c.harm_before > HARM_JUMP;
     c.harm_before = f.a.harm;
     let exposed = c.soft_s > 0.0 && c.opt != Opt::Shelter;
+    if c.done && c.gut_c > 0.0 && matches!(c.opt, Opt::Hunt | Opt::Nip) && !hurt && !exposed {
+        // it eats what it caught before it chooses again (until the next body step), so that
+        // the meal is counted to the hunt or the bite that brought it
+        c.opt_s += dt_s;
+        return standing();
+    }
     if hurt || exposed || c.opt_s >= cd.option_max_s || is_over(c, &around) {
         choose_anew(w, c, &x, f.a.id);
     }
@@ -639,14 +661,16 @@ fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, arou
 }
 
 /// The way to the crab's shelter, and hiding in it. With none, one that is gone, or one too far
-/// off, it takes the nearest; where there is none it explores.
+/// off, it takes the nearest that no crab holds which it would not drive out
+/// (`crab_life::drives_out`); where there is none it explores.
 fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT] {
     let (w, a) = (walker.w, walker.a);
     let known = c.home.and_then(|slot| way_home(w, cache, slot, a)).filter(|(_, dx, dy)| dx * dx + dy * dy <= HOME_FAR * HOME_FAR);
     let way = known.or_else(|| {
         let (fx, fy) = fine_cell(w, a.x, a.y);
+        let taken = crab_life::held_against(w, a);
         // the front layer has the sand and the rock's foot; most of its rock is the layer behind
-        let near = |layer| nearest_shelter(w, cache, layer, fx, fy, SHELTER_WITHIN).map(|(slot, ..)| slot);
+        let near = |layer| nearest_shelter(w, cache, layer, fx, fy, SHELTER_WITHIN, &taken).map(|(slot, ..)| slot);
         c.home = near(a.layer).or_else(|| if a.layer == Layer3::Front { near(Layer3::Rock) } else { None });
         way_home(w, cache, c.home?, a)
     });
@@ -745,10 +769,10 @@ impl Walker<'_> {
 /// animal, so none is caught twice, and what is caught is gone before the corals catch.
 ///
 /// - A crab that hunts tries the nearest prey within its reach: a swarm animal by the hazard
-///   `strike_per_s`, a young snail by `crack_per_s` (its shell is left where it was). A catch
-///   ends the hunt.
+///   `strike_per_s`, a young snail, or for a grown crab a young crab outside its shelter, by
+///   `crack_per_s` (its shell is left where it was). A catch ends the hunt.
 /// - A crab in its shelter takes from the pools of its prey there and at the neighbouring
-///   sites `pool_take_per_day × heads / (heads + 1)` heads a day each.
+///   sites `pool_take_per_day × heads / (heads + 1)` heads a day each, a small crab fewer.
 ///
 /// The prey's carbon goes into its gut. `outs` goes with `foragers`.
 pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forager>, outs: &mut Vec<[f32; S_OUT]>) {
@@ -759,7 +783,7 @@ pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forage
         let (Some(cd), Some(c)) = (&def.crab, &foragers[k].crab) else { continue };
         let mut rng = Rng::new(w.cfg.seed ^ SALT_STRIKE, w.step, id);
         let caught_c = if c.hidden {
-            c.home.map_or(0.0, |home| take_from_pools(w, cache, &def, cd, home, &mut rng))
+            c.home.map_or(0.0, |home| take_from_pools(w, cache, &def, cd.pool_take_per_day * intake_scale(foragers[k].a.c, def.body.c_adult), home, &mut rng))
         } else if c.opt == Opt::Hunt && !c.done {
             strike(w, &def, cd, k, foragers, outs, &mut rng)
         } else {
@@ -786,15 +810,16 @@ fn strike(
     rng: &mut Rng,
 ) -> f64 {
     let me = &foragers[k].a;
+    let reach = claws(def, cd, me);
     let near = |a: &Animal| {
         let d2 = (a.x - me.x).powi(2) + (a.y - me.y).powi(2);
-        (d2 <= cd.strike_reach_fine.powi(2) && is_prey(w, def, me, a)).then_some(d2)
+        (d2 <= reach.powi(2) && is_prey(w, def, me, a)).then_some(d2)
     };
     let nearest = |all: &mut dyn Iterator<Item = (usize, &Animal)>| {
         all.filter_map(|(i, a)| Some((near(a)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
     };
     let swarm = nearest(&mut w.animals.list.iter().enumerate());
-    let snail = nearest(&mut foragers.iter().map(|f| &f.a).enumerate());
+    let snail = nearest(&mut foragers.iter().enumerate().filter(|(_, f)| !in_shelter(f)).map(|(i, f)| (i, &f.a)));
     let chance = |per_s: f64| 1.0 - (-per_s * DT_S).exp();
     let u = rng.unit();
     match (swarm, snail) {
@@ -823,8 +848,8 @@ fn strike(
 }
 
 /// What a crab in its shelter at the slot `home` takes from the pools of its prey there and at
-/// the neighbouring sites in a step, mol C.
-fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, cd: &CrabDef, home: u32, rng: &mut Rng) -> f64 {
+/// the neighbouring sites in a step, at most `per_day` heads a day from each, mol C.
+fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, per_day: f64, home: u32, rng: &mut Rng) -> f64 {
     let mut slots = vec![home];
     slots.extend(cache.pool_pairs.iter().filter_map(|&(a, b)| match home {
         h if h == a => Some(b),
@@ -839,7 +864,7 @@ fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, cd: &CrabDef, 
             continue;
         }
         let heads = w.animals.pools[i].heads().max(0.0);
-        let n = (cd.pool_take_per_day * heads / (heads + 1.0) * DT_S / 86_400.0).min(heads);
+        let n = (per_day * heads / (heads + 1.0) * DT_S / 86_400.0).min(heads);
         c += w.animals.pools[i].take_heads(n);
         // whole animals in the day's count, by chance
         w.animals.species_today_mut(species).caught += (n + rng.unit()).floor() as u64;
@@ -850,17 +875,18 @@ fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, cd: &CrabDef, 
 /// The crabs' bites of a step, in forager order: a crab that nips and has come to a coral
 /// touches it (the cell and those of its colony beside it, whose polyps then pull in by the
 /// coral's own rule) and bites after a delay drawn in `bite_delay_s`. The bite takes `nip_c`
-/// times the mean extension of the living cells touched, from each by its extension, of host
+/// (less for a small crab) times the mean extension of the living cells touched, from each by its extension, of host
 /// carbon, and the same share of each cell's symbionts down to `sym_remnant`; it goes into the
 /// crab's gut. A colony or cell that is gone or dead by then gives nothing. The bite ends the
 /// choice.
 pub(crate) fn crabs_nip(w: &mut World, foragers: &mut [Forager]) {
     for f in foragers {
-        let Some(cd) = w.animals.defs.get(f.a.species as usize).and_then(|d| d.crab.as_ref()) else { continue };
+        let Some(def) = w.animals.defs.get(f.a.species as usize) else { continue };
+        let Some(cd) = &def.crab else { continue };
         let Some(c) = f.crab.as_deref_mut().filter(|c| c.opt == Opt::Nip && !c.done) else { continue };
         match &mut c.bite {
             None => {
-                let reach = if f.blocked { cd.strike_reach_fine } else { TOUCH_FINE };
+                let reach = if f.blocked { claws(def, cd, &f.a) } else { TOUCH_FINE };
                 let Some(k) = coral_near(w, &f.a, reach) else { continue };
                 let (least, most) = cd.bite_delay_s;
                 let u = Rng::new(w.cfg.seed ^ SALT_BITE, w.step, f.a.id).unit();
@@ -874,7 +900,8 @@ pub(crate) fn crabs_nip(w: &mut World, foragers: &mut [Forager]) {
             Some(b) => {
                 b.in_s -= DT_S;
                 if b.in_s <= 0.0 {
-                    let nip_c = cd.nip_c;
+                    // a claw's bite grows with its area
+                    let nip_c = cd.nip_c * speed_scale(f.a.c, def.body.c_adult).powi(2);
                     let b = *b;
                     let lost_c = bite(w, &b, nip_c);
                     (c.done, c.bite) = (true, None);
@@ -1004,7 +1031,7 @@ pub(crate) mod tests {
         let cache = w.build_cache();
         let f = crab(&w, id);
         let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
-        let (slot, hx, hy) = nearest_shelter(&w, &cache, Layer3::Rock, fx, fy, 40).unwrap();
+        let (slot, hx, hy) = nearest_shelter(&w, &cache, Layer3::Rock, fx, fy, 40, &[]).unwrap();
         assert_eq!((hx, hy), (fx, fy), "it stands on rock");
         w.animals.foragers[0].crab.as_mut().unwrap().home = Some(slot);
         assert_eq!(senses(&w, id)[CIN_HOME_DISTANCE], 0.0);
@@ -1018,12 +1045,12 @@ pub(crate) mod tests {
         let cache = w.build_cache();
         let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
         // over the sand at the far side the nearest is still rock
-        let (slot, x, y) = nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, fw).unwrap();
+        let (slot, x, y) = nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, fw, &[]).unwrap();
         assert!(is_rock(&w, slot));
         let d2 = (fw - 1).abs_diff(x).pow(2) + (fh / 2).abs_diff(y).pow(2);
         let within = (d2 as f64).sqrt().floor() as usize;
         if within > 0 {
-            assert_eq!(nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, within - 1), None);
+            assert_eq!(nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, within - 1, &[]), None);
         }
     }
 
@@ -1342,7 +1369,7 @@ pub(crate) mod tests {
     }
 
     /// A small world with one hunting crab whose every strike lands, and its place.
-    fn sure_hunter() -> (World, f32, f32) {
+    pub(crate) fn sure_hunter() -> (World, f32, f32) {
         let mut w = crate::testutil::small_world(3);
         w.animals.list.clear();
         w.animals.foragers.clear();
@@ -1354,7 +1381,7 @@ pub(crate) mod tests {
         (w, x, y)
     }
 
-    fn hunt(w: &mut World) {
+    pub(crate) fn hunt(w: &mut World) {
         let cache = w.build_cache();
         let mut all = std::mem::take(&mut w.animals.foragers);
         let mut outs = vec![[0.0; S_OUT]; all.len()];
@@ -1684,7 +1711,7 @@ pub(crate) mod tests {
         let id = settle_crab(&mut w);
         let cache = w.build_cache();
         let (x, y) = (w.animals.foragers[0].a.x as usize, w.animals.foragers[0].a.y as usize);
-        assert_eq!(nearest_shelter(&w, &cache, Layer3::Front, x, y, SHELTER_WITHIN), None, "none in its own layer");
+        assert_eq!(nearest_shelter(&w, &cache, Layer3::Front, x, y, SHELTER_WITHIN, &[]), None, "none in its own layer");
         let f = &mut w.animals.foragers[0];
         (f.a.layer, f.a.on_glass, f.a.on_surface) = (Layer3::Front, true, false);
         set_to(&mut w, id, Opt::Shelter);
