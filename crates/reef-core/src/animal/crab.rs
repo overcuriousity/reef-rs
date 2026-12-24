@@ -854,7 +854,7 @@ fn strike(
             }
             let a = w.animals.list.remove(s.1);
             let rep = w.animals.represented(a.species);
-            w.animals.species_today_mut(a.species).caught += rep;
+            w.animals.species_today_mut(a.species).crab_took(rep, a.carbon());
             a.carbon()
         }
         (_, Some((_, i))) => {
@@ -865,7 +865,7 @@ fn strike(
             outs.remove(i);
             w.leave_shell(&prey);
             let rep = w.animals.represented(prey.a.species);
-            w.animals.species_today_mut(prey.a.species).caught += rep;
+            w.animals.species_today_mut(prey.a.species).crab_took(rep, prey.carbon());
             prey.carbon()
         }
         _ => 0.0,
@@ -890,9 +890,10 @@ fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, per_day: f64, 
         }
         let heads = w.animals.pools[i].heads().max(0.0);
         let n = (per_day * heads / (heads + 1.0) * DT_S / 86_400.0).min(heads);
-        c += w.animals.pools[i].take_heads(n);
+        let took = w.animals.pools[i].take_heads(n);
+        c += took;
         // whole animals in the day's count, by chance
-        w.animals.species_today_mut(species).caught += (n + rng.unit()).floor() as u64;
+        w.animals.species_today_mut(species).crab_took((n + rng.unit()).floor() as u64, took);
     }
     c
 }
@@ -1427,7 +1428,8 @@ pub(crate) mod tests {
         let crab = w.animals.foragers[0].crab.as_ref().unwrap();
         assert!(crab.done && crab.gut_c == c);
         let real = w.animals.represented(0);
-        assert_eq!(w.animals.species_today_mut(0).caught, real);
+        let day = *w.animals.species_today_mut(0);
+        assert_eq!((day.caught, day.by_crabs, day.by_crabs_c), (real, real, c), "told apart from the corals' catch");
         assert!(w.drift_since(before) < 1e-15);
         // the hunt is over: it takes no second one
         hunt(&mut w);

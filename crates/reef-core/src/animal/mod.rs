@@ -254,6 +254,19 @@ pub struct AnimalSpeciesDay {
     pub exported: u64,
     pub eggs: f64,
     pub settled: f64,
+    /// Those of `caught` that crabs took, and their carbon, mol C (the rest went to corals and
+    /// anemones).
+    pub by_crabs: u64,
+    pub by_crabs_c: f64,
+}
+
+impl AnimalSpeciesDay {
+    /// Counts `heads` of `c` mol C all together that a crab took.
+    pub(crate) fn crab_took(&mut self, heads: u64, c: f64) {
+        self.caught += heads;
+        self.by_crabs += heads;
+        self.by_crabs_c += c;
+    }
 }
 
 /// What happened to the animals of all species in a tank day. Counts are of real animals (each

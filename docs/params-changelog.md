@@ -3415,3 +3415,5 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   was to change it if the mean food F of days 11 to 20 of a tank kept as in patch 4's check was below
   2.75e-2 mol C per m³; F was 1.83e-2 (`docs/gates-stage3.md`). F is above the 6.7e-3 at which larvae
   are expected to settle within 30 days with the change. Nothing else is tuned.
+- **The crab in the corals' hatchery** (author's call): one grown male in the shelter nearest the frag,
+  put back before every step to half its fullest reserve and to no harm.
