@@ -252,7 +252,7 @@ struct Doings {
 /// The one multi-day check of patch 5 (design, section 9), one JSON line a tank day into `OUT`:
 /// the default tank of `SEED` (7), kept as in patch 4's check with 6 frags of Pocillopora along
 /// the rock, the rock's own pair taken out and 4 grown crabs of each sex put in; with `LEARN=0`
-/// no crab learns. The tank is kept after days 3 and `DAYS` beside `OUT`. `DAYS` (30) of `HOURS` (24).
+/// no crab learns. The tank is kept after days 3, 10, 20 and `DAYS` beside `OUT`. `DAYS` (30) of `HOURS` (24).
 /// With `HALF=1` the tank is half as long, with half the crabs, frags and food.
 #[test]
 #[ignore = "the 30-day check: runs whole tank days"]
@@ -286,6 +286,11 @@ fn crab_check() {
         let begun = std::time::Instant::now();
         let (mut seen, mut outside, mut chose, mut lit) = ([0u32; 24], [0u32; 24], [[0u32; 6]; 24], [0u32; 24]);
         let (mut food, mut prefer) = ([0.0f64; 2], Vec::new());
+        // by whether a crab's reserve is above 0.8 of its fullest, where its appetite falls: the
+        // minutes of each choice, and those outside; per crab its minutes outside, above 0.8 and
+        // above 0.99
+        let (mut chose_by_fed, mut outside_by_fed) = ([[0u32; 6]; 2], [0u32; 2]);
+        let mut minutes_of = vec![[0u32; 3]; first.len()];
         for minute in 0..hours * 60 {
             for _ in 0..6 {
                 for c in w.animals.foragers.iter_mut().filter_map(|f| f.crab.as_mut()) {
@@ -340,6 +345,14 @@ fn crab_check() {
                 seen[hour] += 1;
                 outside[hour] += u32::from(!c.hidden);
                 chose[hour][c.opt as usize] += 1;
+                let full = f.a.reserve / (w.animals.defs[sp].body.reserve_max * f.a.c);
+                let fed = usize::from(full > 0.8);
+                chose_by_fed[fed][c.opt as usize] += 1;
+                outside_by_fed[fed] += u32::from(!c.hidden);
+                let k = first.iter().position(|id| *id == f.a.id).expect("a first crab");
+                for (n, is) in minutes_of[k].iter_mut().zip([!c.hidden, full > 0.8, full > 0.99]) {
+                    *n += u32::from(is);
+                }
             }
             let now = larvae_food(&w);
             food = [food[0] + now[0], food[1] + now[1]];
@@ -395,15 +408,16 @@ fn crab_check() {
         }).collect();
         let share: Vec<f64> = (0..24).map(|h| f64::from(outside[h]) / f64::from(seen[h].max(1))).collect();
         let line = json!({
-            "seed": seed, "learn": learn, "day": day, "wall_s": begun.elapsed().as_secs_f64(), "drift": w.drift_since(start), "temp_c": w.temp_c,
+            "seed": seed, "learn": learn, "length_cells": w.cfg.length_cells, "day": day, "wall_s": begun.elapsed().as_secs_f64(), "drift": w.drift_since(start), "temp_c": w.temp_c,
             "start_c": at_start, "gain_c": have + did.released_c - at_start, "released_c": did.released_c,
             "moults": did.moults, "matings": did.matings, "broods": did.broods, "hatched": did.hatched, "zoeae": did.zoeae,
             "settled": settled, "later_alive": later, "larvae": larvae, "crabs": crabs, "outside_by_hour": share, "lit_minutes_by_hour": lit, "chose_by_hour": chose,
+            "chose_hungry_fed": chose_by_fed, "outside_hungry_fed": outside_by_fed, "minutes_out_fed_full": minutes_of,
             "prefer": prefer, "food": { "cells": food[0] / minutes, "particles": food[1] / minutes }, "species": of_species, "corals": corals,
         });
         writeln!(out, "{line}").expect("written");
         // the tank itself, so that the crabs can be asked more after the run
-        if day == 3 || day == days {
+        if [3, 10, 20, days].contains(&day) {
             let to = format!("{}.day{day}.reef", env("OUT").expect("OUT"));
             reef_core::save(&w, std::path::Path::new(&to)).expect("written");
         }
