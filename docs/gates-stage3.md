@@ -723,3 +723,20 @@ Overall and on the hard ones it agrees somewhat less than 5a's network (94.9 % a
 Five samples with a mate near are too few to judge mating by. The unit test
 `the_shipped_network_seeks_a_mate` covers nine more made-up night situations; 5a's network failed
 it and this one passes.
+
+## Patch 5b: speed (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`), the same with 2 crabs, and the same with 40
+grown crabs, 20 larvae about to settle and 1,300 drifting (`add_crabs` with `CRABS=40 BROOD=20`);
+program 197436b, `reef bench --steps 8640 --threads 2`, one run each, the three side by side.
+
+| tank | ms a step, mean | ratio | worst step, ms | wall time |
+|---|---|---|---|---|
+| no crab | 16.86 | 1 | 97 | 146 s |
+| 2 crabs | 17.01 | 1.01 | 111 | 147 s |
+| 40 crabs and larvae | 17.24 | 1.02 | 159 | 149 s |
+
+Expected was under 1.5 times the tank without crabs.
+
+Normal suites, `reef-core` and `reef` in two lanes, then the page's client tests: all passed,
+128 s together (limit 8 minutes).
