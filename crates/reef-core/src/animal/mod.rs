@@ -296,6 +296,11 @@ impl Animal {
 }
 
 impl Forager {
+    /// Carbon of the forager, structure, reserve and what a crab has in its gut, mol C.
+    pub fn carbon(&self) -> f64 {
+        self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c)
+    }
+
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
     /// structural carbon with no reserve, starting dials and default rule state, at the rock
     /// layer's (0, 0), heading 0, its signature the species' scent, holding on, a crab with the
@@ -419,7 +424,7 @@ impl Animals {
     pub fn elements(&self) -> Elements {
         let c: f64 =
             self.list.iter().map(Animal::carbon).sum::<f64>()
-                + self.foragers.iter().map(|f| f.a.carbon() + f.crab.as_ref().map_or(0.0, |c| c.gut_c)).sum::<f64>()
+                + self.foragers.iter().map(Forager::carbon).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
                 + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
         let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };

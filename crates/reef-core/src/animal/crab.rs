@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::brain::*;
-use crate::animal::crab_net::{self, Genome, Mind, N_CIN, Opt, Weights};
+use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
 use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
 use crate::animal::{Animal, Forager, Layer3};
@@ -246,6 +246,23 @@ pub(crate) fn sense_crab(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager)
     Around::look(w, cache, def, f).inputs(w, cache, def, f)
 }
 
+/// What a body step of `dt_s` was worth to a crab, in days of its resting upkeep at 25 degrees
+/// (`resp_25` of an adult's carbon): the carbon it gained, less new harm and stress by its
+/// inherited drives. Healing earns nothing.
+pub(crate) fn crab_reward(def: &AnimalDef, drives: &Learning, gained_c: f64, d_harm: f32, stress: f32, dt_s: f64) -> f32 {
+    let upkeep = def.body.resp_25 * def.body.c_adult;
+    (gained_c / upkeep) as f32 - drives.w_harm * d_harm.max(0.0) - drives.w_stress * stress * (dt_s / 86_400.0) as f32
+}
+
+/// How many times its resting breathing the forager `f` breathes: more for a crab out of its
+/// shelter.
+pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
+    match (&def.crab, &f.crab) {
+        (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
+        _ => 1.0,
+    }
+}
+
 /// Whether the crab `me` of species `def` would eat `a`, which must be in its layer.
 fn is_prey(w: &World, def: &AnimalDef, me: &Animal, a: &Animal) -> bool {
     a.id != me.id
@@ -253,28 +270,32 @@ fn is_prey(w: &World, def: &AnimalDef, me: &Animal, a: &Animal) -> bool {
         && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage))
 }
 
-/// The nearest living coral cell within `reach` fine cells of `a` in its layer (an anemone is
+/// The nearest living coral cell within `reach` fine cells of `a` in its layer, from the rock's
+/// face in the front and the rock layer (an anemone is
 /// none: nothing says the crab eats it), ties to the first.
 fn coral_near(w: &World, a: &Animal, reach: f32) -> Option<CoralNear> {
-    let layer = match a.layer {
-        Layer3::Front => Layer::Front,
-        Layer3::Rock => Layer::Rock,
-        Layer3::Back => return None,
+    let layers: &[Layer] = match (a.layer, a.on_face) {
+        (_, true) => &[Layer::Front, Layer::Rock],
+        (Layer3::Front, _) => &[Layer::Front],
+        (Layer3::Rock, _) => &[Layer::Rock],
+        (Layer3::Back, _) => return None,
     };
     // most crabs are near none: the window about it is looked at before the colonies
-    let occ = &w.corals.occ[layer as usize];
     let (fx, fy) = fine_cell(w, a.x, a.y);
     let r = reach.ceil() as usize;
-    let any = (fy.saturating_sub(r)..=(fy + r).min(occ.h.saturating_sub(1)))
-        .any(|y| (fx.saturating_sub(r)..=(fx + r).min(occ.w.saturating_sub(1))).any(|x| occ.get(x, y) != FREE));
-    if !any {
+    let any = |layer: &Layer| {
+        let occ = &w.corals.occ[*layer as usize];
+        (fy.saturating_sub(r)..=(fy + r).min(occ.h.saturating_sub(1)))
+            .any(|y| (fx.saturating_sub(r)..=(fx + r).min(occ.w.saturating_sub(1))).any(|x| occ.get(x, y) != FREE))
+    };
+    if !layers.iter().any(any) {
         return None;
     }
     let far = |c: &CoralCell| (f32::from(c.x) + 0.5 - a.x).powi(2) + (f32::from(c.y) + 0.5 - a.y).powi(2);
     w.corals
         .colonies
         .iter()
-        .filter(|c| c.alive && c.layer == layer && !w.corals.is_anemone(c))
+        .filter(|c| c.alive && layers.contains(&c.layer) && !w.corals.is_anemone(c))
         .flat_map(|c| c.cells.iter().filter(|k| k.host_c > 0.0).map(move |k| (far(k), c, k)))
         .filter(|(d2, ..)| *d2 <= reach * reach)
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -866,5 +887,82 @@ pub(crate) mod tests {
         let (was, is) = (crab(&start, id), crab(&one, id));
         assert!((was.a.x, was.a.y) != (is.a.x, is.a.y), "it walked");
         assert!(is.crab.as_ref().unwrap().opt_s > 0.0, "its own rule ran");
+    }
+
+    /// One body step of the crab in the world, by itself.
+    fn digest(w: &mut World) -> bool {
+        let cache = w.build_cache();
+        let mut f = w.animals.foragers.remove(0);
+        let lives = w.forager_body(&cache, &mut f, 0.0, 0.0, 1.0, 60.0);
+        w.animals.foragers.insert(0, f);
+        lives
+    }
+
+    #[test]
+    fn a_meal_is_digested_rewarded_and_conserved() {
+        let mut w = crate::testutil::small_world(3);
+        settle_crab(&mut w);
+        w.animals.foragers[0].crab.as_mut().unwrap().gut_c = 1.0e-5;
+        let (before, reserve) = (w.inventory(), w.animals.foragers[0].a.reserve);
+        assert!(digest(&mut w));
+        let f = &w.animals.foragers[0];
+        let c = f.crab.as_ref().unwrap();
+        assert_eq!(c.gut_c, 0.0);
+        // 0.7 of it assimilated, less a minute's breathing
+        assert!((f.a.reserve - reserve - 0.7e-5).abs() < 0.05e-5, "{}", f.a.reserve - reserve);
+        assert!(c.mind.reward > 0.0 && c.reward_today == f64::from(c.mind.reward));
+        assert!(w.drift_since(before) < 1e-12);
+    }
+
+    #[test]
+    fn being_out_costs_more_than_sheltering() {
+        let after = |hidden: bool| {
+            let mut w = crate::testutil::small_world(3);
+            settle_crab(&mut w);
+            w.animals.foragers[0].crab.as_mut().unwrap().hidden = hidden;
+            for _ in 0..12 {
+                digest(&mut w);
+            }
+            (w.animals.foragers[0].a.reserve, w.animals.foragers[0].crab.as_ref().unwrap().mind.reward)
+        };
+        let ((r_in, v_in), (r_out, v_out)) = (after(true), after(false));
+        assert!(r_out < r_in && v_out < v_in && v_in < 0.0);
+        assert!((v_out / v_in - 2.0).abs() < 0.01, "twice as fast: {v_out} {v_in}");
+    }
+
+    #[test]
+    fn reward_counts_gain_harm_and_stress_in_days_of_upkeep() {
+        let def = &crate::animal::species::built_in_animals()[5];
+        let drives = def.crab.as_ref().unwrap().seed;
+        let day = def.body.resp_25 * def.body.c_adult;
+        let v = |c: f64, harm: f32, stress: f32| crab_reward(def, &drives, c, harm, stress, 86_400.0);
+        assert!((v(2.0 * day, 0.0, 0.0) - 2.0).abs() < 1e-6);
+        assert!((v(0.0, 0.1, 0.0) + 0.1 * drives.w_harm).abs() < 1e-6);
+        assert!((v(0.0, 0.0, 0.5) + 0.5 * drives.w_stress).abs() < 1e-6);
+        assert_eq!(v(0.0, -0.1, 0.0), 0.0, "healing is no reward");
+    }
+
+    #[test]
+    fn a_crab_taken_out_takes_its_gut_with_it() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        w.animals.foragers[0].crab.as_mut().unwrap().gut_c = 1.0e-4;
+        let before = w.inventory();
+        w.apply(crate::equipment::Command::RemoveAnimal { id }).unwrap();
+        assert!(w.drift_since(before) < 1e-12);
+    }
+
+    #[test]
+    fn a_crab_on_the_rock_s_face_reaches_corals_of_both_layers() {
+        let mut w = crate::testutil::coral_world(3);
+        let id = settle_crab(&mut w);
+        for k in 0..w.corals.colonies.len() {
+            let c = &w.corals.colonies[k];
+            let cell = c.cells.iter().find(|k| k.host_c > 0.0).unwrap();
+            let (at, colony) = ((f32::from(cell.x) + 0.5, f32::from(cell.y) + 0.5), c.id);
+            let a = &mut w.animals.foragers[0].a;
+            (a.x, a.y, a.layer, a.on_face) = (at.0, at.1, Layer3::Rock, true);
+            assert_eq!(coral_near(&w, &crab(&w, id).a, 4.0).unwrap().colony, colony);
+        }
     }
 }

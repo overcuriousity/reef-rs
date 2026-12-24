@@ -425,7 +425,7 @@ fn readings(world: &World) -> Readings {
         corals_c: world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.tissue_c() + c.reserve_c).sum::<f64>()
             + world.corals.adrift.iter().map(|p| p.host_c + p.sym_c + p.reserve_c).sum::<f64>(),
         animals_c: world.animals.list.iter().map(|a| a.carbon()).sum::<f64>()
-            + world.animals.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
+            + world.animals.foragers.iter().map(|f| f.carbon()).sum::<f64>()
             + world.animals.pools.iter().map(|p| p.carbon()).sum::<f64>()
             + world.animals.water.cohorts.iter().map(|c| c.carbon()).sum::<f64>(),
     }

@@ -36,6 +36,8 @@ pub struct Intake {
     /// Particulate organic matter taken from the open water (`None`) or a slot's pore water:
     /// (where, [C, N, P] mol).
     pub particles: Vec<(Option<usize>, [f64; 3])>,
+    /// Biomass already in its gut (a crab's prey, `CrabState::gut_c`), mol C.
+    pub gut_c: f64,
 }
 
 /// Where an animal breathes and gives off what it gives off, and what it meets there.
@@ -137,6 +139,7 @@ pub fn body_step_with(
         add_at(&mut out, at, &taken);
         (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
     }
+    (c_in, n_in, p_in) = (c_in + ate.gut_c, n_in + ate.gut_c * RN, p_in + ate.gut_c * RP);
     out.ate_c = c_in;
     let waste = 1.0 - b.assim;
     here[Field::PomC as usize] += waste * c_in;
@@ -629,7 +632,7 @@ mod tests {
     fn meal(def: &AnimalDef) -> Intake {
         let c = def.body.graze_rate * COR_S;
         let n = c * crate::inventory::BIOMASS_N_PER_C;
-        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])] }
+        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], gut_c: 0.0 }
     }
 
     #[test]

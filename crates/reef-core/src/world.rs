@@ -1356,6 +1356,7 @@ impl World {
                 films: all.films.iter().map(|&(s, slot, c)| (s, slot, c * q)).collect(),
                 cells: all.cells.iter().map(|&(s, c)| (s, c * q)).collect(),
                 particles: all.particles.iter().map(|&(at, e)| (at, e.map(|v| v * q))).collect(),
+                gut_c: 0.0,
             };
             let qy = if eff > 0.0 { eff_y / eff } else { 0.0 };
             let (young, adult) = (part(qy), part(1.0 - qy));
@@ -2151,7 +2152,7 @@ impl World {
                     return Err(CommandError::Refused(why));
                 };
                 let f = self.animals.foragers.remove(k);
-                self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+                self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.carbon()));
                 self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
@@ -2880,7 +2881,8 @@ impl World {
             .iter()
             .filter_map(|f| {
                 let (r, t) = temp_for(f.a.species)?;
-                Some(r * t * f.a.carbon() * dt_d)
+                let mult = crate::animal::crab::resp_mult(self.animals.defs.get(f.a.species as usize)?, f);
+                Some(r * mult * t * f.a.carbon() * dt_d)
             })
             .sum();
         let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
@@ -3723,7 +3725,7 @@ impl World {
         let mut kept = Vec::with_capacity(foragers.len());
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
-                self.ledger.exported.add(biomass_elements().scaled(f.a.carbon()));
+                self.ledger.exported.add(biomass_elements().scaled(f.carbon()));
                 if f.shell_mol > 0.0 {
                     self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 }
@@ -3764,12 +3766,12 @@ impl World {
         o2_share: f64,
         dt_s: f64,
     ) -> bool {
-        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot_scaled, intake, intake_scale};
+        use crate::animal::body::{AnimalEnv, Intake, body_step_with, graze_slot_scaled, intake, intake_scale, o2_stress, tan_stress};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
-        let ate = if f.a.on_glass {
+        let mut ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
                 Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
@@ -3782,7 +3784,18 @@ impl World {
         let layer = if f.a.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
-        let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
+        // a crab digests what it caught, and breathes more while it is out
+        ate.gut_c = f.crab.as_mut().map_or(0.0, |c| std::mem::take(&mut c.gut_c));
+        let mut body = def.body.clone();
+        body.resp_25 *= crate::animal::crab::resp_mult(def, f);
+        let r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, draw, dt_s);
+        if let Some(c) = f.crab.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            let gained = r.d_c + r.d_reserve;
+            let reward = crate::animal::crab::crab_reward(def, &c.genome.learn, gained, r.d_harm, stress as f32, dt_s);
+            c.mind.reward += reward;
+            c.reward_today += f64::from(reward);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -4450,6 +4463,9 @@ impl World {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
             self.corals.yesterday_by_species = std::mem::take(&mut self.corals.today_by_species);
             self.animals.yesterday = std::mem::take(&mut self.animals.today);
+            for c in self.animals.foragers.iter_mut().filter_map(|f| f.crab.as_mut()) {
+                c.reward_yesterday = std::mem::take(&mut c.reward_today);
+            }
             self.animals.yesterday_by_species = std::mem::take(&mut self.animals.today_by_species);
             self.animals.water.yesterday = std::mem::take(&mut self.animals.water.today);
             return self.end_plume_day();
