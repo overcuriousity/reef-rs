@@ -140,7 +140,8 @@ export function livingSections(answer) {
       ? `${whole(x.heads)} (${whole(x.visible_heads)} out, ${whole(x.hidden_heads)} hid)`
       : whole(x.heads);
     const reproParts = x.plan === "Forager"
-      ? [`eggs ${whole(r.eggs)}`, `set ${whole(r.settled)}`, `larvae ${whole(x.larvae)}`]
+      ? [`eggs ${whole(r.eggs)}`, `set ${whole(r.settled)}`, `larvae ${whole(x.larvae)}`,
+        ...(x.shed_shells > 0 ? [`shed shells ${whole(x.shed_shells)}`] : [])]
       : [`born ${r.born ?? 0}/d`, `brood ${r.brooding ?? 0}`];
     const growthText = d.days > 0
       ? `${signedInt(d.heads)}${signedPct(d.heads_pct)} · +${d.born ?? 0} / −${d.died ?? 0}`

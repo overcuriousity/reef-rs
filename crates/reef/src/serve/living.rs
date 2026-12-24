@@ -202,7 +202,16 @@ pub fn world_part(world: &World) -> Value {
                     }
                 }
             }
-            let shells = world.animals.shells.iter().filter(|s| s.species == sp).count() as u64;
+            let left = world.animals.shells.iter().filter(|s| s.species == sp).count() as u64;
+            // a crab leaves its shell at every moult: most are no deaths
+            let (shells, shed) = if def.crab.is_some() { (0, left) } else { (left, 0) };
+            brooding += world
+                .animals
+                .foragers
+                .iter()
+                .filter(|f| f.a.species == sp && f.crab.as_ref().is_some_and(|c| c.brood.is_some()))
+                .count() as u64
+                * u64::from(def.represents);
             let mut hidden = 0.0f64;
             for p in world.animals.pools.iter().filter(|p| p.species == sp) {
                 let h = p.heads();
@@ -235,6 +244,7 @@ pub fn world_part(world: &World) -> Value {
                 "hidden_heads": hidden,
                 "larvae": larvae,
                 "shells": shells,
+                "shed_shells": shed,
                 "carbon_c": carbon_c,
                 "metabolism": {
                     "eaten_c": d.eaten_c,
@@ -853,6 +863,27 @@ mod tests {
         assert_eq!(photo["delta_30d"]["born"], 1);
         assert_eq!(photo["delta_30d"]["days"], 1, "Born event must not synthesize a 0.0 carbon Day 0 baseline");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_moult_is_no_dead_crab() {
+        let mut w = crate::test_world::small(3, 0);
+        let mut f = reef_core::animal::Forager::of(&w.animals.defs[5].clone(), 5, 99);
+        let c = f.crab.as_mut().unwrap();
+        let father = Box::new(c.genome.clone());
+        c.brood = Some(reef_core::animal::crab::Brood { eggs: 9.0, c_each: 1e-7, left_s: 60.0, father });
+        w.animals.foragers = vec![f];
+        w.animals.shells.push(reef_core::animal::EmptyShell {
+            species: 5,
+            layer: reef_core::animal::Layer3::Rock,
+            x: 10.0,
+            y: 10.0,
+            shell_mol: 1.0e-4,
+        });
+        let out = world_part(&w);
+        let crab = out["animals"].as_array().unwrap().iter().find(|a| a["name"] == "crab").unwrap();
+        assert_eq!((crab["shells"].as_u64(), crab["shed_shells"].as_u64()), (Some(0), Some(1)));
+        assert_eq!(crab["reproduction"]["brooding"], 1);
     }
 
     #[test]

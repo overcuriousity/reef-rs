@@ -4,15 +4,17 @@ import { COPEPOD_ALPHA } from "../client/js/palette.js";
 import assert from "node:assert/strict";
 
 import {
-  ANIMAL_BYTES, BACK, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+  ANIMAL_BYTES, BACK, CRAB_BYTES, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
 } from "../client/js/animals.js";
 import { DEPTH, project } from "../client/js/projection.js";
 import { depthOf } from "../client/js/animalplace.js";
 import { ANIMAL_BANDS } from "../client/js/palette.js";
 
-// A picture of animals given as [id, x tenths, y tenths, species, layer, stage, flags].
-function picture(rows) {
-  const bytes = new Uint8Array(4 + rows.length * ANIMAL_BYTES);
+// A picture of animals given as [id, x tenths, y tenths, species, layer, stage, flags], and of
+// crabs as [id, state].
+function picture(rows, crabs = []) {
+  const end = 4 + rows.length * ANIMAL_BYTES;
+  const bytes = new Uint8Array(end + 4 + crabs.length * CRAB_BYTES);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, rows.length, true);
   rows.forEach(([id, x, y, species, layer, stage, flags], i) => {
@@ -21,6 +23,11 @@ function picture(rows) {
     dv.setUint16(at + 4, x, true);
     dv.setUint16(at + 6, y, true);
     bytes.set([species, layer, stage, flags], at + 8);
+  });
+  dv.setUint32(end, crabs.length, true);
+  crabs.forEach(([id, state], i) => {
+    dv.setUint32(end + 4 + i * CRAB_BYTES, id, true);
+    bytes[end + 8 + i * CRAB_BYTES] = state;
   });
   return bytes;
 }
@@ -35,6 +42,17 @@ test("the_picture_is_read_animal_by_animal", () => {
   // a length that does not fit its count is refused
   assert.equal(parseAnimals(picture([[1, 0, 0, 0, 0, 0, 0]]).subarray(0, 10)), null);
   assert.equal(parseAnimals(new Uint8Array(2)), null);
+});
+
+test("crabs_say_what_they_do", () => {
+  const rows = [[7, 0, 0, 5, ROCK, 1, 1], [8, 0, 0, 5, ROCK, 1, 1]];
+  const a = parseAnimals(picture(rows, [[7, 0b1000], [8, 0b110010]]));
+  assert.equal(a.n, 2);
+  assert.deepEqual(a.crab.get(7), { doing: "shelter", hidden: true, soft: false, brood: false });
+  assert.deepEqual(a.crab.get(8), { doing: "hunt", hidden: false, soft: true, brood: true });
+  assert.equal(parseAnimals(picture(rows)).crab.size, 0, "a tank without crabs");
+  assert.equal(parseAnimals(picture(rows, [[7, 0]]).subarray(0, -1)), null, "a cut tail");
+  assert.equal(parseAnimals(picture(rows).subarray(0, -4)), null, "protocol 13's picture");
 });
 
 test("an_animal_is_drawn_at_its_own_place_at_a_depth_of_its_own_in_its_layer", () => {

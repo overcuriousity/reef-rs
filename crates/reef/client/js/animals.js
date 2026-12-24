@@ -11,6 +11,9 @@ import { DEPTH, FRONT_TO, unproject } from "./projection.js";
 import { drawPlace } from "./animalplace.js";
 
 export const ANIMAL_BYTES = 12;
+// Bytes per crab in its tail, and what a crab may be doing, by the tail's number.
+export const CRAB_BYTES = 5;
+export const DOING = ["shelter", "graze", "hunt", "nip", "explore", "mate"];
 // The layers as the picture numbers them.
 export const ROCK = 0;
 export const FRONT = 1;
@@ -25,12 +28,16 @@ export const PICK_PX = 2;
 
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
 // rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
-// 1 to 4 in 16 steps). Null when the length does not fit.
+// 1 to 4 in 16 steps), and `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`.
+// Null when the length does not fit.
 export function parseAnimals(bytes) {
   if (bytes.length < 4) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const n = dv.getUint32(0, true);
-  if (bytes.length !== 4 + n * ANIMAL_BYTES) return null;
+  const end = 4 + n * ANIMAL_BYTES;
+  if (bytes.length < end + 4) return null;
+  const crabs = dv.getUint32(end, true);
+  if (bytes.length !== end + 4 + crabs * CRAB_BYTES) return null;
   const out = {
     n,
     id: new Uint32Array(n),
@@ -41,7 +48,14 @@ export function parseAnimals(bytes) {
     stage: new Uint8Array(n),
     flags: new Uint8Array(n),
     heading: new Float32Array(n),
+    crab: new Map(),
   };
+  for (let i = 0; i < crabs; i++) {
+    const at = end + 4 + i * CRAB_BYTES;
+    const s = bytes[at + 4];
+    out.crab.set(dv.getUint32(at, true),
+      { doing: DOING[s & 7] ?? "shelter", hidden: (s & 8) !== 0, soft: (s & 16) !== 0, brood: (s & 32) !== 0 });
+  }
   for (let i = 0; i < n; i++) {
     const at = 4 + i * ANIMAL_BYTES;
     out.id[i] = dv.getUint32(at, true);
