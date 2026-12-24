@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::brain::*;
+use crate::animal::crab_life;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
 use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
@@ -285,12 +286,14 @@ pub(crate) struct CoralNear {
 }
 
 /// What a crab finds about it: a forager's senses, its nearest prey as a way in fine cells and
-/// how many there are, and the coral in reach.
+/// how many there are, the coral in reach, and for a grown male that is not soft the way to the
+/// nearest receptive female he smells and her layer.
 pub(crate) struct Around {
     pub s: [f32; S_IN],
     pub prey: Option<(f32, f32)>,
     pub prey_n: u32,
     pub coral: Option<CoralNear>,
+    pub mate: Option<(f32, f32, Layer3)>,
 }
 
 impl Around {
@@ -314,6 +317,7 @@ impl Around {
             prey: nearest.map(|(_, dx, dy)| (dx, dy)),
             prey_n,
             coral: coral_near(w, &f.a, reach),
+            mate: crab_life::mate_near(w, def, f),
         }
     }
 
@@ -346,6 +350,9 @@ impl Around {
         if let Some(c) = &self.coral {
             (x[CIN_CORAL], x[CIN_CORAL_EXT]) = (1.0, c.ext);
             x[CIN_CORAL_SCENT..CIN_CORAL_SCENT + CORAL_SCENT_LEN].copy_from_slice(&c.scent);
+        }
+        if let (Some((dx, dy, _)), Some(cd)) = (self.mate, &def.crab) {
+            x[CIN_MATE] = 1.0 - (dx * dx + dy * dy).sqrt() / cd.mate_scent_fine;
         }
         x[CIN_ON_GLASS] = s[SIN_ON_GLASS];
         x[CIN_BLOCKED] = s[SIN_BLOCKED];
@@ -510,10 +517,12 @@ const EXPLORE_TURN: f64 = 0.35;
 /// How often it tries to cross between the front and the rock layer while it explores
 /// (author's call).
 const EXPLORE_CROSS: f64 = 0.1;
-/// It stops so near to a coral or a prey animal, fine cells (author's calls): beside the one, and
-/// at a distance at which the other does not flee yet (`senses::PREDATOR_REACH_FINE`).
+/// It stops so near to a coral, a prey animal or a mate, fine cells (author's calls): beside the
+/// first and the last, and at a distance at which prey does not flee yet
+/// (`senses::PREDATOR_REACH_FINE`).
 const NIP_AT: f32 = 1.5;
 const HUNT_AT: f32 = 3.0;
+const MATE_AT: f32 = 1.0;
 const SALT_CHOOSE: u64 = 0xC4AB_0001;
 const SALT_WALK: u64 = 0xC4AB_0002;
 const SALT_STRIKE: u64 = 0xC4AB_0003;
@@ -550,7 +559,7 @@ pub(crate) fn crab_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
 }
 
 /// Whether what the crab does has ended by itself: a strike or bite is done, the food or prey is
-/// gone, the walk is over, no coral or no mate is there (none is until plan 5b). Sheltering only
+/// gone, the walk is over, no coral or no mate is there. Sheltering only
 /// ends by the clock.
 fn is_over(c: &CrabState, around: &Around) -> bool {
     c.done
@@ -559,7 +568,7 @@ fn is_over(c: &CrabState, around: &Around) -> bool {
             Opt::Graze | Opt::Hunt => c.lack_s >= LACK_S,
             Opt::Nip => around.coral.is_none(),
             Opt::Explore => c.walked >= EXPLORE_FINE,
-            Opt::Mate => true,
+            Opt::Mate => around.mate.is_none(),
         }
 }
 
@@ -615,7 +624,11 @@ fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, arou
             walker.go(f32::from(k.x) + 0.5 - f.a.x, f32::from(k.y) + 0.5 - f.a.y, NIP_AT)
         }),
         Opt::Explore => walker.explore(),
-        Opt::Mate => standing(),
+        Opt::Mate => around.mate.map_or_else(standing, |(dx, dy, layer)| {
+            let mut o = walker.go(dx, dy, MATE_AT);
+            towards_layer(&mut o, f.a.layer, layer);
+            o
+        }),
     };
     c.hidden = false;
     if around.s[SIN_AT_WATER_SURFACE] > 0.5 {
@@ -645,12 +658,17 @@ fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT]
         return standing();
     }
     let mut o = walker.go(dx, dy, 0.0);
-    match (a.layer, site.layer) {
+    towards_layer(&mut o, a.layer, site.layer);
+    o
+}
+
+/// Has a crab in the layer `at` cross to the layer `to`, if it is the other of the two it walks in.
+fn towards_layer(o: &mut [f32; S_OUT], at: Layer3, to: Layer3) {
+    match (at, to) {
         (Layer3::Rock, Layer3::Front) => o[SOUT_CROSS] = 1.0,
         (Layer3::Front, Layer3::Rock) => o[SOUT_CROSS] = 0.0,
         _ => {}
     }
-    o
 }
 
 /// A crab about to walk.

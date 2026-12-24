@@ -2,7 +2,8 @@
 //! 6): moults, mating, the brood under the female's abdomen, and what crabs do to each other.
 
 use crate::animal::species::{AnimalDef, CrabDef};
-use crate::animal::{Animal, Forager};
+use crate::animal::crab_net::Opt;
+use crate::animal::{Animal, Forager, Layer3};
 use crate::fields::Field;
 use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
 use crate::world::World;
@@ -28,6 +29,66 @@ pub fn growth_limit(def: &AnimalDef, f: &Forager) -> f64 {
 /// Whether `a` of the species `def` is grown.
 pub(crate) fn is_adult(def: &AnimalDef, a: &Animal) -> bool {
     a.stage as usize + 1 == def.stages.len()
+}
+
+/// The way from the crab `f` to the nearest receptive female within `mate_scent_fine`, fine
+/// cells, and her layer; only for a grown male whose shell is hard.
+pub(crate) fn mate_near(w: &World, def: &AnimalDef, f: &Forager) -> Option<(f32, f32, Layer3)> {
+    let (cd, c) = (def.crab.as_ref()?, f.crab.as_ref()?);
+    if f.a.female || !is_adult(def, &f.a) || c.soft_s > 0.0 {
+        return None;
+    }
+    nearest_receptive(&w.animals.foragers, f, cd.mate_scent_fine).map(|k| {
+        let her = &w.animals.foragers[k].a;
+        (her.x - f.a.x, her.y - f.a.y, her.layer)
+    })
+}
+
+/// The nearest receptive female of the species of `f` within `reach` fine cells, in any layer,
+/// ties to the first.
+fn nearest_receptive(all: &[Forager], f: &Forager, reach: f32) -> Option<usize> {
+    let far = |a: &Animal| (a.x - f.a.x).powi(2) + (a.y - f.a.y).powi(2);
+    all.iter()
+        .enumerate()
+        .filter(|(_, o)| o.a.species == f.a.species && o.crab.as_ref().is_some_and(|c| c.receptive))
+        .map(|(k, o)| (far(&o.a), k))
+        .filter(|(d2, _)| *d2 <= reach * reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, k)| k)
+}
+
+/// A male so near to a receptive female mates with her, fine cells (author's call).
+const MATES_WITHIN: f32 = 2.0;
+
+/// The crabs' matings of a step, in forager order, after all have moved: a grown male that seeks
+/// a mate and has come to a receptive female in his layer, hidden or not, mates with her. She
+/// keeps his genome with the sperm for `broods_per_mating` broods in place of any she had, and
+/// is receptive no more, so no other mates with her. Both are rewarded by their own `w_mate`,
+/// and his choice is done.
+pub(crate) fn crabs_mate(w: &World, foragers: &mut [Forager]) {
+    for k in 0..foragers.len() {
+        let him = &foragers[k];
+        let Some(def) = w.animals.defs.get(him.a.species as usize) else { continue };
+        let seeks = |f: &Forager| f.crab.as_ref().is_some_and(|c| c.opt == Opt::Mate && !c.done && c.soft_s <= 0.0);
+        if him.a.female || !is_adult(def, &him.a) || !seeks(him) {
+            continue;
+        }
+        let Some(j) = nearest_receptive(foragers, him, MATES_WITHIN).filter(|&j| foragers[j].a.layer == him.a.layer) else { continue };
+        let genome = him.crab.as_ref().map(|c| Box::new(c.genome.clone()));
+        if let Some(c) = foragers[j].crab.as_deref_mut() {
+            (c.sperm, c.broods_left, c.receptive) = (genome, def.body.broods_per_mating, false);
+        }
+        for i in [j, k] {
+            if let Some(c) = foragers[i].crab.as_deref_mut() {
+                let worth = c.genome.learn.w_mate;
+                c.mind.reward += worth;
+                c.reward_today += f64::from(worth);
+            }
+        }
+        if let Some(c) = foragers[k].crab.as_deref_mut() {
+            c.done = true;
+        }
+    }
 }
 
 impl World {
@@ -223,5 +284,117 @@ mod tests {
         assert_eq!(after(true, 1, 60.0), (true, false), "hard again");
         assert_eq!(after(false, 1, 600.0), (false, false));
         assert_eq!(after(true, 0, 600.0), (false, false));
+    }
+
+    /// A small world with a receptive female in a shelter and `males` grown males about ten fine
+    /// cells from her in her layer, set to look for a mate.
+    fn courting(males: usize) -> World {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        let sites = crate::animal::crab::shelters(&w);
+        let at = |s: &(Layer3, bool, u16, u16)| (f32::from(s.2) + 0.5, f32::from(s.3) + 0.5);
+        let far = |a: &(Layer3, bool, u16, u16), b: &(Layer3, bool, u16, u16)| {
+            let ((x, y), (u, v)) = (at(a), at(b));
+            (a.0, a.1) == (b.0, b.1) && (8.0..=12.0).contains(&((x - u).powi(2) + (y - v).powi(2)).sqrt())
+        };
+        let (her, him) = sites
+            .iter()
+            .filter(|s| s.0 == Layer3::Rock && !s.1)
+            .find_map(|a| sites.iter().find(|b| far(a, b)).map(|b| (*a, *b)))
+            .expect("two shelters ten cells apart");
+        for k in 0..=males {
+            settle_crab(&mut w);
+            let f = &mut w.animals.foragers[k];
+            let site = if k == 0 { &her } else { &him };
+            (f.a.x, f.a.y, f.a.layer) = (at(site).0, at(site).1, site.0);
+            f.a.female = k == 0;
+            let c = f.crab.as_mut().unwrap();
+            if k == 0 {
+                (c.receptive, c.soft_s) = (true, DAY);
+            } else {
+                c.opt = Opt::Mate;
+                c.genome.learn.w_mate = 2.0 + k as f32;
+            }
+        }
+        w
+    }
+
+    /// The mate sense of the second crab, `far` fine cells from the first.
+    fn smells(w: &World, far: f32) -> f32 {
+        let mut f = w.animals.foragers[1].clone();
+        f.a.x = w.animals.foragers[0].a.x + far;
+        f.a.y = w.animals.foragers[0].a.y;
+        crate::animal::crab::sense_crab(w, &w.build_cache(), &w.animals.defs[5], &f)[crate::animal::crab::CIN_MATE]
+    }
+
+    #[test]
+    fn a_male_smells_a_receptive_female() {
+        let w = courting(1);
+        assert!((smells(&w, 50.0) - 0.5).abs() < 1e-5 && (smells(&w, 5.0) - 0.95).abs() < 1e-5);
+        assert_eq!(smells(&w, 101.0), 0.0, "too far");
+        type Edit<'a> = &'a dyn Fn(&mut Vec<Forager>);
+        let edits: [(&str, Edit); 4] = [
+            ("a female smells none", &|f| f[1].a.female = true),
+            ("a young one", &|f| f[1].a.stage = 0),
+            ("a soft one", &|f| f[1].crab.as_mut().unwrap().soft_s = 60.0),
+            ("she is not receptive", &|f| f[0].crab.as_mut().unwrap().receptive = false),
+        ];
+        for (what, edit) in edits {
+            let mut w = w.clone();
+            edit(&mut w.animals.foragers);
+            assert_eq!(smells(&w, 50.0), 0.0, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_male_goes_to_her_and_mates() {
+        let mut w = courting(1);
+        let mated = (0..60).find(|_| {
+            w.step();
+            w.animals.foragers[0].crab.as_ref().unwrap().sperm.is_some()
+        });
+        assert!(mated.is_some(), "{:?} {:?}", w.animals.foragers[0].a, w.animals.foragers[1].a);
+        let (her, him) = (w.animals.foragers[0].crab.clone().unwrap(), w.animals.foragers[1].crab.clone().unwrap());
+        assert_eq!(her.sperm, Some(Box::new(him.genome.clone())));
+        assert_eq!((her.broods_left, her.receptive, him.done), (2, false, true));
+        // two days of upkeep for her, three for him, less a few minutes' living
+        assert!((her.reward_today - 2.0).abs() < 0.05 && (him.reward_today - 3.0).abs() < 0.05, "{} {}", her.reward_today, him.reward_today);
+        w.step();
+        assert!(w.animals.foragers[1].crab.as_ref().unwrap().reward_today <= 3.0, "rewarded once");
+        w.animals.check().unwrap();
+    }
+
+    #[test]
+    fn a_male_doing_something_else_does_not_mate() {
+        let beside = |edit: &dyn Fn(&mut Forager)| {
+            let mut w = courting(1);
+            let mut all = std::mem::take(&mut w.animals.foragers);
+            (all[1].a.x, all[1].a.y) = (all[0].a.x + 1.0, all[0].a.y);
+            edit(&mut all[1]);
+            crabs_mate(&w, &mut all);
+            all[0].crab.as_ref().unwrap().sperm.is_some()
+        };
+        assert!(beside(&|_| {}));
+        assert!(!beside(&|f| f.crab.as_mut().unwrap().opt = Opt::Graze));
+        assert!(!beside(&|f| f.crab.as_mut().unwrap().done = true));
+        assert!(!beside(&|f| f.a.female = true));
+        assert!(!beside(&|f| f.a.layer = Layer3::Front), "she is in the other layer");
+        assert!(!beside(&|f| f.a.x += 3.0), "not there yet");
+    }
+
+    #[test]
+    fn two_males_one_mating() {
+        let mut w = courting(2);
+        let mut all = std::mem::take(&mut w.animals.foragers);
+        for k in [1, 2] {
+            // the second is nearer: the first in order mates all the same
+            (all[k].a.x, all[k].a.y) = (all[0].a.x + 2.0 - k as f32 * 0.5, all[0].a.y);
+        }
+        crabs_mate(&w, &mut all);
+        let c = |k: usize| all[k].crab.as_ref().unwrap();
+        assert_eq!(c(0).sperm.as_ref().unwrap().learn.w_mate, 3.0);
+        assert_eq!((c(0).reward_today, c(1).reward_today, c(2).reward_today), (2.0, 3.0, 0.0));
+        assert_eq!((c(1).done, c(2).done), (true, false));
     }
 }
