@@ -702,3 +702,24 @@ coral was in this tank. The books closed (drift 2.5e-13). All six lived. This is
 check, and says nothing about whether learning helps.
 
 Normal suites after the review's fixes: all passed, 168 s.
+
+## Patch 5b: the first network, refitted with mates (2026-12-24)
+
+`reef seed-crab` with its defaults, as in 5a. New in the recording: every second crab is a
+female, every second female moults at a drawn time within the watch, and one in five varied
+samples of a grown crab has a mate near. The gate is the same, and this was the first fit.
+
+| samples | agree with the written behaviour | gate |
+|---|---|---|
+| all 3,840 | **93.1 %** | 90 % |
+| hard ones, 1,146 (now also: a mate near) | **87.1 %** | 80 % |
+| within an hour of the lamp going on, 321 | 83.5 % | none |
+| within an hour of the lamp going off, 318 | 88.7 % | none |
+| prey near, 86 | 90.7 % | none |
+| coral near, 535 | 84.5 % | none |
+| mate near, 5 | 80.0 % (4 of 5) | none |
+
+Overall and on the hard ones it agrees somewhat less than 5a's network (94.9 % and 90.2 %).
+Five samples with a mate near are too few to judge mating by. The unit test
+`the_shipped_network_seeks_a_mate` covers nine more made-up night situations; 5a's network failed
+it and this one passes.

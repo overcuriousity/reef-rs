@@ -8,7 +8,8 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-/// Buys `CRABS` (2) crabs for the tank `WORLD`, spread along the rock, and writes it to `OUT`.
+/// Buys `CRABS` (2) crabs for the tank `WORLD`, spread along the rock, and writes it to `OUT`;
+/// with `BROOD` so many larvae of the first crab's are about to settle, and 1,300 drift.
 #[test]
 #[ignore = "a tool: writes a tank with crabs"]
 fn add_crabs() {
@@ -26,8 +27,27 @@ fn add_crabs() {
         let buy = Command::AddAnimal { species: "crab".into(), brain: BrainChoice::Naive, layer: Layer3::Rock, glass: false, x, y };
         w.apply(buy).expect("a crab can stand on the rock's top");
     }
+    let brood: f64 = env("BROOD").map_or(0.0, |v| v.parse().expect("BROOD is a number"));
+    if brood > 0.0 {
+        let first = w.animals.foragers.iter().find(|f| f.crab.is_some()).expect("a crab").clone();
+        let genome = first.crab.expect("a crab").genome;
+        for (larvae, settled, c_each, days) in [(0.0, brood, 1.3e-6, 15.0), (1300.0, 0.0, 2.5e-7, 1.0)] {
+            w.animals.water.cohorts.push(reef_core::animal::Cohort {
+                species: first.a.species,
+                mother: first.a.id,
+                dials: first.a.dials,
+                signature: first.a.signature,
+                eggs: 0.0,
+                larvae,
+                c_each,
+                age_s: days * 86_400.0,
+                settled,
+                parents: Some(Box::new((genome.clone(), genome.clone()))),
+            });
+        }
+    }
     reef_core::save(&w, std::path::Path::new(&out)).expect("written");
-    println!("{n} crabs in {out}");
+    println!("{n} crabs and a brood of {brood} in {out}");
 }
 
 /// Runs the tank `WORLD` for `DAYS` (1) and prints, per tank hour, the share of its crabs'
