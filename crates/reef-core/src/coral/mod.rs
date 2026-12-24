@@ -453,6 +453,13 @@ pub struct CoralSpeciesDay {
 }
 
 impl Corals {
+    /// Gives each species the program's scent for its name: a tank's file does not hold it.
+    pub fn refresh_scents(&mut self) {
+        for sp in &mut self.species {
+            sp.scent = species::built_in_scent(&sp.name);
+        }
+    }
+
     /// Mutable entry for species `species` in `today_by_species`.
     pub fn species_today_mut(&mut self, species: u16) -> &mut CoralSpeciesDay {
         let i = usize::from(species);

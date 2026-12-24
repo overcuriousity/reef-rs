@@ -10,6 +10,7 @@ latin = "Pocillopora damicornis"
 origin = "Indo-Pacific reefs; common in aquarium culture"
 plan = "StonyBranching"
 rule = "Pocillopora"
+scent = { value = [0.8, -0.2, 0.3], unit = "-", source = "author's call, 2026-12-24 (a species' fixed scent, as the animals'; the crab tells corals apart by it)" }
 
 [[dial]]
 name = "ext_lit"

@@ -2363,6 +2363,7 @@ impl World {
         for sp in &mut world.corals.species {
             sp.sheet = crate::coral::sheet::built_in(&sp.name).unwrap_or_default();
         }
+        world.corals.refresh_scents();
         world.animals.defs = crate::animal::species::built_in_animals();
         let surface_par = world.params.equipment.surface_par;
         world.equip.gain_warm_channel(surface_par);

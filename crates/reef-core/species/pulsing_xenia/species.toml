@@ -10,6 +10,7 @@ latin = "Xenia sp."
 origin = "Red Sea and Indo-Pacific reefs; common in aquarium culture"
 plan = "SoftStalked"
 rule = "Xenia"
+scent = { value = [-0.6, 0.7, 0.1], unit = "-", source = "author's call, 2026-12-24 (a species' fixed scent, as the animals'; the crab tells corals apart by it)" }
 
 [[dial]]
 name = "ext_lit"

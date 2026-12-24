@@ -459,6 +459,7 @@ impl SpeciesDef {
             anemone: None,
             stock: self.stock,
             sheet: Default::default(),
+            scent: Default::default(),
         }
     }
 

@@ -3344,3 +3344,25 @@ orientation (`anemone::depth_m`), so `depth_min_m` is a lower bound that does no
 ## 2026-12-19: only adult Aiptasia tear (stage 3, patch 4)
 
 - The owner decided that only adult polyps tear pieces off their foot; pieces and young polyps never tear, because Bedgood et al. 2020's 1.63 lacerates a week were measured on adults, and so that pieces do not split into ever smaller pieces. No number changes.
+
+## 2026-12-24: the crab (stage 3, patch 5a)
+
+New species file `crates/reef-core/animals/crab/species.toml` (*Chlorodiella nigra*, design
+`2026-12-19-stage3-patch5-crab-design.md`, sources `docs/tasks/2026-12-19-crab-sources.md`),
+frozen before any simulation with a crab was run.
+
+- **From sources (some only an abstract or a search snippet; the note says which):** `resp_25`
+  and `q10` (*Pachygrapsus*), `o2_min`, `tan_tol`, `no2_tol`, `temp_max`, `lifespan_days`, both
+  stages, `brood_size`, `brood_days`, the wet, dry and ash shares behind `c_adult`.
+- **Assumptions:** the 45 % carbon of organic matter, `reserve_max`, `assim`, `clearance`,
+  `graze_rate`, `speed_crawl`, `stress_floor`, `temp_min`, `starve_days`, `anoxia_hours`,
+  `harm_per_day`, `heal_per_day`, `shell_mol_per_c`, `female_share`, `stocking_l_per_head`,
+  `active_resp_mult`.
+- **Author's calls:** the 12 mm width, the four prey species (trochus only while young), the food
+  weights, `feed_share`, `brood_reserve`, `option_max_s` 600 s, `strike_reach_fine` 4,
+  `strike_per_s` 0.05, `pool_take_per_day` 2, `crack_per_s` 0.005, `nip_c` 3.4e-6 mol C,
+  `bite_delay_s` 10 to 30 s (span of the framework design), and the learning numbers of
+  `[crab.seed]`: `lr_policy` 0.01, `lr_value` 0.05, `discount_per_day` 0.37, `trace_decay` 0.9,
+  `temperature` 1, `w_harm` 5, `w_stress` 1, `w_mate` 2.
+- **New `scent`** (three numbers) in each coral species' file, author's calls: only the crab
+  reads it, to tell corals apart. No coral's behaviour changes.

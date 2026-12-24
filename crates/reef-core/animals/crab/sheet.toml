@@ -1,0 +1,24 @@
+# The sheet of the crab: what a keeper reads about it.
+#
+# Every care statement says what the crab does in this simulation, and names what the behaviour
+# rests on, with the date it was read (docs/tasks/2026-12-19-crab-sources.md).
+
+summary = "A small rubble crab, about twelve millimetres across. By day it hides in the crevices of the rock; at night it comes out to graze, to hunt small animals and now and then to nip a coral. It learns: what a crab does changes with what paid off in its own tank."
+
+origin = "Coral rubble of the Indo-Pacific and the Red Sea. It usually arrives unseen in live rock; most keepers treat such crabs as unwanted hitchhikers and take them out."
+
+[[care]]
+text = "It eats films of algae, detritus, copepods, amphipods, bristle worms and young snails. Grown snails are too large for it."
+source = "Zhang et al. 2025, Toxins 17:228 (read 2026-12-19), for xanthid crabs in general; the prey named here is an assumption"
+
+[[care]]
+text = "It nips at coral polyps. A coral that draws in when touched loses little."
+source = "Keepers' reports on hitchhiker crabs (search snippets, 2026-12-19)"
+
+[[care]]
+text = "It hides by day and is seen mostly at night."
+source = "Keepers' reports on hitchhiker crabs (search snippets, 2026-12-19)"
+
+[[care]]
+text = "It lives for one to two years and suffers from low oxygen, ammonia and nitrite."
+source = "Vogt 2019, Nauplius 27:e2019011; Vaquer-Sunyer & Duarte 2008, PNAS 105:15452 (read 2026-12-19)"

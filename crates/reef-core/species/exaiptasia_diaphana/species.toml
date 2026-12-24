@@ -16,6 +16,7 @@ latin = "Exaiptasia diaphana"
 origin = "Warm shallow seas and mangroves; comes into aquaria as a hitchhiker on live rock and coral specimens"
 plan = "Anemone"
 rule = "Anemone"
+scent = { value = [-0.5, -0.6, 0.5], unit = "-", source = "author's call, 2026-12-24 (a species' fixed scent, as the animals'; the crab tells corals apart by it)" }
 
 [body]
 host_c_m2 = { value = 0.3, unit = "mol C per m2 tissue", source = "owner's decision 2026-12-18 (keep the derived thin tissue). Assumption with a derivation: an anemone's body wall and tentacles are thin, about 100 um of tissue at 10 % dry mass and 40 % carbon (assumption, not measured): 1e-4 m × 1e6 g/m3 × 0.1 × 0.4 = 4 g C = 0.33 mol C per m2. Checked against the whole animal: the adult then holds about 19 mg dry (section 3), and a lacerate's 0.106 mg dry (CL85, read 2026-12-18) is about one fine cell of tissue" }
