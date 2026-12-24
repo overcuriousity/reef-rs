@@ -199,9 +199,21 @@ const ANIMAL_VALID_RGB = [
   [214, 210, 198],
 ];
 
+// The same for a crab's (crab.js indices 1..7).
+export const CRAB_GHOST_RGB = [
+  null,
+  [176, 126, 74],
+  [96, 68, 48],
+  [148, 108, 72],
+  [54, 44, 40],
+  [226, 222, 208],
+  [226, 130, 52],
+  [232, 220, 192],
+];
+
 // Translucent ghost image of an animal sprite (`{ w, h, px, ax, ay }`) anchored at picture art
-// pixel (`px`, `py`): warm tinted when `valid`, grey when `!valid`.
-export function animalGhostImage(sprite, px, py, valid = true) {
+// pixel (`px`, `py`): in `tints` (by default the trochus's) when `valid`, grey when `!valid`.
+export function animalGhostImage(sprite, px, py, valid = true, tints = ANIMAL_VALID_RGB) {
   if (!sprite || !(sprite.w > 0 && sprite.h > 0)) return null;
   const { w, h, ax, ay } = sprite;
   const alpha = Math.round(255 * GHOST_ALPHA);
@@ -209,7 +221,7 @@ export function animalGhostImage(sprite, px, py, valid = true) {
   for (let i = 0; i < w * h; i++) {
     const p = sprite.px[i];
     if (p === 0) continue;
-    const base = ANIMAL_VALID_RGB[p] || OTHER_RGB;
+    const base = tints[p] || OTHER_RGB;
     const o = 4 * i;
     if (valid) {
       rgba[o] = base[0];

@@ -79,17 +79,22 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
   return [p.px, p.py, p.depth];
 }
 
+// Whether animal `i` is a crab out of sight in its shelter.
+const concealed = (animals, i) => animals.crab?.get(animals.id[i])?.hidden === true;
+
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
 // first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
 // (`{ px, py, depth }`), so a click picks an animal where it is seen, not where the last
 // picture put it. When `spriteOf(i)` returns a sprite (`{ w, h, px, ax, ay }`), clicks hit any
-// non-transparent pixel of that sprite (with PICK_PX margin), rather than only its anchor.
-export function animalAt(animals, placeAt, px, py, spriteOf = null) {
+// non-transparent pixel of that sprite (with PICK_PX margin), rather than only its anchor. A crab
+// hidden in its shelter is passed over unless `showHidden`.
+export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden = false) {
   if (!animals) return -1;
   let best = -1;
   let bestKey = Infinity;
   const maxD2 = PICK_PX * PICK_PX;
   for (let i = 0; i < animals.n; i++) {
+    if (!showHidden && concealed(animals, i)) continue;
     const p = placeAt(i);
     const sp = spriteOf ? spriteOf(i) : null;
     const sprite = sp && sp.sprite ? sp.sprite : sp;
@@ -142,8 +147,9 @@ export function animalAt(animals, placeAt, px, py, spriteOf = null) {
 // is drawn as that sprite (`{ w, h, px, ax, ay }`, palette indices, 0 clear) with its anchor
 // at its place, each index in `colours[index]`.
 // A one-pixel animal is mixed into what lies beneath at `alphaOf(i)` (0 to 1; 1 when not
-// given): a copepod is drawn at COPEPOD_ALPHA.
-export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null, alphaOf = null) {
+// given): a copepod is drawn at COPEPOD_ALPHA. A crab hidden in its shelter is left out unless
+// `showHidden`.
+export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null, alphaOf = null, showHidden = false) {
   if (!animals) return;
   const tankH = Math.floor(pixels.length / 4 / tankW);
   const at = placeAt ?? ((i) => {
@@ -151,6 +157,7 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
     return { px, py, depth };
   });
   for (let i = 0; i < animals.n; i++) {
+    if (!showHidden && concealed(animals, i)) continue;
     const p = at(i);
     const d = p.depth;
     const nearer = animals.layer[i] === GLASS || d < FRONT_TO;

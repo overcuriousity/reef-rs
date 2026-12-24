@@ -6,10 +6,11 @@
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
-import { animalGhostImage, ghostShape } from "./ghost.js";
+import { CRAB_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
 import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
 import { fitRows, sheetRows } from "./sheets.js";
+import { crabSprite } from "./crab.js";
 import { trochusSprite } from "./trochus.js";
 
 const MARK = { true: "met now", false: "not met now", null: "not known" };
@@ -661,8 +662,9 @@ export class Shop {
       }
       const valid = animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
       const viewKind = place.layer === "glass" ? "foot" : "side";
-      const sprite = trochusSprite(viewKind, 0);
-      const img = animalGhostImage(sprite, place.art.x, place.art.y, valid);
+      const crab = d.card.species === "crab";
+      const sprite = crab ? crabSprite({}) : trochusSprite(viewKind, 0);
+      const img = animalGhostImage(sprite, place.art.x, place.art.y, valid, crab ? CRAB_GHOST_RGB : undefined);
       d.drawn = `${place.layer}:${Math.round(place.art.x)}:${Math.round(place.art.y)}:${valid}`;
       if (tank) tank.ghost(img, "__raw__");
       this.label.textContent = valid ? LAYER_NAME[place.layer] : "no surface nearby";

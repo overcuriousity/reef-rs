@@ -229,6 +229,7 @@ const layers = new Layers(document.getElementById("layers"), api, {
   // with a layer shown the view stands still: what is read stays in place
   onChange: () => {
     view.driftHeld = layers.name !== null;
+    tank.hiddenShown = layers.name === "animals";
     view.draw();
   },
 });
