@@ -3896,6 +3896,7 @@ impl World {
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let taste = crate::animal::crab::with_own_taste(def, f);
+        let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
         let mut ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {

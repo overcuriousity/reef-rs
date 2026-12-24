@@ -825,6 +825,7 @@ mod tests {
         let caught = |size: f64, far: f32, prey_c: f64| {
             let (mut w, x, y) = sure_hunter();
             w.animals.foragers[0].a.c *= size;
+            w.animals.foragers[0].a.reserve *= size; // as hungry as the grown one
             let mut a = crate::animal::tests::animal(900, x + far, y);
             a.c = prey_c;
             w.animals.list.push(a);

@@ -3417,3 +3417,7 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   are expected to settle within 30 days with the change. Nothing else is tuned.
 - **The crab in the corals' hatchery** (author's call): one grown male in the shelter nearest the frag,
   put back before every step to half its fullest reserve and to no harm.
+- **`APPETITE_FROM` 0.8 of the fullest reserve** (author's call, plan 5d, 2026-12-24): above it all
+  a crab eats (strikes, pools at its shelter, bites, grazing) falls evenly, to nothing when full.
+  Before, a full crab went on catching and gave off what it could not hold (`docs/gates-stage3.md`).
+  No satiation curve of a xanthid was looked for.
