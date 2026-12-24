@@ -1,5 +1,5 @@
 //! The side world a starter network is tried in: the smallest tank with one frag, stepped
-//! with the corals alone in held water, and disturbed a few times a day.
+//! with the corals alone in held water, and one crab beside it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -9,13 +9,8 @@ use reef_core::coral::place::{NoonLight, check_place};
 use reef_core::equipment::Equipment;
 use reef_core::fields::{Field, N_FIELDS};
 use reef_core::net::Net;
-use reef_core::rng::hash64;
 use reef_core::world::HeldWater;
 use reef_core::{Command, Params, World, WorldConfig};
-
-/// A disturbance reaches the patches within this many fine cells of the frag's place.
-pub const DISTURB_RADIUS: u8 = 6;
-const SALT_DISTURB: u64 = 0x4A7C_0001;
 
 /// The lamp counts as lit above this PAR at the surface (moonlight stays below it).
 pub const LIT_ABOVE: f64 = 10.0;
@@ -171,7 +166,8 @@ pub struct Settings {
     pub keep: usize,
     /// Networks of the last generation that become the stock.
     pub stock: usize,
-    pub disturb_per_day: u32,
+    /// Whether a crab lives beside the frag (`World::add_hatchery_crab`), kept fed and well.
+    pub crab: bool,
     pub water: HeldWater,
     /// The food's course over the tank's day; without one the held water's particles and
     /// drifting cells are there at all hours.
@@ -185,7 +181,7 @@ pub struct Settings {
 
 impl Settings {
     /// Settings with the hatchery's defaults: a quarter of the population is kept (at least
-    /// one), the stock is the best 16 (at most the population), three disturbances a day.
+    /// one), the stock is the best 16 (at most the population), a crab beside the frag.
     pub fn new(
         species: String,
         generations: u32,
@@ -205,7 +201,7 @@ impl Settings {
             threads,
             keep: (population / 4).max(1),
             stock: population.min(16),
-            disturb_per_day: 3,
+            crab: true,
             water,
             course: None,
             resume: None,
@@ -228,8 +224,7 @@ pub fn side_world(seed: u64, water: &HeldWater) -> World {
 /// As `side_world`, with the parameters and the lamp (its channels, caps, schedule and
 /// moonlight) of `tank` if one is given; the lamp's channels are then scaled together so
 /// that the frag's place (`site_for`) gets the noon light of the tank's place (light is
-/// linear in the lamp's output; the spectrum is the tank's). In either, a touch takes no tissue
-/// (`coral.disturb_loss` is 0), and the corals meet the open water without plumes.
+/// linear in the lamp's output; the spectrum is the tank's). In either the corals meet the open water without plumes.
 pub fn side_world_of(seed: u64, water: &HeldWater, tank: Option<&Tank>) -> World {
     side_world_built(seed, water, tank, false)
 }
@@ -243,11 +238,8 @@ pub fn side_world_with_copepods(seed: u64, water: &HeldWater) -> World {
 fn side_world_built(seed: u64, water: &HeldWater, tank: Option<&Tank>, copepods: bool) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut params = tank.map_or_else(Params::default_params, |t| t.params.clone());
-    // No tissue is lost to a touch in the hatchery (spec section 8, decided 2026-12-06):
-    // nothing in the tank nips before stage 3 brings animals that do. The touch is still felt.
-    params.coral.disturb_loss = 0.0;
-    // The corals' side worlds hold no animals until the corals' re-hatch with the cast (stage
-    // 3's last patch): their rock brings no copepods and no young trochus.
+    // The corals' side worlds hold no animals of their own: their rock brings no copepods, no
+    // young trochus and no pair of crabs. The one crab beside the frag comes with it (`run_frag`).
     if !copepods {
         params.animal.copepods_per_l_rock = 0.0;
     }
@@ -495,19 +487,6 @@ pub fn held_water_of(world: &World, log: Option<&Path>) -> Result<HeldWater, Str
     Ok(held)
 }
 
-/// The steps of day `day` at which the frag is disturbed, sorted: `per_day` of them, by
-/// hash of (seed, day), never the same step twice.
-pub fn disturbances(seed: u64, day: u32, per_day: u32) -> Vec<u64> {
-    let wanted = (per_day as u64).min(STEPS_PER_DAY) as usize;
-    let mut steps = BTreeSet::new();
-    let mut k = 0;
-    while steps.len() < wanted {
-        steps.insert(hash64(seed ^ SALT_DISTURB, day as u64, k, 0) % STEPS_PER_DAY);
-        k += 1;
-    }
-    steps.into_iter().collect()
-}
-
 /// Sets a frag of `species` (its first colour form) with `net` on the first fine cell of
 /// the rock layer, row by row from the top, that takes one. Returns the colony's id and
 /// the place.
@@ -556,24 +535,22 @@ pub fn score(world: &World, skeleton_at_start: f64) -> (f64, f64) {
     (alive().map(|c| c.tissue_c() + c.reserve_c).sum::<f64>() + gained, gained)
 }
 
-/// Runs `steps` with the corals alone in the held water, the frag at `site` disturbed at the
-/// day's disturbances, and returns the score of all that lives in the side world then (the
+/// Runs `steps` with the corals in the held water and, with `s.crab`, one crab in the shelter
+/// nearest the frag at `site`, put back to its first reserve and to no harm before every step (the
+/// side world's films do not regrow, and a starved crab would stop nipping); returns the score of all that lives in the side world then (the
 /// frag, and whatever it bred; `score`), the skeleton it laid down, and what the living did
 /// over the last day of the run (`Behaviour`, read every minute).
 pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Settings) -> Lived {
     let skeleton_at_start: f64 = world.corals.colonies.iter().filter(|c| c.alive).map(|c| c.skeleton_mol).sum();
-    let mut today: (u64, Vec<u64>) = (u64::MAX, Vec::new());
+    if s.crab && world.animals.foragers.is_empty() {
+        world.add_hatchery_crab(site);
+    }
     // sums of extension and pulsing and the count of patches read: lit, dark
     let mut read = [[0.0f64; 3]; 2];
     for done in 0..steps {
-        let (day, of_day) = (world.step / STEPS_PER_DAY, world.step % STEPS_PER_DAY);
-        if today.0 != day {
-            today = (day, disturbances(s.seed, day as u32, s.disturb_per_day));
-        }
-        if today.1.binary_search(&of_day).is_ok() {
-            let touch = Command::Disturb { layer: Layer::Rock, x: site.0, y: site.1, radius_cells: DISTURB_RADIUS };
-            world.apply(touch).expect("a disturbance within the tank is a valid command");
-            // the commands are not kept: a run of days would collect thousands
+        if s.crab {
+            world.keep_hatchery_crab();
+            // its bites are not kept: a run of days would collect thousands
             world.drain_events();
         }
         match &s.course {
@@ -602,8 +579,8 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
     Lived { score, skeleton_gained, did }
 }
 
-/// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals alone
-/// and the day's disturbances (radius 6 fine cells, at the frag), and returns its score, the
+/// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals
+/// and the crab beside it, and returns its score, the
 /// skeleton it laid down and what it did (`run_frag`); a score of 0 if it died or could not stand.
 pub fn evaluate(base: &World, species: usize, net: &Net, steps: u64, s: &Settings, at: (usize, usize)) -> Lived {
     evaluate_behaviour(base, species, &reef_core::coral::controller::CoralBehaviour::Network(net.clone()), steps, s, at)
@@ -657,7 +634,7 @@ pub(crate) mod tests {
             threads: 1,
             keep: 1,
             stock: 2,
-            disturb_per_day: 3,
+            crab: true,
             water: w.held_water(),
             course: None,
             resume: None,
@@ -688,7 +665,6 @@ pub(crate) mod tests {
         let pom = |w: &World| w.pore.f[reef_core::fields::Field::PomC as usize].iter().sum::<f64>();
         let mut bare = reef_core::Params::default_params();
         bare.animal.copepods_per_l_rock = 0.0;
-        bare.coral.disturb_loss = 0.0;
         let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
         let made = World::create(cfg, bare, 0).unwrap();
         assert!(pom(&side) > pom(&made), "nothing was taken out for the snail");
@@ -696,22 +672,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_side_world_conserves_with_a_frag() {
-        let (mut w, mut s) = base();
-        // by day, with a disturbance among the steps
+        let (mut w, s) = base();
+        // by day, with the crab beside it
         w.shift_clock(12 * 3600);
-        s.disturb_per_day = 2000;
         let (id, site) = place(&mut w, 0, &naive_net()).unwrap();
         let start = w.inventory();
         let score = run_frag(&mut w, site, 200, &s).score;
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         let c = w.corals.colonies.iter().find(|c| c.id == id).unwrap();
         assert!(c.alive && score > 0.0);
-        assert!(c.cells.iter().any(|k| k.touch > 0.0), "it was disturbed");
-        // a touch is felt and takes no tissue in the hatchery
-        assert_eq!(w.params.coral.disturb_loss, 0.0);
-        let before = w.corals.colonies[0].tissue_c();
-        w.apply(Command::Disturb { layer: Layer::Rock, x: site.0, y: site.1, radius_cells: DISTURB_RADIUS }).unwrap();
-        assert_eq!(w.corals.colonies[0].tissue_c(), before);
         w.check_shape().unwrap();
         w.check_finite().unwrap();
     }
@@ -924,20 +893,74 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A side world with a frag and its crab, the frag's id and place, and the settings.
+    fn with_crab() -> (World, u32, (usize, usize), Settings) {
+        let (mut w, s) = base();
+        let (id, site) = place(&mut w, 0, &naive_net()).unwrap();
+        run_frag(&mut w, site, 1, &s);
+        (w, id, site, s)
+    }
+
     #[test]
-    fn the_disturbances_repeat_and_differ_by_day() {
-        let a = disturbances(7, 2, 3);
-        assert_eq!(a, disturbances(7, 2, 3));
-        assert_eq!(a.len(), 3);
-        assert!(a.windows(2).all(|w| w[0] < w[1]), "sorted, none twice: {a:?}");
-        assert!(a.iter().all(|s| *s < STEPS_PER_DAY));
-        assert_ne!(a, disturbances(7, 3, 3), "another day");
-        assert_ne!(a, disturbances(8, 2, 3), "another seed");
-        assert!(disturbances(7, 2, 0).is_empty());
-        // more than a day has steps: every step once
-        let all = disturbances(7, 2, 20_000);
-        assert_eq!(all.len() as u64, STEPS_PER_DAY);
-        assert!(all.windows(2).all(|w| w[0] < w[1]));
+    fn the_side_world_has_one_crab_near_the_frag() {
+        let (mut w, _, site, mut s) = with_crab();
+        assert_eq!((w.animals.foragers.len(), w.animals.list.len()), (1, 0));
+        let f = &w.animals.foragers[0];
+        let c = f.crab.as_ref().expect("a crab");
+        assert!(!f.a.female && c.learning && c.mind.now == c.genome.start, "a male with the starting network");
+        let far = |x: f32, y: f32| (x - site.0 as f32).hypot(y - site.1 as f32);
+        assert!(far(f.a.x, f.a.y) < 40.0, "{}", far(f.a.x, f.a.y));
+        run_frag(&mut w, site, 5, &s);
+        assert_eq!(w.animals.foragers.len(), 1, "a run taken on brings no second");
+        let (mut bare, _) = base();
+        s.crab = false;
+        let (_, site) = place(&mut bare, 0, &naive_net()).unwrap();
+        run_frag(&mut bare, site, 1, &s);
+        assert!(bare.animals.foragers.is_empty());
+    }
+
+    #[test]
+    fn its_nip_takes_tissue() {
+        use reef_core::animal::crab_net::Opt;
+        let (mut w, id, _, s) = with_crab();
+        let host = |w: &World| -> f64 {
+            w.corals.colonies.iter().find(|c| c.id == id).unwrap().cells.iter().map(|k| k.host_c).sum()
+        };
+        // beside the frag's first cell, set on nipping whatever its network says
+        let (x, y) = w.corals.colonies[0].cells.first().map(|k| (f32::from(k.x) + 0.5, f32::from(k.y) + 0.5)).unwrap();
+        let mut alone = w.clone();
+        alone.animals.foragers.clear();
+        for _ in 0..60 {
+            let f = &mut w.animals.foragers[0];
+            (f.a.x, f.a.y) = (x, y);
+            let c = f.crab.as_mut().unwrap();
+            (c.opt, c.opt_s, c.done, c.hidden) = (Opt::Nip, 0.0, false, false);
+            w.step_corals_only(&s.water);
+            alone.step_corals_only(&s.water);
+        }
+        assert!(host(&w) < host(&alone), "{} {}", host(&w), host(&alone));
+    }
+
+    #[test]
+    fn the_crab_does_not_starve() {
+        let (mut w, _, site, s) = with_crab();
+        let full = w.animals.foragers[0].a.reserve;
+        assert!(full > 0.0);
+        let f = &mut w.animals.foragers[0];
+        (f.a.reserve, f.a.harm) = (1e-3 * full, 0.9);
+        let start = w.inventory();
+        run_frag(&mut w, site, 6, &s);
+        let a = &w.animals.foragers[0].a;
+        assert!(a.reserve > 0.9 * full && a.harm < 0.1, "{} of {full}, harm {}", a.reserve, a.harm);
+        assert!(w.drift_since(start) < 1e-12, "what it is given is booked: {}", w.drift_since(start));
+    }
+
+    #[test]
+    fn the_same_seed_scores_the_same() {
+        let (w, s) = base();
+        let at = site_for(&w, 0, None).unwrap().at;
+        let once = || evaluate(&w, 0, &naive_net(), 60, &s, at);
+        assert_eq!(once(), once());
     }
 
     #[test]

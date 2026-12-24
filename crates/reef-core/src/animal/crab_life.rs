@@ -134,7 +134,55 @@ pub(crate) fn crabs_mate(w: &World, foragers: &mut [Forager]) {
     }
 }
 
+/// The reserve the hatchery's crab is kept at, mol C.
+fn hatchery_reserve(def: &AnimalDef, f: &Forager) -> f64 {
+    0.5 * def.body.reserve_max * f.a.c
+}
+
 impl World {
+    /// Puts one grown male crab with the starting network, nothing learned, into the shelter of
+    /// the rock layer (or its face) nearest the fine cell `at`, for the corals' hatchery; booked
+    /// as imported. False where there is no crab species or no shelter.
+    pub fn add_hatchery_crab(&mut self, at: (usize, usize)) -> bool {
+        let Some(sp) = self.animals.defs.iter().position(|d| d.crab.is_some()) else { return false };
+        let def = self.animals.defs[sp].clone();
+        let (sites, _, _) = self.pool_sites();
+        let far = |s: &crate::world::PoolSite| {
+            s.cells.first().map(|&(x, y)| (i64::from(x) - at.0 as i64).pow(2) + (i64::from(y) - at.1 as i64).pow(2))
+        };
+        let near = sites
+            .iter()
+            .filter(|s| (s.layer == Layer3::Rock || s.face) && crate::animal::crab::is_rock(self, s.slot))
+            .filter_map(|s| Some((far(s)?, s)))
+            .min_by_key(|(d2, s)| (*d2, s.slot));
+        let Some((_, site)) = near else { return false };
+        let mut f = Forager::of(&def, sp as u16, self.animals.next_id);
+        self.animals.next_id += 1;
+        f.a.female = false;
+        (f.a.layer, f.a.on_face, f.a.on_surface) = (site.layer, site.face, true);
+        (f.a.x, f.a.y) = (f32::from(site.cells[0].0) + 0.5, f32::from(site.cells[0].1) + 0.5);
+        f.a.reserve = hatchery_reserve(&def, &f);
+        f.a.age_s = def.stages.iter().rev().skip(1).map(|s| s.days).sum::<f64>() * 86_400.0;
+        if let Some(c) = &mut f.crab {
+            (c.home, c.hidden) = (Some(site.slot), true);
+        }
+        self.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+        self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
+        self.animals.foragers.push(f);
+        true
+    }
+
+    /// Puts the hatchery's crab (`add_hatchery_crab`) back to half its fullest reserve and to no
+    /// harm; what that gives or takes is booked as imported.
+    pub fn keep_hatchery_crab(&mut self) {
+        for f in self.animals.foragers.iter_mut().filter(|f| f.crab.is_some()) {
+            let Some(def) = self.animals.defs.get(f.a.species as usize) else { continue };
+            let to = hatchery_reserve(def, f);
+            self.ledger.imported.add(crate::inventory::biomass_elements().scaled(to - f.a.reserve));
+            (f.a.reserve, f.a.harm) = (to, 0.0);
+        }
+    }
+
     /// `dt_s` of the shell of the crab `f`, after its body step. A soft shell hardens evenly
     /// over the time it has left, towards its body's `shell_mol_per_c`, from the open water
     /// (`build_shell`). When the time since its last moult is up (`moult_due_s`) it moults:
