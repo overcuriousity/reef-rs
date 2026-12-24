@@ -494,11 +494,12 @@ impl World {
         w.seed_rock_trochus();
         let brings = w.corals.species.iter().find_map(|s| s.anemone.as_ref()).map_or(0.0, |an| an.rock_brings);
         w.seed_rock_polyps(brings as usize, false);
+        w.seed_rock_crabs();
         Ok(w)
     }
 
     /// A new tank as `create` makes it, but its live rock brings no forager
-    /// (`seed_rock_trochus`) and no polyp (`seed_rock_polyps`), and the dead material that would
+    /// (`seed_rock_trochus`, `seed_rock_crabs`) and no polyp (`seed_rock_polyps`), and the dead material that would
     /// have paid for a forager stays in the rock: for the corals' hatchery side worlds, which hold no animal until the corals'
     /// re-hatch with the cast.
     pub fn create_without_rock_foragers(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
@@ -509,7 +510,7 @@ impl World {
     }
 
     /// A new tank as `create` makes it, but its live rock brings no polyp
-    /// (`seed_rock_polyps`): the small worlds of the unit tests (`testutil::small_world` and the
+    /// (`seed_rock_polyps`) and no crab (`seed_rock_crabs`): the small worlds of the unit tests (`testutil::small_world` and the
     /// `reef` crate's), which look at one thing at a time, as their parameters bring no
     /// copepods (`testutil::no_copepods`). Not for a keeper's tank.
     pub fn create_without_rock_polyps(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
@@ -1577,6 +1578,68 @@ impl World {
             self.animals.next_id += 1;
             self.animals.foragers.push(f);
         }
+    }
+
+    /// The pair of crabs live rock always brings (owner, 2026-12-20): of the first crab species, one
+    /// grown female and one grown male, each hidden in its own shelter (`crab::is_rock`) drawn by
+    /// the seed (`SALT_ROCK_CRABS`), with half its greatest reserve, at the start of its adult
+    /// stage and at a drawn time of its moult cycle. Their bodies are taken from the pores' dead
+    /// material at the biomass ratios, from each slot in proportion to what it can give, at most
+    /// half of it; the rest and their shells are booked as imported, so that every tank gets its
+    /// pair and its books close. Puts both, or neither where fewer than two shelters or places for
+    /// foragers (`animal.max_foragers`) are free; returns whether they came.
+    pub(crate) fn seed_rock_crabs(&mut self) -> bool {
+        use crate::animal::{Forager, crab, crab_life};
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        let Some(sp) = self.animals.defs.iter().position(|d| d.crab.is_some()) else { return false };
+        let def = self.animals.defs[sp].clone();
+        let Some(cd) = &def.crab else { return false };
+        let held: Vec<u32> = self.animals.foragers.iter().filter_map(crab_life::shelter_of).collect();
+        let (all, _, _) = self.pool_sites();
+        let mut sites: Vec<_> =
+            all.into_iter().filter(|s| crab::is_rock(self, s.slot) && !s.cells.is_empty() && !held.contains(&s.slot)).collect();
+        if sites.len() < 2 || self.animals.foragers.len() + 2 > self.params.animal.max_foragers {
+            return false;
+        }
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_ROCK_CRABS, 0, 0);
+        let sigma = self.params.animal.scent_individual as f32;
+        let mut wanted = 0.0;
+        for female in [true, false] {
+            let site = sites.swap_remove((rng.next_u64() % sites.len() as u64) as usize);
+            let mut f = Forager::of(&def, sp as u16, self.animals.next_id);
+            self.animals.next_id += 1;
+            f.a.female = female;
+            (f.a.layer, f.a.on_face) = (site.layer, site.face);
+            (f.a.x, f.a.y) = (f32::from(site.cells[0].0) + 0.5, f32::from(site.cells[0].1) + 0.5);
+            f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
+            f.a.reserve = 0.5 * def.body.reserve_max * f.a.c;
+            f.a.age_s = def.stages.iter().rev().skip(1).map(|s| s.days).sum::<f64>() * 86_400.0;
+            f.a.signature = std::array::from_fn(|_| sigma * rng.gauss() as f32);
+            if let Some(c) = &mut f.crab {
+                (c.home, c.hidden) = (Some(site.slot), true);
+                c.moult_s = rng.unit() * crab_life::moult_due_s(&def, cd, c.size_c);
+            }
+            self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
+            wanted += f.a.carbon();
+            self.animals.foragers.push(f);
+        }
+        let [pom, pn, pp] = [Field::PomC, Field::PomN, Field::PomP].map(|f| f as usize);
+        let can: Vec<f64> = (0..self.pore.f[pom].len())
+            .map(|s| {
+                let f = &self.pore.f;
+                f[pom][s].min(f[pn][s] / BIOMASS_N_PER_C).min(f[pp][s] / BIOMASS_P_PER_C).max(0.0)
+            })
+            .collect();
+        let dead: f64 = can.iter().sum();
+        let paid = wanted.min(0.5 * dead);
+        for (slot, here) in can.iter().enumerate().filter(|(_, here)| **here > 0.0) {
+            let take = paid * here / dead;
+            self.pore.f[pom][slot] -= take;
+            self.pore.f[pn][slot] -= take * BIOMASS_N_PER_C;
+            self.pore.f[pp][slot] -= take * BIOMASS_P_PER_C;
+        }
+        self.ledger.imported.add(crate::inventory::biomass_elements().scaled(wanted - paid));
+        true
     }
 
     /// Puts up to `count` adult Aiptasia polyps on lit live rock (design 2026-12-13, section 6):
@@ -5506,6 +5569,7 @@ const SALT_POLYP_REGROW: u64 = 0xA43A_0004;
 const SALT_POLYP_REGROW_DIALS: u64 = 0xA43A_0005;
 /// The draws of where live rock puts its polyps (`World::seed_rock_polyps`).
 const SALT_ROCK_POLYP: u64 = 0xA43A_0006;
+const SALT_ROCK_CRABS: u64 = 0xA43A_0007;
 
 /// The slots a new tank's copepods are seeded into: the rock layer's rock outline slots, or
 /// where it has none its sand outline slots, or none.
@@ -7037,6 +7101,76 @@ mod tests {
         w
     }
 
+    /// The small tank of `seed` with the pair of crabs its rock brings.
+    fn with_a_pair(seed: u64) -> World {
+        let mut w = crate::testutil::small_world(seed);
+        w.animals.foragers.clear();
+        assert!(w.seed_rock_crabs());
+        w
+    }
+
+    #[test]
+    fn live_rock_brings_a_pair() {
+        for seed in 1..=5 {
+            let w = with_a_pair(seed);
+            let [a, b] = &w.animals.foragers[..] else { panic!("two crabs") };
+            assert_eq!((a.a.female, b.a.female), (true, false));
+            let (ca, cb) = (a.crab.as_ref().unwrap(), b.crab.as_ref().unwrap());
+            assert!(ca.hidden && cb.hidden && ca.home.is_some() && ca.home != cb.home, "seed {seed}");
+            assert!(ca.moult_s != cb.moult_s && a.a.id != b.a.id);
+            for f in [a, b] {
+                assert!(crate::animal::crab_life::is_adult(&w.animals.defs[5], &f.a));
+                assert!(f.crab.as_ref().unwrap().check(w.animals.defs[5].diet.foods.len()).is_ok());
+            }
+        }
+        // as `create` makes a tank, whose rock may also bring a trochus
+        let w = crate::testutil::small_world_with_copepods(3);
+        assert_eq!(w.animals.foragers.iter().filter(|f| f.crab.is_some()).count(), 2);
+        assert!(crate::testutil::small_world(3).animals.foragers.iter().all(|f| f.crab.is_none()));
+    }
+
+    #[test]
+    fn the_pair_is_paid_or_imported() {
+        for dead in [0.0, 1.0e-3, 10.0] {
+            let mut w = crate::testutil::small_world(3);
+            w.animals.foragers.clear();
+            let slots = w.pore.f[Field::PomC as usize].len();
+            for (f, ratio) in [
+                (Field::PomC, 1.0),
+                (Field::PomN, crate::inventory::BIOMASS_N_PER_C),
+                (Field::PomP, crate::inventory::BIOMASS_P_PER_C),
+            ] {
+                w.pore.f[f as usize].fill(dead * ratio / slots as f64);
+            }
+            let (before, imported) = (w.inventory(), w.ledger.imported.c);
+            assert!(w.seed_rock_crabs());
+            assert!(w.drift_since(before) < 1e-12, "{dead}: {}", w.drift_since(before));
+            let left: f64 = w.pore.f[Field::PomC as usize].iter().sum();
+            let crabs: f64 = w.animals.foragers.iter().map(|f| f.a.carbon()).sum();
+            let shells: f64 = w.animals.foragers.iter().map(|f| f.shell_mol).sum();
+            let (paid, bought) = (dead - left, w.ledger.imported.c - imported - shells);
+            assert!((paid + bought - crabs).abs() < 1e-12, "{dead}: {paid} {bought} {crabs}");
+            assert!(paid <= 0.5 * dead + 1e-12);
+            assert!((bought > 1e-9) == (dead < 1.0), "{dead}: {bought}");
+        }
+    }
+
+    #[test]
+    fn no_room_no_crabs() {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        w.params.animal.max_foragers = 1;
+        let before = w.clone();
+        assert!(!w.seed_rock_crabs());
+        assert!(w.to_bytes() == before.to_bytes(), "nothing changed");
+    }
+
+    #[test]
+    fn the_same_seed_brings_the_same_pair() {
+        assert!(with_a_pair(3).animals == with_a_pair(3).animals);
+        assert!(with_a_pair(3).animals.foragers[0].crab != with_a_pair(4).animals.foragers[0].crab);
+    }
+
     /// The trochus's species index and its rock chance.
     fn trochus_chance() -> (usize, f64) {
         let defs = crate::animal::species::built_in_animals();
@@ -8006,7 +8140,10 @@ mod tests {
         use crate::animal::senses::{Spot, where_is};
         let seed = 6;
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
-        let w = World::create(cfg.clone(), crate::testutil::no_copepods(), 0).unwrap();
+        // (with no room for the rock's crabs, which are paid from its dead material)
+        let mut params = crate::testutil::no_copepods();
+        params.animal.max_foragers = 1;
+        let w = World::create(cfg.clone(), params.clone(), 0).unwrap();
         let an = anemone_numbers(&w);
         // the same tank before its live rock's polyps were put in (the unit tests' small world)
         let before = crate::testutil::small_world(seed);
@@ -8036,7 +8173,7 @@ mod tests {
         }
         assert!(w.ledger == before.ledger);
         w.check_shape().unwrap();
-        let again = World::create(cfg, crate::testutil::no_copepods(), 0).unwrap();
+        let again = World::create(cfg, params, 0).unwrap();
         assert_eq!(again.animals.polyps, w.animals.polyps, "same seed, same rock");
     }
 
@@ -8086,7 +8223,8 @@ mod tests {
         // the same dead material, and the animals on top of it (owner, 2026-12-13)
         assert!(with.pore.f == without.pore.f);
         let organic = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c;
-        let animals = with.animals.elements().c;
+        // (both hold the rock's crabs)
+        let animals = with.animals.elements().c - without.animals.elements().c;
         assert!(animals > 0.0);
         assert!((organic(&with) - organic(&without) - animals).abs() <= 1e-12 * organic(&with));
         // every copepod hides, as an adult, in a pool of a rock slot of the rock layer

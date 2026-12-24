@@ -679,9 +679,9 @@ pub(crate) mod tests {
     #[test]
     fn a_side_world_holds_no_animals_even_where_its_rock_would_bring_a_trochus() {
         let (_, s) = base();
-        // seed 7's live rock brings a young trochus in a new tank
+        // seed 7's live rock brings a young trochus and the pair of crabs in a new tank
         let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
-        assert_eq!(World::create(cfg, reef_core::Params::default_params(), 0).unwrap().animals.foragers.len(), 1);
+        assert_eq!(World::create(cfg, reef_core::Params::default_params(), 0).unwrap().animals.foragers.len(), 3);
         let side = side_world(7, &s.water);
         assert!(side.animals.foragers.is_empty() && side.animals.list.is_empty());
         // and its rock keeps the dead material the snail would have been paid from

@@ -3399,3 +3399,10 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   12 mm crab's own width and shrinks with the width, `nip_c` with the claw's area, the take from
   the pools with the body as any animal's intake; no crab takes an animal heavier than itself.
   Grown crabs are as before.
+
+## 2026-12-24: the crab arrives (stage 3, patch 5c)
+
+- **Live rock always brings one female and one male crab** (owner, 2026-12-20): adults at
+  `c_adult`, half the greatest reserve, start of the adult stage, a drawn time of the moult cycle
+  (author's calls). Their bodies are paid from the pores' dead material, at most half of it; the
+  rest, and the shells, are booked as imported.

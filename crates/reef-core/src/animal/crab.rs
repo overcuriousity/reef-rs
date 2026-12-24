@@ -1678,6 +1678,7 @@ pub(crate) mod tests {
     #[test]
     fn nibbling_in_its_shelter_does_not_feed_a_crab() {
         let mut w = crate::testutil::small_world_with_copepods(3);
+        w.animals.foragers.clear(); // (the rock's own)
         let id = settle_crab(&mut w);
         w.animals.foragers[0].a.since_meal_s = 80_000.0;
         for _ in 0..24 {

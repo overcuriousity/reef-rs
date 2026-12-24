@@ -195,6 +195,7 @@ fn run_feeds_a_tank_with_coral_and_hands_the_feeder_back() {
     let mut w = reef_core::load(&dir.join("a.reef")).unwrap();
     w.animals.list.clear();
     w.animals.pools.clear();
+    w.animals.foragers.clear();
     // (nor the Aiptasia polyps the new tank's rock brought, which are fed as corals)
     for p in std::mem::take(&mut w.animals.polyps) {
         w.corals.remove([&w.grid, &w.front], p.colony).unwrap();

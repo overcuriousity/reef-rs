@@ -3,6 +3,8 @@
 use reef_core::animal::Layer3;
 use reef_core::animal::senses::{Spot, where_is};
 use reef_core::equipment::{BrainChoice, Command};
+use reef_core::fields::Field;
+use reef_core::world::World;
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -92,4 +94,54 @@ fn watch_crabs() {
     }
     println!("{nips} nips, {moved} homes, drift {:.1e}", w.drift_since(before));
     assert!(w.drift_since(before) < 1e-6, "the books close");
+}
+
+/// The lamp and the feeding of patch 4's 30-day check: 1,000 umol at the surface and `FEED_G`
+/// (0.18) g a day in two meals, at 09:00 and 18:00.
+fn as_patch_4_kept(w: &mut World) {
+    let grams: f64 = env("FEED_G").map_or(0.18, |v| v.parse().expect("FEED_G is a number"));
+    w.apply(Command::SetLampStrength { surface_par: 1000.0 }).expect("a lamp");
+    w.apply(Command::SetFeeder { times_s: vec![9 * 3600, 18 * 3600], grams: grams / 2.0 }).expect("a feeder");
+}
+
+/// What larvae can eat, mol C per m3 of open water: drifting cells and particles.
+fn larvae_food(w: &World) -> [f64; 2] {
+    let cells: f64 = w.reg.strains.iter().map(|s| s.pool_c.max(0.0)).sum();
+    [cells / w.volumes().pool_m3, w.conc_pool()[Field::PomC as usize].max(0.0)]
+}
+
+/// Runs the tank `WORLD` for `DAYS` (1) of `HOURS` (24) hours, kept as in patch 4's check, and
+/// prints for each the mean food of larvae, its lowest and highest hour, and the temperature.
+#[test]
+#[ignore = "a probe: runs whole tank days"]
+fn watch_food() {
+    let mut w = reef_core::load(std::path::Path::new(&env("WORLD").expect("WORLD"))).expect("a tank");
+    as_patch_4_kept(&mut w);
+    let number = |name: &str, d: u64| env(name).map_or(d, |v| v.parse().expect("a number"));
+    let (days, hours) = (number("DAYS", 1), number("HOURS", 24));
+    let before = w.inventory();
+    println!("day  cells  particles  together  lowest hour  highest hour (mol C per m3)  degrees C  drift");
+    for day in 1..=days {
+        let mut by_hour = Vec::new();
+        let mut sum = [0.0; 2];
+        for _ in 0..hours {
+            let mut hour = 0.0;
+            for _ in 0..60 {
+                (0..6).for_each(|_| w.step());
+                let [cells, particles] = larvae_food(&w);
+                hour += (cells + particles) / 60.0;
+                sum = [sum[0] + cells, sum[1] + particles];
+            }
+            by_hour.push(hour);
+        }
+        w.drain_events();
+        let n = 60.0 * hours as f64;
+        let (low, high) = by_hour.iter().fold((f64::MAX, 0.0f64), |(l, h), v| (l.min(*v), h.max(*v)));
+        let drift = w.drift_since(before);
+        println!(
+            "{day:3}  {:.3e}  {:.3e}  {:.3e}  {low:.3e}  {high:.3e}  {:.2}  {drift:.1e}",
+            sum[0] / n, sum[1] / n, (sum[0] + sum[1]) / n, w.temp_c
+        );
+        assert!(low > 0.0 && high.is_finite() && drift < 1e-6, "day {day}");
+    }
 }
