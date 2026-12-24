@@ -237,6 +237,7 @@ impl Animals {
                     state: f.state,
                     blocked: f.blocked,
                     shell_mol: f.shell_mol,
+                    crab: None,
                 })
                 .collect(),
             next_id: self.next_id,

@@ -4,6 +4,7 @@
 
 pub mod body;
 pub mod brain;
+pub mod crab;
 pub mod crab_net;
 pub mod crawl;
 pub mod drift;
@@ -98,6 +99,10 @@ pub struct Forager {
     /// Aragonite CaCO3 held in its shell, mol. Format 22.
     #[serde(default)]
     pub shell_mol: f64,
+    /// A crab's network, what it learned and what it is doing; every forager on the rule
+    /// `Crab` has one, no other has. Format 28.
+    #[serde(default)]
+    pub crab: Option<Box<crab::CrabState>>,
 }
 
 /// An empty aragonite shell left on the substrate when a shelled animal dies.
@@ -293,8 +298,8 @@ impl Animal {
 impl Forager {
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
     /// structural carbon with no reserve, starting dials and default rule state, at the rock
-    /// layer's (0, 0), heading 0, its signature the species' scent, holding on. Callers set its
-    /// place and body.
+    /// layer's (0, 0), heading 0, its signature the species' scent, holding on, a crab with the
+    /// starting network. Callers set its place and body.
     pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
@@ -322,6 +327,7 @@ impl Forager {
             state: RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
+            crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(c)))),
         }
     }
 }
@@ -409,11 +415,11 @@ impl Animals {
     }
 
     /// The elements held in every animal: all biomass has one composition
-    /// (`inventory::biomass_elements`), reserve included.
+    /// (`inventory::biomass_elements`), reserve and a crab's gut included.
     pub fn elements(&self) -> Elements {
         let c: f64 =
             self.list.iter().map(Animal::carbon).sum::<f64>()
-                + self.foragers.iter().map(|f| f.a.carbon()).sum::<f64>()
+                + self.foragers.iter().map(|f| f.a.carbon() + f.crab.as_ref().map_or(0.0, |c| c.gut_c)).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
                 + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
         let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };
@@ -462,6 +468,15 @@ impl Animals {
         for a in self.list.iter().chain(self.foragers.iter().map(|f| &f.a)) {
             if a.on_glass && a.layer != Layer3::Front {
                 return Err(format!("animal {}: on the glass but not in the front layer", a.id));
+            }
+        }
+        for f in &self.foragers {
+            let at = |what: &str| format!("animal {}: {what}", f.a.id);
+            let is_crab = self.defs[f.a.species as usize].rule == Some(rule::Rule::Crab);
+            match &f.crab {
+                Some(c) if is_crab => c.check().map_err(|e| at(&e))?,
+                None if !is_crab => {}
+                _ => return Err(at("a crab without its network, or another animal with one")),
             }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
@@ -576,6 +591,7 @@ pub(crate) mod tests {
             state: RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
+            crab: None,
         }
     }
 
@@ -648,6 +664,37 @@ pub(crate) mod tests {
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
         assert_eq!(Animals::new().carbon_by_species(), [0.0; 6]);
+    }
+
+    #[test]
+    fn a_crab_s_gut_is_counted() {
+        let mut a = Animals::new();
+        a.foragers.push(Forager::of(&a.defs[5], 5, 1));
+        let before = a.elements();
+        a.foragers[0].crab.as_mut().unwrap().gut_c = 1.0e-4;
+        let mut want = before;
+        want.add(biomass_elements().scaled(1.0e-4));
+        assert!(a.elements().rel_diff(want) < 1e-12 && a.elements() != before);
+    }
+
+    #[test]
+    fn only_crabs_have_a_crab_s_state_and_it_is_checked() {
+        let mut a = Animals::new();
+        a.foragers.push(Forager::of(&a.defs[5], 5, 1));
+        a.foragers.push(Forager::of(&a.defs[1], 1, 2));
+        a.check().unwrap();
+        let mut bad = a.clone();
+        bad.foragers[0].crab = None;
+        assert!(bad.check().unwrap_err().contains("network"));
+        let mut bad = a.clone();
+        bad.foragers[1].crab = a.foragers[0].crab.clone();
+        assert!(bad.check().unwrap_err().contains("network"));
+        let mut bad = a.clone();
+        bad.foragers[0].crab.as_mut().unwrap().gut_c = -1.0;
+        assert!(bad.check().unwrap_err().contains("gut"));
+        let mut bad = a.clone();
+        bad.foragers[0].crab.as_mut().unwrap().mind.now.0[0] = f32::NAN;
+        assert!(bad.check().unwrap_err().contains("weight"));
     }
 
     #[test]

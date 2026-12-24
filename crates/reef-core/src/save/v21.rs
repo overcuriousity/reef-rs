@@ -729,6 +729,7 @@ impl Animals {
                         state: f.state,
                         blocked: f.blocked,
                         shell_mol: 0.0,
+                        crab: None,
                     }
                 })
                 .collect(),
@@ -821,6 +822,7 @@ impl Animals {
                     state: f.state,
                     blocked: f.blocked,
                     shell_mol,
+                    crab: None,
                 }
             })
             .collect();
