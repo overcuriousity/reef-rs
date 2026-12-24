@@ -8,9 +8,10 @@ use crate::animal::crab_net::{self, Genome, Mind, N_CIN, Opt, Weights};
 use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
 use crate::animal::{Animal, Forager, Layer3};
-use crate::config::{FINE, Layer};
+use crate::config::{DT_S, FINE_M, Layer};
 use crate::coral::species::CORAL_SCENT_LEN;
 use crate::coral::{CoralCell, FREE};
+use crate::rng::Rng;
 use crate::world::{Cache, PoolSite, World};
 
 /// A crab beyond a forager's body. Format 28.
@@ -23,6 +24,14 @@ pub struct CrabState {
     /// What it is doing, for how long, s.
     pub opt: Opt,
     pub opt_s: f64,
+    /// How long that has found nothing, s; whether it is finished; how far it walked since it
+    /// chose, fine cells, and where it was last.
+    pub lack_s: f64,
+    pub done: bool,
+    pub walked: f32,
+    pub at: (f32, f32),
+    /// Its harm a step ago.
+    pub harm_before: f32,
     /// The surface slot of its shelter.
     pub home: Option<u32>,
     /// In its shelter: out of sight.
@@ -61,6 +70,11 @@ impl CrabState {
             genome,
             opt: Opt::Shelter,
             opt_s: 0.0,
+            lack_s: 0.0,
+            done: false,
+            walked: 0.0,
+            at: (0.0, 0.0),
+            harm_before: 0.0,
             home: None,
             hidden: false,
             gut_c: 0.0,
@@ -80,6 +94,8 @@ impl CrabState {
         crab_net::check(&self.genome, &self.mind)?;
         for (what, v) in [
             ("time at its choice", self.opt_s),
+            ("time without finding", self.lack_s),
+            ("walk", f64::from(self.walked)),
             ("gut", self.gut_c),
             ("time since its moult", self.moult_s),
             ("time its shell stays soft", self.soft_s),
@@ -89,8 +105,9 @@ impl CrabState {
                 return Err(format!("a crab's {what} is {v}"));
             }
         }
-        if !self.reward_today.is_finite() || !self.reward_yesterday.is_finite() {
-            return Err("a crab's reward of the day is not a number".into());
+        let plain = [self.at.0, self.at.1, self.harm_before];
+        if ![self.reward_today, self.reward_yesterday].iter().all(|v| v.is_finite()) || !plain.iter().all(|v| v.is_finite()) {
+            return Err("a crab's reward of the day, place or harm is not a number".into());
         }
         Ok(())
     }
@@ -224,6 +241,7 @@ impl Around {
 }
 
 /// What the network of the crab `f` reads.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn sense_crab(w: &World, cache: &Cache, def: &AnimalDef, f: &Forager) -> [f32; N_CIN] {
     Around::look(w, cache, def, f).inputs(w, cache, def, f)
 }
@@ -316,10 +334,228 @@ pub(crate) fn nearest_shelter(
     best.map(|(_, slot, x, y)| (slot, x, y))
 }
 
+/// After so many steps held back it lets go and falls free (author's call, the trochus's
+/// `blocked_escape_steps`).
+const ESCAPE_STEPS: u32 = 12;
+/// Harm that rises by more than this in a step makes it drop what it does (author's call).
+const HARM_JUMP: f32 = 0.05;
+/// A choice that finds nothing for so long is over, s (author's call).
+const LACK_S: f64 = 60.0;
+/// Less food than this (`CIN_FOOD_HERE`) is none (author's call).
+const NO_FOOD: f32 = 0.05;
+/// It explores so far before it chooses again, fine cells (author's call: 9 cm).
+const EXPLORE_FINE: f32 = 30.0;
+/// It looks for a shelter so far about it, and gives up a home farther than `HOME_FAR` for one
+/// near it, fine cells (author's calls: 12 and 30 cm).
+const SHELTER_WITHIN: usize = 40;
+const HOME_FAR: f32 = 100.0;
+/// The spread of its turns while it explores, radians a step (author's call).
+const EXPLORE_TURN: f64 = 0.35;
+/// How often it tries to cross between the front and the rock layer while it explores
+/// (author's call).
+const EXPLORE_CROSS: f64 = 0.1;
+/// It stops so near to a coral or a prey animal, fine cells (author's calls): beside the one, and
+/// at a distance at which the other does not flee yet (`senses::PREDATOR_REACH_FINE`).
+const NIP_AT: f32 = 1.5;
+const HUNT_AT: f32 = 3.0;
+const SALT_CHOOSE: u64 = 0xC4AB_0001;
+const SALT_WALK: u64 = 0xC4AB_0002;
+
+/// One step of the crab `f`: it senses; if what it does is over (`is_over`), its network learns
+/// from what came of it and chooses anew; then its reflexes and the program of its choice say
+/// how it moves. A forager's outputs (`move_forager`).
+pub(crate) fn crab_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, dt_s: f64) -> [f32; S_OUT] {
+    let around = Around::look(w, cache, def, f);
+    let x = around.inputs(w, cache, def, f);
+    let (Some(cd), Some(c)) = (&def.crab, f.crab.as_deref_mut()) else { return standing() };
+    if c.opt_s > 0.0 {
+        c.walked += ((f.a.x - c.at.0).powi(2) + (f.a.y - c.at.1).powi(2)).sqrt();
+    }
+    c.at = (f.a.x, f.a.y);
+    let finds = match c.opt {
+        Opt::Graze => x[CIN_FOOD_HERE] >= NO_FOOD,
+        Opt::Hunt => around.prey.is_some(),
+        _ => true,
+    };
+    c.lack_s = if finds { 0.0 } else { c.lack_s + dt_s };
+    let hurt = f.a.harm - c.harm_before > HARM_JUMP;
+    c.harm_before = f.a.harm;
+    if hurt || c.opt_s >= cd.option_max_s || is_over(c, &around) {
+        choose_anew(w, c, &x, f.a.id);
+    }
+    c.opt_s += dt_s;
+    crab_outputs(w, cache, def, f, &around)
+}
+
+/// Whether what the crab does has ended by itself: a strike or bite is done, the food or prey is
+/// gone, the walk is over, no coral or no mate is there (none is until plan 5b). Sheltering only
+/// ends by the clock.
+fn is_over(c: &CrabState, around: &Around) -> bool {
+    c.done
+        || match c.opt {
+            Opt::Shelter => false,
+            Opt::Graze | Opt::Hunt => c.lack_s >= LACK_S,
+            Opt::Nip => around.coral.is_none(),
+            Opt::Explore => c.walked >= EXPLORE_FINE,
+            Opt::Mate => true,
+        }
+}
+
+/// The network of the crab `id` learns from what came of its last choice and makes the next, by
+/// the crab's own draw of the step.
+fn choose_anew(w: &World, c: &mut CrabState, x: &[f32; N_CIN], id: u64) {
+    if c.opt == Opt::Shelter && !c.hidden {
+        c.home = None; // it could not get there
+    }
+    let dt_days = c.opt_s / 86_400.0;
+    crab_net::learn(&c.genome, &mut c.mind, x, dt_days, c.learning);
+    c.opt = crab_net::choose(&c.genome, &c.mind, x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, id).unit());
+    crab_net::note_choice(&c.genome, &mut c.mind, x, c.opt, dt_days);
+    (c.opt_s, c.lack_s, c.walked, c.done, c.bite) = (0.0, 0.0, 0.0, false, None);
+}
+
+/// Holding still, eating nothing.
+fn standing() -> [f32; S_OUT] {
+    let mut o = [0.5; S_OUT];
+    (o[SOUT_SPEED], o[SOUT_HOLD], o[SOUT_EAT], o[SOUT_JUMP], o[SOUT_BREED]) = (0.0, 1.0, 0.0, 0.0, 0.0);
+    o
+}
+
+/// The outputs of the crab `f` for what it does now: getting free when held back too long, else
+/// its choice's program. Going into its shelter hides it, any other program brings it out.
+fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, around: &Around) -> [f32; S_OUT] {
+    f.state.blocked_steps = if f.blocked { f.state.blocked_steps + 1 } else { 0 };
+    let Some(c) = f.crab.as_deref_mut() else { return standing() };
+    if f.state.blocked_steps >= ESCAPE_STEPS {
+        f.state.blocked_steps = 0;
+        c.hidden = false;
+        let mut o = standing();
+        o[SOUT_HOLD] = 0.0;
+        return o;
+    }
+    let walker = Walker { w, def, a: &f.a, blocked: f.blocked };
+    let mut o = match c.opt {
+        Opt::Shelter => return to_shelter(cache, c, &walker),
+        Opt::Graze => {
+            let mut o = walker.graze(&around.s);
+            o[SOUT_EAT] = 1.0;
+            o
+        }
+        Opt::Hunt => around.prey.map_or_else(|| walker.explore(), |(dx, dy)| walker.go(dx, dy, HUNT_AT)),
+        Opt::Nip => around.coral.map_or_else(standing, |k| {
+            walker.go(f32::from(k.x) + 0.5 - f.a.x, f32::from(k.y) + 0.5 - f.a.y, NIP_AT)
+        }),
+        Opt::Explore => walker.explore(),
+        Opt::Mate => standing(),
+    };
+    c.hidden = false;
+    if around.s[SIN_AT_WATER_SURFACE] > 0.5 {
+        (o[SOUT_DIR_X], o[SOUT_DIR_Y]) = (0.5, 1.0); // never out of the water
+    }
+    o
+}
+
+/// The way to the crab's shelter, and hiding in it. With none, one that is gone, or one too far
+/// off, it takes the nearest; where there is none it explores.
+fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT] {
+    let (w, a) = (walker.w, walker.a);
+    let known = c.home.and_then(|slot| way_home(w, cache, slot, a)).filter(|(_, dx, dy)| dx * dx + dy * dy <= HOME_FAR * HOME_FAR);
+    let way = known.or_else(|| {
+        let (fx, fy) = fine_cell(w, a.x, a.y);
+        c.home = nearest_shelter(w, cache, a.layer, fx, fy, SHELTER_WITHIN).map(|(slot, ..)| slot);
+        way_home(w, cache, c.home?, a)
+    });
+    let Some((site, dx, dy)) = way else {
+        c.hidden = false;
+        return walker.explore();
+    };
+    c.hidden = (dx, dy) == (0.0, 0.0) && (site.layer, site.face) == (a.layer, a.on_face) && !a.on_glass;
+    if c.hidden {
+        return standing();
+    }
+    let mut o = walker.go(dx, dy, 0.0);
+    match (a.layer, site.layer) {
+        (Layer3::Rock, Layer3::Front) => o[SOUT_CROSS] = 1.0,
+        (Layer3::Front, Layer3::Rock) => o[SOUT_CROSS] = 0.0,
+        _ => {}
+    }
+    o
+}
+
+/// A crab about to walk.
+struct Walker<'a> {
+    w: &'a World,
+    def: &'a AnimalDef,
+    a: &'a Animal,
+    blocked: bool,
+}
+
+impl Walker<'_> {
+    /// Walking its heading's way at full speed.
+    fn ahead(&self, turn: f32) -> [f32; S_OUT] {
+        let mut o = standing();
+        let h = self.a.heading + turn;
+        (o[SOUT_DIR_X], o[SOUT_DIR_Y], o[SOUT_SPEED]) = (0.5 + 0.5 * h.cos(), 0.5 + 0.5 * h.sin(), 1.0);
+        o
+    }
+
+    /// Towards the place (dx, dy) fine cells away, stopping `short` of it. Held back, it goes
+    /// the way the surface turned it (`motion::move_animal`).
+    fn go(&self, dx: f32, dy: f32, short: f32) -> [f32; S_OUT] {
+        let d = (dx * dx + dy * dy).sqrt();
+        if d <= short || d == 0.0 {
+            return standing();
+        }
+        if self.blocked {
+            return self.ahead(0.0);
+        }
+        let body = &self.def.body;
+        let most = crate::animal::body::speed_scale(self.a.c, body.c_adult) * body.speed_crawl * DT_S / FINE_M;
+        let mut o = standing();
+        (o[SOUT_DIR_X], o[SOUT_DIR_Y]) = (0.5 + 0.5 * dx / d, 0.5 + 0.5 * dy / d);
+        o[SOUT_SPEED] = ((d - short) / most as f32).min(1.0);
+        o
+    }
+
+    /// On with small turns, now and then trying the other layer. It does not climb the glass.
+    fn explore(&self) -> [f32; S_OUT] {
+        let mut rng = Rng::new(self.w.cfg.seed ^ SALT_WALK, self.w.step, self.a.id);
+        let mut o = self.ahead((EXPLORE_TURN * rng.gauss()) as f32);
+        if rng.unit() < EXPLORE_CROSS {
+            o[SOUT_CROSS] = if self.a.layer == Layer3::Rock { 1.0 } else { 0.0 };
+        }
+        o
+    }
+
+    /// Up the taste of its food, slower where there is much, as the trochus's rule does with its
+    /// starting dials; on with small turns where all tastes alike.
+    fn graze(&self, s: &[f32; S_IN]) -> [f32; S_OUT] {
+        const FOOD_HALF: f32 = 0.05;
+        const LEAST_SPEED: f32 = 0.2;
+        const GRADIENT_MIN: f32 = 0.01;
+        const CROSS_GAIN: f32 = 0.1;
+        let (gx, gy) = (s[SIN_TASTE_RIGHT] - s[SIN_TASTE_LEFT], s[SIN_TASTE_DOWN] - s[SIN_TASTE_UP]);
+        let len = (gx * gx + gy * gy).sqrt();
+        let mut o = self.explore();
+        o[SOUT_CROSS] = 0.5;
+        if len > GRADIENT_MIN && !self.blocked {
+            (o[SOUT_DIR_X], o[SOUT_DIR_Y]) = (0.5 + 0.5 * gx / len, 0.5 + 0.5 * gy / len);
+        }
+        o[SOUT_SPEED] = (1.0 / (1.0 + s[SIN_FOOD_HERE].max(0.0) / FOOD_HALF)).max(LEAST_SPEED);
+        if self.a.layer == Layer3::Rock && s[SIN_TASTE_FRONT] > CROSS_GAIN {
+            o[SOUT_CROSS] = 1.0;
+        } else if self.a.layer == Layer3::Front && s[SIN_TASTE_BACK] > CROSS_GAIN {
+            o[SOUT_CROSS] = 0.0;
+        }
+        o
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::animal::senses::tests::above_rock;
+    use crate::config::FINE;
     use crate::animal::senses::{Spot, sense_rule, where_is};
 
     /// An adult crab on the rock's top, half its reserve filled; its id.
@@ -487,5 +723,148 @@ pub(crate) mod tests {
         assert_eq!(fear(&w), 1.0);
         w.animals.foragers[0].crab.as_mut().unwrap().hidden = true;
         assert_eq!(fear(&w), 0.0);
+    }
+
+    /// The crab does `opt`, chosen just now.
+    fn set_to(w: &mut World, id: u64, opt: Opt) {
+        let c = w.animals.foragers.iter_mut().find(|f| f.a.id == id).unwrap().crab.as_mut().unwrap();
+        (c.opt, c.opt_s) = (opt, 0.0);
+    }
+
+    /// `n` steps of the crab alone in the still world.
+    fn walk(w: &mut World, id: u64, n: usize) -> [f32; S_OUT] {
+        let cache = w.build_cache();
+        let k = w.animals.foragers.iter().position(|f| f.a.id == id).unwrap();
+        let mut o = [0.0; S_OUT];
+        for _ in 0..n {
+            let mut f = w.animals.foragers[k].clone();
+            o = crab_decide(w, &cache, &w.animals.defs[5], &mut f, DT_S);
+            crate::animal::crawl::move_forager(w, &mut f, &o, DT_S);
+            w.animals.foragers[k] = f;
+            w.step += 1;
+        }
+        o
+    }
+
+    #[test]
+    fn a_crab_with_the_shelter_option_goes_home_and_hides() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        let cache = w.build_cache();
+        let (fx, fy) = fine_cell(&w, w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        let far = |s: &&PoolSite| {
+            let (x, y) = s.cells.first().copied().unwrap_or((0, 0));
+            s.layer == Layer3::Rock && !s.cells.is_empty() && is_rock(&w, s.slot) && (x as usize).abs_diff(fx) == 10 && (y as usize).abs_diff(fy) <= 6
+        };
+        let home = cache.pool_sites.iter().find(far).expect("rock ten cells away").slot;
+        w.animals.foragers[0].crab.as_mut().unwrap().home = Some(home);
+        assert!(!crab(&w, id).crab.as_ref().unwrap().hidden);
+        walk(&mut w, id, 60);
+        let c = crab(&w, id).crab.as_ref().unwrap();
+        assert!(c.hidden && c.home == Some(home), "{:?} {:?}", c.hidden, c.home);
+        assert_eq!(senses(&w, id)[CIN_HOME_DISTANCE], 0.0);
+        // coming out it is seen again
+        set_to(&mut w, id, Opt::Explore);
+        walk(&mut w, id, 1);
+        assert!(!crab(&w, id).crab.as_ref().unwrap().hidden);
+    }
+
+    #[test]
+    fn a_crab_takes_a_new_home_when_its_own_is_gone() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        w.animals.foragers[0].crab.as_mut().unwrap().home = Some(u32::MAX);
+        walk(&mut w, id, 1);
+        let home = crab(&w, id).crab.as_ref().unwrap().home.expect("rock is near");
+        assert!(shelter(&w.build_cache(), home).is_some() && is_rock(&w, home));
+    }
+
+    #[test]
+    fn a_blocked_crab_lets_go_after_12_steps() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        set_to(&mut w, id, Opt::Explore);
+        let cache = w.build_cache();
+        let mut f = w.animals.foragers[0].clone();
+        for i in 1..=12 {
+            f.blocked = true;
+            let o = crab_decide(&w, &cache, &w.animals.defs[5], &mut f, DT_S);
+            assert_eq!(o[SOUT_HOLD], if i < 12 { 1.0 } else { 0.0 }, "step {i}");
+        }
+        assert_eq!(f.state.blocked_steps, 0);
+    }
+
+    #[test]
+    fn a_harmed_crab_drops_what_it_does() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        set_to(&mut w, id, Opt::Explore);
+        let at = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        let c = w.animals.foragers[0].crab.as_mut().unwrap();
+        (c.opt_s, c.at) = (50.0, at);
+        let cache = w.build_cache();
+        let after = |harm: f32| {
+            let mut f = w.animals.foragers[0].clone();
+            f.a.harm = harm;
+            crab_decide(&w, &cache, &w.animals.defs[5], &mut f, DT_S);
+            f.crab.unwrap().opt_s
+        };
+        assert_eq!(after(0.04), 60.0, "a scratch");
+        assert_eq!(after(0.06), 10.0, "it chose anew");
+    }
+
+    #[test]
+    fn a_choice_holds_until_it_ends() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        // particles in all the rock's and sand's pores: a new tank's film is too thin
+        let water = w.build_cache().vol.pore_water_m3.clone();
+        for (c, v) in w.pore.f[crate::fields::Field::PomC as usize].iter_mut().zip(water) {
+            *c = v;
+        }
+        let x = senses(&w, id);
+        assert!(x[CIN_FOOD_HERE] > NO_FOOD, "food: {}", x[CIN_FOOD_HERE]);
+        set_to(&mut w, id, Opt::Graze);
+        let o = walk(&mut w, id, 5);
+        let c = crab(&w, id).crab.as_ref().unwrap();
+        assert_eq!((c.opt, c.opt_s, o[SOUT_EAT]), (Opt::Graze, 50.0, 1.0));
+        // the longest a choice holds
+        w.animals.foragers[0].crab.as_mut().unwrap().opt_s = 600.0;
+        walk(&mut w, id, 1);
+        assert_eq!(crab(&w, id).crab.as_ref().unwrap().opt_s, 10.0);
+        // no prey: the hunt is over after a minute
+        w.animals.list.clear();
+        set_to(&mut w, id, Opt::Hunt);
+        w.animals.foragers[0].crab.as_mut().unwrap().lack_s = 0.0;
+        walk(&mut w, id, 5);
+        assert_eq!(crab(&w, id).crab.as_ref().unwrap().opt_s, 50.0);
+        walk(&mut w, id, 1);
+        assert_eq!(crab(&w, id).crab.as_ref().unwrap().opt_s, 10.0);
+        // nothing to nip: over at once
+        set_to(&mut w, id, Opt::Nip);
+        w.animals.foragers[0].crab.as_mut().unwrap().opt_s = 20.0;
+        walk(&mut w, id, 1);
+        assert_eq!(crab(&w, id).crab.as_ref().unwrap().opt_s, 10.0);
+    }
+
+    #[test]
+    fn crab_choices_do_not_depend_on_the_thread_count() {
+        let mut start = crate::testutil::small_world_with_copepods(3);
+        let id = settle_crab(&mut start);
+        set_to(&mut start, id, Opt::Explore);
+        let run = |threads: usize| {
+            let mut w = start.clone();
+            rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap().install(|| {
+                for _ in 0..20 {
+                    w.step();
+                }
+            });
+            w
+        };
+        let (one, four) = (run(1), run(4));
+        assert!(one.to_bytes() == four.to_bytes());
+        let (was, is) = (crab(&start, id), crab(&one, id));
+        assert!((was.a.x, was.a.y) != (is.a.x, is.a.y), "it walked");
+        assert!(is.crab.as_ref().unwrap().opt_s > 0.0, "its own rule ran");
     }
 }

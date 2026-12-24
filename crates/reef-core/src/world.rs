@@ -3676,7 +3676,8 @@ impl World {
     }
 
     /// The foragers' turn of a step, after the swarm's. Every step each forager senses only its
-    /// rule's fields, decides by its statically dispatched species rule and moves (`move_forager`),
+    /// rule's fields, decides by its statically dispatched species rule, a crab by its network
+    /// (`crab_decide`), and moves (`move_forager`),
     /// side by side; one that reaches the overflow leaves the tank, booked as exported. On the body
     /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
@@ -3697,6 +3698,7 @@ impl World {
             .par_iter_mut()
             .map(|f| {
                 let out = match world.animals.defs.get(f.a.species as usize) {
+                    Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
                         def.rule.expect("forager rule").decide(
                             &sense_forager(world, cache, def, f),
