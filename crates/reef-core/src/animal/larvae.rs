@@ -124,9 +124,16 @@ pub fn step_water_with_o2(
     out
 }
 
+/// The water a larva of `c_each` carbon clears, m³/s, of a species whose larva of an egg's carbon
+/// `c_egg` clears `at_egg`. Its breathing grows with its carbon too; a clearance that did not would
+/// cap its size.
+fn clears(at_egg: f64, c_each: f64, c_egg: f64) -> f64 {
+    at_egg * if c_egg > 0.0 { (c_each / c_egg).max(0.0) } else { 1.0 }
+}
+
 /// One step of `dt_s` of the feeding larvae's meals (the crab's zoeae) in an open water of
-/// `pool_m3`: each clears `clearance_m3_s` of drifting cells, every strain alike, and of
-/// particles; all cohorts together take `1 - exp(-share)` of what is there, by the water each
+/// `pool_m3`: one of an egg's carbon clears `clearance_m3_s` of drifting cells, every strain alike,
+/// and of particles, a larger one more by its carbon (as its breathing grows; `clears`); all cohorts together take `1 - exp(-share)` of what is there, by the water each
 /// clears, and none more than `ration_per_day` of its carbon a day. What they eat is digested as
 /// any animal's (`body::digest`) and grows the larvae, those settled and still waiting
 /// (`Cohort::settled`) as well.
@@ -138,9 +145,9 @@ pub(crate) fn larvae_feed(w: &mut World, pool_m3: f64, dt_s: f64) {
     let mut eaters: Vec<(usize, f64, f64, f64)> = Vec::new();
     for (i, c) in w.animals.water.cohorts.iter().enumerate() {
         let n = c.larvae + c.settled;
-        let feeding = w.animals.defs.get(c.species as usize).and_then(AnimalDef::larva).and_then(|l| l.feeding);
-        if let (Some(f), true) = (feeding, n > 0.0) {
-            eaters.push((i, n, f.clearance_m3_s * n * dt_s / pool_m3, f.ration_per_day * dt_s / 86_400.0 * n * c.c_each));
+        let Some(def) = w.animals.defs.get(c.species as usize) else { continue };
+        if let (Some(f), true) = (def.larva().and_then(|l| l.feeding), n > 0.0) {
+            eaters.push((i, n, clears(f.clearance_m3_s, c.c_each, def.body.c_egg) * n * dt_s / pool_m3, f.ration_per_day * dt_s / 86_400.0 * n * c.c_each));
         }
     }
     let cleared: f64 = eaters.iter().map(|e| e.2).sum();
@@ -381,6 +388,55 @@ mod tests {
         w.animals.water.cohorts = vec![cohort(0.0, 1000.0, 1.0e-9)];
         larvae_feed(&mut w, pool_m3, 60.0);
         assert_eq!(w.animals.water.cohorts[0].c_each, 1.0e-9);
+    }
+
+    /// What one larva of `c_each` takes in a minute from thin soup, mol C.
+    fn takes(c_each: f64) -> f64 {
+        let (mut w, pool_m3) = with_zoeae(1.0, c_each, 1.0, 1.0e-3);
+        larvae_feed(&mut w, pool_m3, 60.0);
+        w.animals.today.eaten_c
+    }
+
+    #[test]
+    fn a_larger_larva_clears_more() {
+        // the water it cleared: what it took is a hair less than in proportion, as food runs down
+        let there = {
+            let (w, _) = with_zoeae(1.0, EGG, 1.0, 1.0e-3);
+            w.pool[Field::PomC as usize]
+        };
+        let cleared = |c_each: f64| -(-takes(c_each) / there).ln_1p();
+        assert!((cleared(4.0 * EGG) / cleared(EGG) - 4.0).abs() < 4.0e-9);
+    }
+
+    #[test]
+    fn at_egg_size_nothing_changes() {
+        let (_, pool_m3) = with_zoeae(1.0, EGG, 1.0, 1.0e-3);
+        let share = 1.0 - (-2.3e-10 * 60.0 / pool_m3).exp();
+        assert!((takes(EGG) / (share * 1.0e-3 * pool_m3) - 1.0).abs() < 1e-9);
+    }
+
+    /// Whether a larva in food held at `food` mol C per m³ is grown enough to settle by `days`.
+    fn grows_up(food: f64, days: u32) -> bool {
+        let (mut w, pool_m3) = with_zoeae(1300.0, EGG, 0.0, food);
+        let (defs, held) = (w.animals.defs.clone(), w.pool.clone());
+        let enough = defs[5].larva().unwrap().feeding.unwrap().settle_c;
+        for _ in 0..24 * days {
+            w.pool.clone_from(&held);
+            larvae_feed(&mut w, pool_m3, 3600.0);
+            step_water(&mut w.animals.water, &defs, pool_m3, 25.0, 3600.0);
+            match w.animals.water.cohorts.first() {
+                Some(c) if c.c_each >= enough => return true,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn a_larva_grows_up_where_there_is_food_enough() {
+        assert!(grows_up(8.0e-3, 15));
+        assert!(!grows_up(5.0e-3, 30));
     }
 
     #[test]

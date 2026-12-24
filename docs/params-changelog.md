@@ -3410,3 +3410,8 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   is not grown and has more than `SEED_YOUNG_FED` = 0.4 of its fullest reserve stays in its shelter by
   night too. The first network (`stock.bin`, `samples.bin`) is fitted again with every fourth crab
   watched young; a young crab's night counts as a hard case. The gate stays at 90 and 80 %.
+- **Larvae clear more water as they grow** (author's call, frozen with plan 5c before the food was
+  known): a zoea clears `clearance_m3_s × c_each / c_egg`, the old value at an egg's carbon. The rule
+  was to change it if the mean food F of days 11 to 20 of a tank kept as in patch 4's check was below
+  2.75e-2 mol C per m³; F was 1.83e-2 (`docs/gates-stage3.md`). F is above the 6.7e-3 at which larvae
+  are expected to settle within 30 days with the change. Nothing else is tuned.

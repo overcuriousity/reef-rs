@@ -124,7 +124,7 @@ mort_per_day = { value = 0.1, unit = "hazard per day adrift", source = "assumpti
 resp_mult = { value = 11.0, unit = "times the adult's breathing per carbon", source = "derived from the Pachygrapsus model's mass exponent of 0.754 (the note 2.3): an egg's carbon against an adult's, 16,000 to the power 0.246" }
 
 [larva.feeding]
-clearance_m3_s = { value = 2.3e-10, unit = "m3 water per larva per s", source = "assumption: 20 mL a day" }
+clearance_m3_s = { value = 2.3e-10, unit = "m3 water per s of a larva of an egg's carbon; a larger one more by its carbon", source = "assumption: 20 mL a day; in proportion to carbon, as its breathing (author's call, 2026-12-24)" }
 ration_per_day = { value = 1.0, unit = "share of its own carbon per day, at most", source = "assumption" }
 settle_c = { value = 1.2e-6, unit = "mol C per larva able to settle", source = "assumption: about five times an egg" }
 
