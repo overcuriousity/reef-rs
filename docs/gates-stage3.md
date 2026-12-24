@@ -778,7 +778,7 @@ side by side, while the food measurement ran on 4 other threads: **17.96 ms a st
 17.94 without (1.00).** Worst steps 132 and 113 ms.
 
 Both normal suites and the page's client tests: all passed in 182 s (limit 8 minutes), with the same
-measurement running beside them.
+measurement running beside them. On the finished program (d9d222a), with nothing beside: 162 s.
 
 ## Patch 5c: the food of larvae in a tank of three weeks (2026-12-24)
 

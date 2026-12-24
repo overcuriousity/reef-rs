@@ -33,11 +33,28 @@ Measurements: `docs/gates-stage3.md`, "Patch 5a".
 
 Measurements: `docs/gates-stage3.md`, "Patch 5b". Numbers: `docs/params-changelog.md`.
 
+## 5c: the crab arrives (built 2026-12-24)
+
+- **The pair**: `World::seed_rock_crabs`, for new tanks and for the upgrade to format 28.
+- **The shop** sells crabs, never onto the glass; Remove takes one out with her brood.
+- **Protocol 14**: the animals picture ends with what each crab does (`serve/animals.rs`).
+- **The page**: pixel art (`client/js/crab.js`), a crab hidden in its shelter is not drawn unless the
+  animals layer is on; the inspector says what a crab does and what it has come to prefer. Moult
+  shells are counted apart, as `shed_shells`.
+- **The hatchery**: a real crab beside the frag instead of three disturbances a day
+  (`World::add_hatchery_crab`). No hatch was run.
+- **Larvae clear more as they grow**; the food of a tank of three weeks was measured first.
+- **Fed young crabs hide by night too**, and the first network was fitted again.
+
+Measurements: `docs/gates-stage3.md`, "Patch 5c".
+
 ## Next
 
-- **5c:** the pair that comes with live rock and with the migration to format 28, the shop, Remove,
-  the wire format, pixel art, the inspector, the hatchery, and the patch's one 30-day check. If
-  learning crabs do no better there than their twins that do not learn, stop and ask the owner.
+- The patch's one 30-day check: `crab_check` in `crates/reef-core/tests/crab_probe.rs`, seeds 7, 8
+  and 9, each with `LEARN=1` and `LEARN=0`. If learning crabs do no better than their twins, or a
+  prey species is eaten out, stop and ask the owner. Prey is compared with day 30 of the `now` tank
+  of patch 3's runs, as patch 4's check recorded none.
+- The corals' re-hatch with the cast.
 
 ## To watch in the 30-day check
 
@@ -55,7 +72,8 @@ Measurements: `docs/gates-stage3.md`, "Patch 5b". Numbers: `docs/params-changelo
 
 ## Found by 5b's review, open
 
-- **Larvae probably starve before they can settle (owner's decision).** With the shipped numbers a
+- **Larvae probably starve before they can settle** (5c: the food was measured, and larvae now clear
+  more as they grow; the 30-day check shows whether any settle). With the shipped numbers a
   larva needs about 5.7e-3 mol C of drifting cells and particles per m³ at 25 °C to keep an egg's
   weight, and about 2.75e-2 to reach the settling size. Two young default tanks held 7.7e-4 and
   3.4e-3 after five tank hours, and the larvae there shrank. A matured, fed tank has not been
@@ -63,7 +81,7 @@ Measurements: `docs/gates-stage3.md`, "Patch 5b". Numbers: `docs/params-changelo
   its size. Read the food of a matured tank before the 30-day check. If it is too low, choose:
   clearance that grows with the larva, slower breathing (`resp_mult`), a smaller `settle_c`, or no
   offspring.
-- **Young crabs that settle are soon eaten (owner's decision).** In five night hours two grown
+- **Young crabs that settle are soon eaten** (5c: fed young ones now hide by night; fewer are caught). In five night hours two grown
   crabs ate 4 of 20 young ones, and 40 ate all 20 (the reviewer's probe). A crab is young for 300
   days and has no sense of a larger crab. Choices: young ones that hide more, a sense of larger
   crabs, or a lower chance to be caught.
@@ -71,7 +89,7 @@ Measurements: `docs/gates-stage3.md`, "Patch 5b". Numbers: `docs/params-changelo
 - Minor: a settler's bite and reach shrink only to 14 % and 37 % of a grown crab's
   (`speed_scale` stops at a twentieth of the weight), so its bite is a third of its own body.
 - Minor: a moult's empty shell counts as a shell of the species on the page and may last long; a
-  keeper may take it for a dead crab. For 5c.
+  keeper may take it for a dead crab. Done in 5c.
 - Minor: a male looks for the nearest receptive female in either layer, then mates only within his
   own, so a nearer one in the other layer can hide one within reach (`crab_life::nearest_receptive`).
 - Minor: a larger crab can drive a soft one out of its shelter, except a male a soft female.
