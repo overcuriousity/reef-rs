@@ -809,7 +809,7 @@ impl Walker<'_> {
 /// animal, so none is caught twice, and what is caught is gone before the corals catch.
 ///
 /// - A crab that hunts tries the nearest prey within its reach: a swarm animal by the hazard
-///   `strike_per_s`, a young snail, or for a grown crab a young crab outside its shelter, by
+///   `strike_per_s` (once its appetite falls, only one it has room for in its reserve), a young snail, or for a grown crab a young crab outside its shelter, by
 ///   `crack_per_s` (its shell is left where it was). A catch ends the hunt.
 /// - A crab in its shelter takes from the pools of its prey there and at the neighbouring
 ///   sites `pool_take_per_day × heads / (heads + 1)` heads a day each, a small crab fewer.
@@ -854,9 +854,11 @@ fn strike(
 ) -> f64 {
     let me = &foragers[k].a;
     let reach = claws(def, cd, me);
+    // one that is no longer hungry leaves what its body has no room for
+    let room = def.body.reserve_max * me.c - me.reserve;
     let near = |a: &Animal| {
         let d2 = (a.x - me.x).powi(2) + (a.y - me.y).powi(2);
-        (d2 <= reach.powi(2) && is_prey(w, def, me, a)).then_some(d2)
+        (d2 <= reach.powi(2) && is_prey(w, def, me, a) && (wants >= 1.0 || def.body.assim * a.carbon() <= room)).then_some(d2)
     };
     let nearest = |all: &mut dyn Iterator<Item = (usize, &Animal)>| {
         all.filter_map(|(i, a)| Some((near(a)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
@@ -1657,6 +1659,27 @@ pub(crate) mod tests {
         fill(&mut w, 0.5);
         hunt(&mut w);
         assert!(w.animals.list.is_empty() && state(&w).done);
+    }
+
+    #[test]
+    fn a_nearly_full_crab_leaves_what_it_has_no_room_for() {
+        let caught = |share: f64, prey: &[(u64, f32, f64)]| {
+            let (mut w, x, y) = sure_hunter();
+            for &(id, off, c) in prey {
+                let mut a = crate::animal::tests::animal(id, x + off, y);
+                (a.c, a.reserve) = (c, 0.0);
+                w.animals.list.push(a);
+            }
+            fill(&mut w, share);
+            hunt(&mut w);
+            let left: Vec<u64> = w.animals.list.iter().map(|a| a.id).collect();
+            prey.iter().map(|p| p.0).filter(|id| !left.contains(id)).collect::<Vec<_>>()
+        };
+        // of 1.2e-3 mol C it lacks 3.6e-5; 0.7 of what it eats is built in
+        let (large, small) = ((900, 1.0, 7.0e-5), (901, 2.0, 2.0e-7));
+        assert!(caught(0.97, &[large]).is_empty());
+        assert_eq!(caught(0.97, &[large, small]), [901], "the nearest it has room for");
+        assert_eq!(caught(0.5, &[large, small]), [900], "a hungry one takes the nearest");
     }
 
     #[test]

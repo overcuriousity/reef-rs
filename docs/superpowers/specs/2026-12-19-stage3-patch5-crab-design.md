@@ -136,7 +136,8 @@ The crab runs on the forager machinery (`Forager`, `foragers_turn`, `move_forage
 - falling and righting (sinking, as the trochus);
 - hiding while soft after a moult (it stays in its shelter until hard);
 - dropping its current option when harm rises sharply (it backs off what hurt it);
-- eating less as its reserve fills and nothing when full (added by plan 5d after the first check).
+- eating less as its reserve fills, nothing when full, and no prey it has no room for once it is
+  nearly full (added by plan 5d after the first check).
 
 **Options the network chooses among** (each a written motor program; a choice holds until the
 program ends or at most `option_max_s`, author's call 10 min, then the network chooses again):

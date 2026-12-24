@@ -883,3 +883,25 @@ Aiptasia in seed 7), one hour, as a loss rate a day:
 | 8 not learning | 4.5 | 4.4 | 0.39 |
 
 A rate of 4.7 a day leaves 1 in 100 after a day, as in the check; 0.4 leaves two thirds.
+
+## Patch 5d: do full crabs still waste their catch? (2026-12-24)
+
+The measurement of the section above again: tanks of day 3 of the first check, learning crabs, every
+crab's reserve set full, 3 night hours. "Given off" is the new count `over_c`.
+
+| tank | program | caught, mol C | given off, mol C | fullness after |
+|---|---|---|---|---|
+| 7 | 5c | 1.64e-3 | not counted | |
+| 7 | falling appetite only | 6.80e-4 | 3.43e-4 | |
+| 7 | and only what it has room for | 1.03e-4 | 0 | 0.977 |
+| 9 | 5c | 4.13e-4 | not counted | |
+| 9 | falling appetite only | 5.37e-4 | 2.22e-4 | |
+| 9 | and only what it has room for | 1.48e-4 | 0 | 0.981 |
+
+The plan asked for a catch at least 80 % lower and less than a tenth given off. The second is met.
+The first is met in tank 7 (94 %) and **missed in tank 9 (64 %)**: there the crabs' catch, about
+1.0e-4 mol C once digested, is less than half of the 2.3e-4 or so that eight active crabs burn in
+three hours. The bar had left out that a full crab must replace what it burns.
+
+Trial hour of the six half tanks of the second check: books closed to 3e-14, 4 crabs and 3 frags
+in each, same start for both runs of a seed.

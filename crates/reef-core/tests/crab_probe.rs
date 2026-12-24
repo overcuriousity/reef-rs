@@ -101,8 +101,8 @@ fn watch_crabs() {
 
 /// The lamp and the feeding of patch 4's 30-day check: 1,000 umol at the surface and `FEED_G`
 /// (0.18) g a day in two meals, at 09:00 and 18:00.
-fn as_patch_4_kept(w: &mut World) {
-    let grams: f64 = env("FEED_G").map_or(0.18, |v| v.parse().expect("FEED_G is a number"));
+fn as_patch_4_kept(w: &mut World, grams: f64) {
+    let grams: f64 = env("FEED_G").map_or(grams, |v| v.parse().expect("FEED_G is a number"));
     w.apply(Command::SetLampStrength { surface_par: 1000.0 }).expect("a lamp");
     w.apply(Command::SetFeeder { times_s: vec![9 * 3600, 18 * 3600], grams: grams / 2.0 }).expect("a feeder");
 }
@@ -119,7 +119,7 @@ fn larvae_food(w: &World) -> [f64; 2] {
 #[ignore = "a probe: runs whole tank days"]
 fn watch_food() {
     let mut w = reef_core::load(std::path::Path::new(&env("WORLD").expect("WORLD"))).expect("a tank");
-    as_patch_4_kept(&mut w);
+    as_patch_4_kept(&mut w, 0.18);
     let number = |name: &str, d: u64| env(name).map_or(d, |v| v.parse().expect("a number"));
     let (days, hours) = (number("DAYS", 1), number("HOURS", 24));
     let before = w.inventory();
@@ -253,20 +253,24 @@ struct Doings {
 /// the default tank of `SEED` (7), kept as in patch 4's check with 6 frags of Pocillopora along
 /// the rock, the rock's own pair taken out and 4 grown crabs of each sex put in; with `LEARN=0`
 /// no crab learns. The tank is kept after days 3 and `DAYS` beside `OUT`. `DAYS` (30) of `HOURS` (24).
+/// With `HALF=1` the tank is half as long, with half the crabs, frags and food.
 #[test]
 #[ignore = "the 30-day check: runs whole tank days"]
 fn crab_check() {
     use std::io::Write;
     let (seed, days, hours, learn) = (number("SEED", 7), number("DAYS", 30), number("HOURS", 24), number("LEARN", 1) == 1);
     let mut out = std::fs::File::create(env("OUT").expect("OUT")).expect("a file to write");
-    let cfg = WorldConfig::reference(seed);
+    // half of everything: as dense, and 2.2 times as fast (plan 5d)
+    let half = number("HALF", 0) == 1;
+    let full = WorldConfig::reference(seed);
+    let cfg = WorldConfig { length_cells: if half { full.length_cells / 2 } else { full.length_cells }, ..full };
     let mut w = World::create(cfg, Params::default_params(), 0).expect("a tank");
-    as_patch_4_kept(&mut w);
+    as_patch_4_kept(&mut w, if half { 0.09 } else { 0.18 });
     let sp = crab_species(&w);
     w.animals.foragers.retain(|f| f.crab.is_none());
-    let frags = put_frags(&mut w, 6);
+    let frags = put_frags(&mut w, if half { 3 } else { 6 });
     let mut rng = Rng::new(seed ^ 0x5C0E, 0, 0);
-    let first: Vec<u64> = (0..8).map(|i| put_crab(&mut w, &mut rng, i % 2 == 0, 1.0, 0.5)).collect();
+    let first: Vec<u64> = (0..if half { 4 } else { 8 }).map(|i| put_crab(&mut w, &mut rng, i % 2 == 0, 1.0, 0.5)).collect();
     w.drain_events();
     let start = w.inventory();
     let worth = |f: &Forager| f.a.carbon() + f.crab.as_ref().and_then(|c| c.brood.as_ref()).map_or(0.0, |b| b.carbon());
@@ -363,7 +367,8 @@ fn crab_check() {
                 let (a, b) = (day(&w.animals.today_by_species), day(&w.animals.yesterday_by_species));
                 json!({ "name": def.name, "young": young.len() as u64 * rep, "adults": grown.len() as u64 * rep, "pooled": pooled,
                     "eaten_c": a.eaten_c + b.eaten_c, "caught": a.caught + b.caught,
-                    "by_crabs": a.by_crabs + b.by_crabs, "by_crabs_c": a.by_crabs_c + b.by_crabs_c, "died": a.died + b.died, "born": a.born + b.born })
+                    "by_crabs": a.by_crabs + b.by_crabs, "by_crabs_c": a.by_crabs_c + b.by_crabs_c,
+                    "over_c": a.over_c + b.over_c, "burnt_c": a.burnt_c + b.burnt_c, "died": a.died + b.died, "born": a.born + b.born })
             })
             .collect();
         let crabs: Vec<_> = first

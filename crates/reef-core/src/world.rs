@@ -3930,6 +3930,7 @@ impl World {
             let sd = self.animals.species_today_mut(f.a.species);
             sd.eaten_c += r.ate_c;
             sd.burnt_c += r.d_h2o;
+            sd.over_c += r.over_c;
         }
         if r.died {
             self.animals.today.died += real;

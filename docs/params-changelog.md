@@ -3421,3 +3421,7 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   a crab eats (strikes, pools at its shelter, bites, grazing) falls evenly, to nothing when full.
   Before, a full crab went on catching and gave off what it could not hold (`docs/gates-stage3.md`).
   No satiation curve of a xanthid was looked for.
+- **A crab above `APPETITE_FROM` strikes only at prey it has room for** (author's call, plan 5d, 2026-12-24,
+  before any run of tank days): `assim` × the prey's carbon must fit into what its reserve lacks. The
+  falling appetite alone did not do: a hunt goes on for up to ten minutes, so a nearly full crab
+  still caught, and gave off half of it (`docs/gates-stage3.md`). No new number.

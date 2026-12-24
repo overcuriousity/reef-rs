@@ -79,6 +79,8 @@ pub struct AnimalOut {
     pub died: bool,
     /// Carbon that became particles because it died.
     pub dead_c: f64,
+    /// Reserve beyond what the body holds, given off as dissolved organic matter, mol C.
+    pub over_c: f64,
 }
 
 /// One coral step of an animal's body (design section 5): what it ate goes, beyond its
@@ -168,6 +170,7 @@ pub fn body_step_with(
     // a reserve beyond what the body holds leaves as dissolved organic matter
     let over = (reserve - b.reserve_max * c).max(0.0);
     reserve -= over;
+    out.over_c = over;
     here[Field::DomLC as usize] += over;
     here[Field::Tan as usize] += over * RN;
     here[Field::Po4 as usize] += over * RP;
@@ -673,6 +676,21 @@ mod tests {
         }
         assert_eq!(dead_at.len(), 100, "every starved copepod died within 12 days");
         assert!(dead_at.iter().all(|s| *s > 60), "none in its first hour");
+    }
+
+    #[test]
+    fn what_a_body_cannot_hold_is_told() {
+        let def = &built_in_animals()[0];
+        let step = |reserve: f64| {
+            let a = Animal { reserve: reserve * def.body.reserve_max * def.body.c_adult, ..animal(3, 1.0, 1.0) };
+            body_step(def, &a, &meal(def), &pool_env(0.2), 1.0, 0.9, COR_S)
+        };
+        let (full, hungry) = (step(1.0), step(0.2));
+        // beside it, only what of the meal had no nitrogen or phosphorus to go with it is dissolved
+        let dissolved = |o: &AnimalOut| o.d_pool[Field::DomLC as usize];
+        assert!(full.over_c > 0.0);
+        assert!((full.over_c - (dissolved(&full) - dissolved(&hungry))).abs() < 1e-18, "{}", full.over_c);
+        assert_eq!(hungry.over_c, 0.0);
     }
 
     #[test]

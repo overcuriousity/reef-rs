@@ -258,6 +258,8 @@ pub struct AnimalSpeciesDay {
     /// anemones).
     pub by_crabs: u64,
     pub by_crabs_c: f64,
+    /// Reserve its foragers gave off as more than they hold, mol C.
+    pub over_c: f64,
 }
 
 impl AnimalSpeciesDay {
