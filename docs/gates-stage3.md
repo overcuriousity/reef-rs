@@ -855,8 +855,31 @@ What the records show about the cause (read from the lines, not tested by a run)
 | 9 not | 4.77e-2 | 8 | 2 | 0 | 0 | 0 |
 
 Larvae: both hatched broods (1,300 each) grew (2.5e-7 to 4.7e-7 and 5.1e-7 mol C each in two days),
-so they found food, but about 99 % were lost each day and none was left on the third. What took
-them was not recorded.
+so they found food, but about 99 % were lost each day and none was left on the third. Corals and
+anemones caught 1,005 and 1,096 of them (the crab species' `caught` less `by_crabs`).
 
 Nothing was changed after the result. The lines, the judge and the tanks of days 3 and 30 are kept
 in `.superpowers/check5c` (not in git).
+
+## Patch 5c: causes, measured on the check's saved tanks (2026-12-24)
+
+A scratch test, not kept in the code, on copies of the tanks; at most 3 tank hours each, from midnight.
+
+**Full crabs waste their catch.** Tanks of day 3, every crab's reserve set, 3 night hours:
+
+| tank | reserve, of the fullest | caught, mol C | bodies gained, mol C |
+|---|---|---|---|
+| 7 learning | 1.0 | 1.64e-3 | -9.1e-5 |
+| 7 learning | 0.3 | 1.47e-3 | +8.8e-4 |
+| 9 learning | 1.0 | 4.13e-4 | -1.7e-4 |
+| 9 learning | 0.3 | 8.47e-4 | +4.2e-4 |
+
+**Pocillopora eat the larvae.** 1,300 larvae put into the tanks of day 30 (6 Pocillopora; 28
+Aiptasia in seed 7), one hour, as a loss rate a day:
+
+| tank | all corals | without Aiptasia | without Pocillopora |
+|---|---|---|---|
+| 7 not learning | 4.9 | 4.7 | 0.45 |
+| 8 not learning | 4.5 | 4.4 | 0.39 |
+
+A rate of 4.7 a day leaves 1 in 100 after a day, as in the check; 0.4 leaves two thirds.

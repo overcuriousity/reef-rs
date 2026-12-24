@@ -51,8 +51,9 @@ Measurements: `docs/gates-stage3.md`, "Patch 5c".
 ## Next
 
 - **The 30-day check was run on 2026-12-24 and failed its learning condition** (`docs/gates-stage3.md`,
-  last section): learning crabs caught 38 % more and gained 1.6 % less. Nothing was changed. The
-  owner decides how to go on; the pull request waits for that.
+  last section): learning crabs caught 38 % more and gained 1.6 % less. The owner chose
+  to make full crabs stop eating and to check again: plan
+  `docs/superpowers/plans/2026-12-24-stage3-patch5d-full-crabs-stop.md`, waiting for approval.
 - The corals' re-hatch with the cast.
 
 ## To watch in the 30-day check
