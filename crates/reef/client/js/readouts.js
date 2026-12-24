@@ -317,6 +317,8 @@ export function eventText(event, polypOf = new Map()) {
       return `aiptasia #${e.parent} tore off #${e.piece}`;
     case "PolypDied":
       return `aiptasia #${e.id} died`;
+    case "CoralNipped":
+      return `crab #${e.crab} nipped ${name(e.colony)}`;
     default:
       return `${kind}: ${JSON.stringify(e)}`;
   }

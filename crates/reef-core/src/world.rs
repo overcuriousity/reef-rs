@@ -3681,7 +3681,7 @@ impl World {
     /// rule's fields, decides by its statically dispatched species rule, a crab by its network
     /// (`crab_decide`), and moves (`move_forager`),
     /// side by side; one that reaches the overflow leaves the tank, booked as exported. Then the
-    /// crabs strike (`crabs_hunt`). On the body
+    /// crabs strike (`crabs_hunt`) and bite corals (`crabs_nip`). On the body
     /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
@@ -3741,6 +3741,7 @@ impl World {
             }
         }
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
+        crate::animal::crab::crabs_nip(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());

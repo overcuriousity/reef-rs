@@ -396,7 +396,8 @@ impl Event {
             | E::AnimalAdded { .. }
             | E::AnimalRemoved { .. }
             | E::PolypTorn { .. }
-            | E::PolypDied { .. } => return None,
+            | E::PolypDied { .. }
+            | E::CoralNipped { .. } => return None,
         })
     }
 }

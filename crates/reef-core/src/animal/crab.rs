@@ -11,6 +11,7 @@ use crate::animal::{Animal, Forager, Layer3};
 use crate::config::{DT_S, FINE_M, Layer};
 use crate::coral::species::CORAL_SCENT_LEN;
 use crate::coral::{CoralCell, FREE};
+use crate::dynamics::Event;
 use crate::rng::Rng;
 use crate::world::{Cache, PoolSite, World};
 
@@ -382,6 +383,10 @@ const HUNT_AT: f32 = 3.0;
 const SALT_CHOOSE: u64 = 0xC4AB_0001;
 const SALT_WALK: u64 = 0xC4AB_0002;
 const SALT_STRIKE: u64 = 0xC4AB_0003;
+const SALT_BITE: u64 = 0xC4AB_0004;
+/// A coral so near can be touched, fine cells (author's call); one held back on its way reaches
+/// as far as its claws do.
+const TOUCH_FINE: f32 = 2.0;
 
 /// One step of the crab `f`: it senses; if what it does is over (`is_over`), its network learns
 /// from what came of it and chooses anew; then its reflexes and the program of its choice say
@@ -677,6 +682,75 @@ fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, cd: &CrabDef, 
         w.animals.species_today_mut(species).caught += (n + rng.unit()).floor() as u64;
     }
     c
+}
+
+/// The crabs' bites of a step, in forager order: a crab that nips and has come to a coral
+/// touches it (the cell and those of its colony beside it, whose polyps then pull in by the
+/// coral's own rule) and bites after a delay drawn in `bite_delay_s`. The bite takes `nip_c`
+/// times the mean extension of the living cells touched, from each by its extension, of host
+/// carbon, and the same share of each cell's symbionts down to `sym_remnant`; it goes into the
+/// crab's gut. A colony or cell that is gone or dead by then gives nothing. The bite ends the
+/// choice.
+pub(crate) fn crabs_nip(w: &mut World, foragers: &mut [Forager]) {
+    for f in foragers {
+        let Some(cd) = w.animals.defs.get(f.a.species as usize).and_then(|d| d.crab.as_ref()) else { continue };
+        let Some(c) = f.crab.as_deref_mut().filter(|c| c.opt == Opt::Nip && !c.done) else { continue };
+        match &mut c.bite {
+            None => {
+                let reach = if f.blocked { cd.strike_reach_fine } else { TOUCH_FINE };
+                let Some(k) = coral_near(w, &f.a, reach) else { continue };
+                let (least, most) = cd.bite_delay_s;
+                let u = Rng::new(w.cfg.seed ^ SALT_BITE, w.step, f.a.id).unit();
+                c.bite = Some(Bite { colony: k.colony, x: k.x, y: k.y, in_s: least + u * (most - least) });
+                if let Some((i, cells)) = bitten(w, k.colony, k.x, k.y) {
+                    for kc in cells {
+                        w.corals.colonies[i].cells[kc].touch = 1.0;
+                    }
+                }
+            }
+            Some(b) => {
+                b.in_s -= DT_S;
+                if b.in_s <= 0.0 {
+                    let nip_c = cd.nip_c;
+                    let b = *b;
+                    let lost_c = bite(w, &b, nip_c);
+                    (c.done, c.bite) = (true, None);
+                    c.gut_c += lost_c;
+                    if lost_c > 0.0 {
+                        w.events.push(Event::CoralNipped { crab: f.a.id, colony: b.colony, step: w.step, lost_c });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The living cells a bite at (x, y) of the colony `id` takes from, that cell and those beside
+/// it, with the colony's index; `None` where that cell is no more.
+fn bitten(w: &World, id: u32, x: u16, y: u16) -> Option<(usize, Vec<usize>)> {
+    let i = w.corals.colonies.iter().position(|c| c.id == id && c.alive)?;
+    let cells = &w.corals.colonies[i].cells;
+    cells.iter().find(|k| (k.x, k.y) == (x, y) && k.host_c > 0.0)?;
+    let near = |k: &CoralCell| k.host_c > 0.0 && k.x.abs_diff(x) + k.y.abs_diff(y) <= 1;
+    Some((i, (0..cells.len()).filter(|&kc| near(&cells[kc])).collect()))
+}
+
+/// Takes the bite `b` out of its colony (`crabs_nip`); what it took, mol C.
+fn bite(w: &mut World, b: &Bite, nip_c: f64) -> f64 {
+    let Some((i, cells)) = bitten(w, b.colony, b.x, b.y) else { return 0.0 };
+    let colony = &mut w.corals.colonies[i];
+    let Some(sp) = w.corals.species.get(colony.species as usize) else { return 0.0 };
+    let sym_floor = sp.body.sym_remnant * sp.body.sym_c_m2 * colony.patch_area_m2(sp);
+    let mut lost = 0.0;
+    for &kc in &cells {
+        let cell = &mut colony.cells[kc];
+        let host = (nip_c * f64::from(cell.ext) / cells.len() as f64).min(cell.host_c);
+        let sym = (cell.sym_c * host / cell.host_c).min((cell.sym_c - sym_floor).max(0.0));
+        cell.host_c -= host;
+        cell.sym_c -= sym;
+        lost += host + sym;
+    }
+    lost
 }
 
 #[cfg(test)]
@@ -1230,5 +1304,114 @@ pub(crate) mod tests {
         assert_eq!(w.animals.foragers.len(), 1, "cracked");
         assert!(ate > 0.0);
         assert!(w.drift_since(before) < 1e-9);
+    }
+
+    /// A crab that nips beside the only coral, all of whose polyps are out to `ext`.
+    fn nipper(ext: f32) -> World {
+        let mut w = crate::testutil::coral_world(3);
+        w.corals.colonies.truncate(1);
+        w.animals.foragers.clear();
+        let id = settle_crab(&mut w);
+        set_to(&mut w, id, Opt::Nip);
+        let ((x, y), _) = beside_a_coral(&w);
+        (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y) = (x as f32 + 0.5, y as f32 + 0.5);
+        for c in &mut w.corals.colonies[0].cells {
+            c.ext = ext;
+        }
+        w
+    }
+
+    fn nip(w: &mut World) {
+        let mut all = std::mem::take(&mut w.animals.foragers);
+        crabs_nip(w, &mut all);
+        w.animals.foragers = all;
+        w.step += 1;
+    }
+
+    /// The crab's state, touching.
+    fn state(w: &World) -> &CrabState {
+        w.animals.foragers[0].crab.as_ref().unwrap()
+    }
+
+    #[test]
+    fn the_bite_comes_after_the_delay_and_is_conserved() {
+        let mut w = nipper(1.0);
+        let (before, tissue) = (w.inventory(), w.corals.colonies[0].tissue_c());
+        nip(&mut w);
+        let b = state(&w).bite.expect("it touched the coral");
+        assert!((10.0..=30.0).contains(&b.in_s), "{}", b.in_s);
+        let touched = w.corals.colonies[0].cells.iter().filter(|c| c.touch == 1.0).count();
+        assert!((1..=5).contains(&touched), "{touched} cells feel it");
+        let mut steps = 0;
+        while !state(&w).done {
+            assert_eq!(w.corals.colonies[0].tissue_c(), tissue, "no loss before");
+            nip(&mut w);
+            steps += 1;
+        }
+        assert_eq!(steps, (b.in_s / DT_S).ceil() as i32);
+        let (gut, nip_c) = (state(&w).gut_c, w.animals.defs[5].crab.as_ref().unwrap().nip_c);
+        assert!(gut > nip_c * (1.0 - 1e-9), "host and symbionts: {gut}");
+        assert!((tissue - w.corals.colonies[0].tissue_c() - gut).abs() < 1e-15);
+        assert!(w.drift_since(before) < 1e-12);
+        let id = w.animals.foragers[0].a.id;
+        assert!(matches!(w.events.last(), Some(Event::CoralNipped { crab, lost_c, .. }) if *crab == id && *lost_c == gut));
+        nip(&mut w);
+        assert_eq!(state(&w).gut_c, gut, "one bite a choice");
+    }
+
+    #[test]
+    fn a_closed_coral_loses_little() {
+        let gut = |ext: f32| {
+            let mut w = nipper(ext);
+            for c in &mut w.corals.colonies[0].cells {
+                c.sym_c = 0.0;
+            }
+            (0..5).for_each(|_| nip(&mut w));
+            state(&w).gut_c
+        };
+        let ratio = gut(1.0) / gut(0.1);
+        assert!((ratio - 10.0).abs() < 1e-6, "{ratio}");
+    }
+
+    #[test]
+    fn a_bite_at_what_is_dead_or_gone_takes_nothing() {
+        let gone: [fn(&mut World); 3] = [
+            |w| w.corals.colonies[0].alive = false,
+            |w| w.corals.colonies.clear(),
+            |w| w.corals.colonies[0].cells.iter_mut().for_each(|c| c.host_c = 0.0),
+        ];
+        for go in gone {
+            let mut w = nipper(1.0);
+            nip(&mut w);
+            assert!(state(&w).bite.is_some());
+            go(&mut w);
+            (0..4).for_each(|_| nip(&mut w));
+            assert!(state(&w).done && state(&w).bite.is_none() && state(&w).gut_c == 0.0);
+        }
+    }
+
+    #[test]
+    fn a_coral_pulls_in_when_a_crab_touches_it() {
+        // the corals' answers to a touch, of a network that has learnt to pull in
+        let ext_after = |touch: bool| {
+            let mut w = nipper(1.0);
+            w.corals.colonies[0].behaviour = crate::coral::controller::CoralBehaviour::Network(crate::coral::brain::seeded_net(true));
+            if touch {
+                nip(&mut w);
+            }
+            let b = state(&w).bite;
+            w.animals.foragers.clear();
+            w.step = 0;
+            for _ in 0..4 {
+                w.step();
+            }
+            let mean = |w: &World| {
+                let c = &w.corals.colonies[0].cells;
+                c.iter().map(|k| k.ext).sum::<f32>() / c.len() as f32
+            };
+            (mean(&w), b.is_some())
+        };
+        let ((still, _), (touched, bit)) = (ext_after(false), ext_after(true));
+        assert!(bit && touched < still, "{touched} against {still}");
     }
 }

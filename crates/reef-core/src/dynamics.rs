@@ -66,6 +66,8 @@ pub enum Event {
     PolypTorn { parent: u64, piece: u64, step: u64 },
     /// The polyp `id` died with its colony.
     PolypDied { id: u64, step: u64 },
+    /// The crab `crab` bit the coral `colony`: `lost_c` mol C of host and symbionts, which it ate.
+    CoralNipped { crab: u64, colony: u32, step: u64, lost_c: f64 },
 }
 
 /// How a piece adrift ended.
