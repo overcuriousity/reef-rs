@@ -705,6 +705,7 @@ mod tests {
             c_each: 1e-9,
             age_s: 0.0,
             settled: 0.0,
+            parents: None,
         });
         let r = readings(&w);
         assert!((r.larvae_n - 1500.0 / w.volumes().pool_m3).abs() <= 1e-9 * r.larvae_n, "{}", r.larvae_n);

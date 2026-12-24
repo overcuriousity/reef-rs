@@ -3803,14 +3803,15 @@ impl World {
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
+        let taste = crate::animal::crab::with_own_taste(def, f);
         let mut ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
-                Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
+                Some(slot) => graze_slot_scaled(self, cache, &taste, slot, eat, dt_s, scale),
                 None => Intake::default(),
             }
         } else {
-            intake(self, cache, def, &f.a, eat, dt_s)
+            intake(self, cache, &taste, &f.a, eat, dt_s)
         };
         // on the glass or the rock's face it breathes the front layer's water
         let layer = if f.a.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
@@ -8323,6 +8324,7 @@ mod tests {
             c_each: 1e-7,
             age_s: 3600.0,
             settled: 0.0,
+            parents: None,
         });
         let start = w.inventory();
         let before_n = w.animals.water.cohorts[0].larvae;

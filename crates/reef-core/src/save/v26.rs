@@ -21,7 +21,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::pool::Pool;
-use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnWater};
+use crate::animal::{Animal, AnimalDay, EmptyShell};
+use crate::save::v27::SpawnWater;
 use crate::behaviour::DialDef;
 use crate::config::WorldConfig;
 use crate::coral::rule::CoralRule;
@@ -211,7 +212,7 @@ impl Animals {
             list: self.list,
             foragers: self.foragers.into_iter().map(Forager::upgrade).collect(),
             next_id: self.next_id,
-            water: self.water,
+            water: self.water.upgrade(),
             pools: self.pools,
             shells: self.shells,
             polyps: Vec::new(),
@@ -228,7 +229,7 @@ impl Animals {
             list: a.list,
             foragers: Forager::all_from_current(a.foragers),
             next_id: a.next_id,
-            water: a.water,
+            water: SpawnWater::from_current(a.water),
             pools: a.pools,
             shells: a.shells,
             today: a.today,

@@ -797,6 +797,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Format 27's cohorts had no parents: they load as they were.
+    #[test]
+    fn format_27_cohorts_load() {
+        let dir = temp_dir("format27cohort");
+        let path = dir.join("t.reef");
+        let mut w = crate::testutil::small_world(3);
+        w.animals.water.cohorts.push(crate::animal::tests::cohort(10.0, 20.0, 2.4e-9));
+        w.animals.water.sperm = vec![0.0, 5.0];
+        write_as(&path, 27, &postcard::to_allocvec(&v27::World::from_world(w.clone())).unwrap());
+        let (back, from, _) = load_noted(&path).unwrap();
+        assert_eq!(from, 27);
+        assert_eq!(back.animals.water, w.animals.water);
+        assert!(back.animals.water.cohorts[0].parents.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn a_crab_keeps_what_it_learned_through_a_save() {
         let dir = temp_dir("format28crab");

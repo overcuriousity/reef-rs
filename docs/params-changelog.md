@@ -3374,3 +3374,22 @@ frozen before any simulation with a crab was run.
 - **The crab's hunger clock** (`crab::unfed_s`): the time since its last meal runs up to a day and
   runs back by as long as its body lives on what it took in. Before, any nibble set it to zero.
   Changed before any run that judges the crab; other animals keep theirs.
+
+## 2026-12-24: the crab's life cycle (stage 3, patch 5b)
+
+Entered before any simulation that uses it. In `animals/crab/species.toml`:
+
+- **Moults** (`[crab]`): `moult_days_adult` 60 days at 12 mm, in proportion to the width
+  (assumption); `moult_growth` 1.64 times the carbon a moult (*Menippe* juveniles, 18 % in width,
+  a snippet, cubed); `soft_days` 1.5, `moult_organic` 0.05, `moult_reclaim` 0.5 (assumptions).
+- **Mating**: `mate_scent_fine` 100 fine cells, 30 cm (author's call: the usual scent reach of
+  12 mm would let a tank's one pair almost never meet); `broods_per_mating` 2 in `[body]`
+  (assumption: one carried, one stored).
+- **Larvae** (new `[larva]`): able to settle after 15 days (*Xantho poressa*), dead after 30
+  (assumption), settling 0.5 a day (author's call), deaths 0.1 a day (assumption), breathing 11
+  times an adult's per carbon (derived from the exponent 0.754 of the breathing model already in
+  the file); they feed: clearance 2.3e-10 m³ per s, at most 1.0 of their carbon a day, able to
+  settle from 1.2e-6 mol C (assumptions). The trochus's larvae keep their numbers.
+- **Sexes**: `female_share` 0.5 is now read; until now every crab was female.
+- **Tastes**: the weights of `[[food]]` are now each crab's own, inherited with mutation as its
+  learning numbers are; the first crabs have the file's.

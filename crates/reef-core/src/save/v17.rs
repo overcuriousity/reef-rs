@@ -164,6 +164,7 @@ impl Animals {
                     c_each: c.c_each,
                     age_s: c.age_s,
                     settled: c.settled,
+                    parents: None,
                 })
                 .collect(),
             today: self.water.today,

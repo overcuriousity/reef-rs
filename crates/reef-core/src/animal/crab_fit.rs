@@ -201,7 +201,7 @@ mod tests {
     fn the_shipped_network_agrees_with_the_written_behaviour() {
         let samples: Vec<Sample> = postcard::from_bytes(include_bytes!("../../animals/crab/samples.bin")).unwrap();
         assert!(samples.len() >= 2_000 && samples.iter().all(|(x, opt)| seed_rule(x) == *opt), "{}", samples.len());
-        let g = starting_genome(crate::animal::species::built_in_animals()[5].crab.as_ref().unwrap());
+        let g = starting_genome(&crate::animal::species::built_in_animals()[5], learn_numbers());
         let of_hard: Vec<Sample> = samples.iter().copied().filter(|(x, _)| hard(x)).collect();
         assert!(of_hard.len() >= 200, "{}", of_hard.len());
         let (all, hard) = (agreement(&g, &samples), agreement(&g, &of_hard));

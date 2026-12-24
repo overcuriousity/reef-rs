@@ -147,6 +147,9 @@ pub struct Cohort {
     pub age_s: f64,
     /// Larvae settled but not yet a whole simulated forager (fewer than `represents`).
     pub settled: f64,
+    /// A crab's young: what the mother and the father pass on, in that order; each settler
+    /// draws its own mix. `None` for every other species. Format 28.
+    pub parents: Option<Box<(crab_net::Genome, crab_net::Genome)>>,
 }
 
 impl Cohort {
@@ -297,9 +300,9 @@ impl Animal {
 }
 
 impl Forager {
-    /// Carbon of the forager, structure, reserve and what a crab has in its gut, mol C.
+    /// Carbon of the forager, structure, reserve, and a crab's gut and eggs, mol C.
     pub fn carbon(&self) -> f64 {
-        self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c)
+        self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c + c.brood.as_ref().map_or(0.0, crab::Brood::carbon))
     }
 
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
@@ -333,7 +336,7 @@ impl Forager {
             state: RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
-            crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(c)))),
+            crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
         }
     }
 }
@@ -480,7 +483,7 @@ impl Animals {
             let at = |what: &str| format!("animal {}: {what}", f.a.id);
             let is_crab = self.defs[f.a.species as usize].rule == Some(rule::Rule::Crab);
             match &f.crab {
-                Some(c) if is_crab => c.check().map_err(|e| at(&e))?,
+                Some(c) if is_crab => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
                 None if !is_crab => {}
                 _ => return Err(at("a crab without its network, or another animal with one")),
             }
@@ -499,6 +502,16 @@ impl Animals {
                 if !v.is_finite() || v < 0.0 {
                     return Err(at(&format!("{what} is {v}")));
                 }
+            }
+            let def = &self.defs[c.species as usize];
+            match &c.parents {
+                Some(p) if def.crab.is_some() => {
+                    for g in [&p.0, &p.1] {
+                        crab_net::check_genome(g, def.diet.foods.len()).map_err(|e| at(&e))?;
+                    }
+                }
+                None if def.crab.is_none() => {}
+                _ => return Err(at("a crab's young without their parents, or another animal's with them")),
             }
             if !c.dials.is_finite() || !c.signature.iter().all(|v| v.is_finite()) {
                 return Err(at("its dials or signature have a number that is no number"));
@@ -618,6 +631,7 @@ pub(crate) mod tests {
             c_each,
             age_s: 0.0,
             settled: 0.0,
+            parents: None,
         }
     }
 
@@ -701,6 +715,58 @@ pub(crate) mod tests {
         let mut bad = a.clone();
         bad.foragers[0].crab.as_mut().unwrap().mind.now.0[0] = f32::NAN;
         assert!(bad.check().unwrap_err().contains("weight"));
+    }
+
+    #[test]
+    fn a_broken_life_state_is_refused() {
+        let mut a = Animals::new();
+        a.foragers.push(Forager::of(&a.defs[5], 5, 1));
+        let c = a.foragers[0].crab.as_mut().unwrap();
+        assert_eq!(c.size_c, a.defs[5].body.c_adult, "its shell was made for the body it has");
+        c.sperm = Some(Box::new(c.genome.clone()));
+        c.brood = Some(crab::Brood { eggs: 100.0, c_each: 2.5e-7, left_s: 60.0, father: Box::new(c.genome.clone()) });
+        c.bite = Some(crab::Bite { colony: 1, x: 1, y: 1, in_s: 5.0 });
+        a.check().unwrap();
+        type Edit<'a> = &'a dyn Fn(&mut crab::CrabState);
+        let edits: [(&str, Edit); 9] = [
+            ("shell", &|c| c.size_c = f64::NAN),
+            ("shell", &|c| c.size_c = -1.0),
+            ("eggs", &|c| c.brood.as_mut().unwrap().eggs = -1.0),
+            ("egg", &|c| c.brood.as_mut().unwrap().c_each = f64::INFINITY),
+            ("hatch", &|c| c.brood.as_mut().unwrap().left_s = f64::NAN),
+            ("taste", &|c| c.genome.diet.truncate(1)),
+            ("taste", &|c| c.sperm.as_mut().unwrap().diet[0] = f32::NAN),
+            ("weight", &|c| c.brood.as_mut().unwrap().father.start.0[0] = f32::NAN),
+            ("bite", &|c| c.bite.as_mut().unwrap().in_s = f64::NAN),
+        ];
+        for (what, edit) in edits {
+            let mut bad = a.clone();
+            edit(bad.foragers[0].crab.as_mut().unwrap());
+            let e = bad.check().expect_err(what);
+            assert!(e.contains(what), "{what}: {e}");
+        }
+        // a cohort with parents
+        let g = a.foragers[0].crab.as_ref().unwrap().genome.clone();
+        let mut zoeae = Cohort { species: 5, parents: Some(Box::new((g.clone(), g))), ..tests::cohort(0.0, 10.0, 2.5e-7) };
+        a.water.cohorts.push(zoeae.clone());
+        a.check().unwrap();
+        zoeae.parents.as_mut().unwrap().1.diet[1] = 2.0;
+        a.water.cohorts[0] = zoeae;
+        assert!(a.check().unwrap_err().contains("cohort"));
+        a.water.cohorts[0].parents = None;
+        assert!(a.check().unwrap_err().contains("cohort"), "a crab's young without parents");
+    }
+
+    #[test]
+    fn a_brood_is_counted() {
+        let mut a = Animals::new();
+        a.foragers.push(Forager::of(&a.defs[5], 5, 1));
+        let before = a.elements();
+        let c = a.foragers[0].crab.as_mut().unwrap();
+        c.brood = Some(crab::Brood { eggs: 100.0, c_each: 2.5e-7, left_s: 60.0, father: Box::new(c.genome.clone()) });
+        let mut want = before;
+        want.add(biomass_elements().scaled(2.5e-5));
+        assert!(a.elements().rel_diff(want) < 1e-12 && a.elements() != before);
     }
 
     #[test]

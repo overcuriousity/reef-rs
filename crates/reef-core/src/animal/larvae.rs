@@ -20,7 +20,7 @@ pub struct WaterOut {
 }
 
 /// One step of `dt_s` of the open water's gametes and larvae, in a pool of `pool_m3` at
-/// `temp_c`. In each cohort, by its species' `[spawn]` numbers: eggs are fertilised with the
+/// `temp_c`. In each cohort, by its species' `[spawn]` and larva numbers (`larva()`): eggs are fertilised with the
 /// chance `1 − exp(−beta × S / V × dt)` (S the species' active sperm), the rest die with mean
 /// life `egg_hours`; every egg and larva burns its carbon at `resp_25` by `q10`; larvae older
 /// than `larva_days` settle with hazard `settle_per_day` into the cohort's `settled`; at
@@ -35,9 +35,9 @@ pub fn water_o2_asked(water: &SpawnWater, defs: &[AnimalDef], temp_c: f64, dt_s:
     let mut asked = 0.0;
     for c in &water.cohorts {
         let Some(def) = defs.get(c.species as usize) else { continue };
-        let Some(sp) = def.forager.as_ref().and_then(|f| f.spawn.as_ref()) else { continue };
+        let Some(l) = def.larva() else { continue };
         let b = &def.body;
-        let rate = b.resp_25 * sp.larva_resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d;
+        let rate = b.resp_25 * l.resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d;
         asked += c.carbon() * (1.0 - (-rate).exp());
     }
     asked.max(0.0)
@@ -61,34 +61,37 @@ pub fn step_water_with_o2(
     let sperm = water.sperm.clone();
     for (i, c) in water.cohorts.iter_mut().enumerate() {
         let Some(def) = defs.get(c.species as usize) else { continue };
-        let Some(sp) = def.forager.as_ref().and_then(|f| f.spawn.as_ref()) else { continue };
+        let Some(l) = def.larva() else { continue };
         let b = &def.body;
-        // fertilisation, then the eggs that are left may die
-        let s = sperm.get(c.species as usize).copied().unwrap_or(0.0);
-        let fert = if pool_m3 > 0.0 { c.eggs * (1.0 - (-sp.beta_m3_s() * s / pool_m3 * dt_s).exp()) } else { 0.0 };
-        c.eggs -= fert;
-        c.larvae += fert;
-        water.today.fertilised += fert;
-        let died = c.eggs * (1.0 - (-dt_s / (sp.egg_hours * 3600.0)).exp());
-        c.eggs -= died;
-        out.dead_c += died * c.c_each;
+        // a spawner's eggs: fertilisation, then the eggs that are left may die (a crab's hatch
+        // under their mother)
+        if let Some(sp) = def.forager.as_ref().and_then(|f| f.spawn.as_ref()) {
+            let s = sperm.get(c.species as usize).copied().unwrap_or(0.0);
+            let fert = if pool_m3 > 0.0 { c.eggs * (1.0 - (-sp.beta_m3_s() * s / pool_m3 * dt_s).exp()) } else { 0.0 };
+            c.eggs -= fert;
+            c.larvae += fert;
+            water.today.fertilised += fert;
+            let died = c.eggs * (1.0 - (-dt_s / (sp.egg_hours * 3600.0)).exp());
+            c.eggs -= died;
+            out.dead_c += died * c.c_each;
+        }
         // living on the yolk (larval mass-specific respiration, capped by available O2)
-        let rate = b.resp_25 * sp.larva_resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d * o2_share;
+        let rate = b.resp_25 * l.resp_mult * b.q10.powf((temp_c - 25.0) / 10.0) * dt_d * o2_share;
         let left = (-rate).exp();
         out.burnt_c += c.carbon() * (1.0 - left);
         c.c_each *= left;
         c.age_s += dt_s;
         // baseline planktonic mortality for drifting larvae
-        let mort = c.larvae * (1.0 - (-sp.larva_mort_per_day * dt_d).exp());
+        let mort = c.larvae * (1.0 - (-l.mort_per_day * dt_d).exp());
         c.larvae -= mort;
         out.dead_c += mort * c.c_each;
         // settling, once able (water.today.settled is booked when settlers actually place)
-        if c.age_s >= sp.larva_days * 86_400.0 {
-            let settle = c.larvae * (1.0 - (-sp.settle_per_day * dt_d).exp());
+        if c.age_s >= l.days * 86_400.0 {
+            let settle = c.larvae * (1.0 - (-l.settle_per_day * dt_d).exp());
             c.larvae -= settle;
             c.settled += settle;
         }
-        if c.age_s >= sp.larva_days_max * 86_400.0 {
+        if c.age_s >= l.days_max * 86_400.0 {
             out.dead_c += c.larvae * c.c_each;
             c.larvae = 0.0;
         }

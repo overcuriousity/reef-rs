@@ -82,6 +82,8 @@ impl Weights {
 pub struct Genome {
     pub start: Weights,
     pub learn: Learning,
+    /// How much it likes each food of its species' file, in the file's order, 0 to 1.
+    pub diet: Vec<f32>,
 }
 
 /// What a crab has learned: its network now, the credit its recent choices still hold, and
@@ -98,9 +100,9 @@ pub struct Mind {
 }
 
 impl Genome {
-    /// A network of random weights of spread `scale`.
+    /// A network of random weights of spread `scale`, no taste of its own.
     pub fn random(learn: Learning, rng: &mut Rng, scale: f32) -> Genome {
-        Genome { start: Weights((0..N_W).map(|_| rng.gauss() as f32 * scale).collect()), learn }
+        Genome { start: Weights((0..N_W).map(|_| rng.gauss() as f32 * scale).collect()), learn, diet: Vec::new() }
     }
 }
 
@@ -255,7 +257,7 @@ fn discount(g: &Genome, dt_days: f64) -> f32 {
     g.learn.discount_per_day.powf(dt_days as f32)
 }
 
-/// A young crab's genome: every weight and learning number from one parent or the other by
+/// A young crab's genome: every weight, learning number and taste from one parent or the other by
 /// chance, then mutated by `sigma`: weights by a tenth of it, learning numbers by a factor.
 /// Only what the parents inherited counts, never what they learned.
 pub fn crossover(a: &Genome, b: &Genome, rng: &mut Rng, sigma: f32) -> Genome {
@@ -271,6 +273,7 @@ pub fn crossover(a: &Genome, b: &Genome, rng: &mut Rng, sigma: f32) -> Genome {
         w_stress: pick(a.learn.w_stress, b.learn.w_stress),
         w_mate: pick(a.learn.w_mate, b.learn.w_mate),
     };
+    let mut diet: Vec<f32> = a.diet.iter().zip(&b.diet).map(|(&a, &b)| pick(a, b)).collect();
     for w in &mut start.0 {
         *w = (*w + 0.1 * sigma * rng.gauss() as f32).clamp(-W_MAX, W_MAX);
     }
@@ -281,17 +284,25 @@ pub fn crossover(a: &Genome, b: &Genome, rng: &mut Rng, sigma: f32) -> Genome {
     for v in [&mut l.w_harm, &mut l.w_stress, &mut l.w_mate] {
         *v = (*v * (sigma * rng.gauss() as f32).exp()).clamp(0.0, 100.0);
     }
-    Genome { start, learn: l }
+    for v in &mut diet {
+        *v = (*v * (sigma * rng.gauss() as f32).exp()).clamp(0.0, 1.0);
+    }
+    Genome { start, learn: l, diet }
 }
 
-/// Checks a crab's networks and learning numbers: complete, finite, within their ranges. Names
-/// the first fault.
-pub fn check(g: &Genome, m: &Mind) -> Result<(), String> {
-    for (what, w) in [("inherited", &g.start), ("learned", &m.now)] {
-        if w.0.len() != N_W || !w.0.iter().all(|v| v.abs() <= W_MAX) {
-            return Err(format!("a crab's {what} network has a weight missing or out of range"));
-        }
+/// Whether a network is complete and its weights within their range.
+fn check_weights(what: &str, w: &Weights) -> Result<(), String> {
+    if w.0.len() != N_W || !w.0.iter().all(|v| v.abs() <= W_MAX) {
+        return Err(format!("a crab's {what} network has a weight missing or out of range"));
     }
+    Ok(())
+}
+
+/// Checks a crab's networks and what it inherited (`check_genome`): complete, finite, within
+/// their ranges. Names the first fault.
+pub fn check(g: &Genome, m: &Mind, foods: usize) -> Result<(), String> {
+    check_genome(g, foods)?;
+    check_weights("learned", &m.now)?;
     for w in [&m.credit_policy, &m.credit_value] {
         if w.0.len() != N_W || !w.0.iter().all(|v| v.is_finite()) {
             return Err("a crab's credit has a weight missing or no number".into());
@@ -299,6 +310,16 @@ pub fn check(g: &Genome, m: &Mind) -> Result<(), String> {
     }
     if !m.last_v.is_finite() || !m.reward.is_finite() {
         return Err("a crab's reward or expectation is no number".into());
+    }
+    Ok(())
+}
+
+/// Checks a genome: its network, its learning numbers and its taste for each of the `foods` of
+/// its species.
+pub fn check_genome(g: &Genome, foods: usize) -> Result<(), String> {
+    check_weights("inherited", &g.start)?;
+    if g.diet.len() != foods || !g.diet.iter().all(|v| (0.0..=1.0).contains(v)) {
+        return Err(format!("a crab's taste is not {foods} numbers from 0 to 1"));
     }
     let l = &g.learn;
     for (what, v, least, most) in [
@@ -442,7 +463,7 @@ mod tests {
             };
         }
         m.reward = 0.0;
-        check(&g, &m).unwrap();
+        check(&g, &m, 0).unwrap();
     }
 
     #[test]
@@ -450,13 +471,13 @@ mod tests {
         let g = genome(2);
         let mut m = Mind::new(&g);
         m.now.0[5] = f32::NAN;
-        assert!(check(&g, &m).unwrap_err().contains("weight"));
+        assert!(check(&g, &m, 0).unwrap_err().contains("weight"));
         let mut m = Mind::new(&g);
         m.now.0.pop();
-        assert!(check(&g, &m).is_err(), "a weight is missing");
+        assert!(check(&g, &m, 0).is_err(), "a weight is missing");
         let mut bad = genome(2);
         bad.learn.temperature = 0.0;
-        assert!(check(&bad, &Mind::new(&bad)).unwrap_err().contains("temperature"));
+        assert!(check(&bad, &Mind::new(&bad), 0).unwrap_err().contains("temperature"));
     }
 
     #[test]
@@ -470,7 +491,24 @@ mod tests {
         assert_eq!(crossover(&a, &a, &mut Rng::new(5, 0, 0), 0.0), a);
         let moved = crossover(&a, &a, &mut Rng::new(5, 0, 0), 0.1);
         assert_ne!(moved, a);
-        check(&moved, &Mind::new(&moved)).unwrap();
+        check(&moved, &Mind::new(&moved), 0).unwrap();
+    }
+
+    #[test]
+    fn a_young_crab_inherits_its_taste() {
+        let (mut a, mut b) = (genome(1), genome(2));
+        (a.diet, b.diet) = (vec![0.0, 0.1, 0.2, 0.3], vec![1.0, 0.9, 0.8, 0.7]);
+        let mut from_a = 0;
+        for k in 0..50 {
+            let child = crossover(&a, &b, &mut Rng::new(k, 0, 0), 0.0);
+            assert_eq!(child.diet.len(), 4);
+            assert!((0..4).all(|i| child.diet[i] == a.diet[i] || child.diet[i] == b.diet[i]));
+            from_a += (0..4).filter(|&i| child.diet[i] == a.diet[i]).count();
+        }
+        assert!((60..140).contains(&from_a), "{from_a} of 200");
+        let moved = crossover(&b, &b, &mut Rng::new(1, 0, 0), 0.5);
+        assert!(moved.diet != b.diet && moved.diet.iter().all(|v| (0.0..=1.0).contains(v)), "{:?}", moved.diet);
+        assert!(check(&moved, &Mind::new(&moved), 3).unwrap_err().contains("taste"), "one too many");
     }
 
     #[test]

@@ -41,12 +41,19 @@ pub struct CrabState {
     pub gut_c: f64,
     /// The coral it has touched and will bite.
     pub bite: Option<Bite>,
-    /// Time since its last moult and time its new shell stays soft, s (plan 5b; 0 until then).
+    /// The structural carbon its shell was made for, mol; it outgrows it only so far
+    /// (`crab_life::growth_limit`).
+    pub size_c: f64,
+    /// Time since its last moult and time its new shell stays soft, s.
     pub moult_s: f64,
     pub soft_s: f64,
-    /// A female that would mate, and the broods her stored sperm still lasts for (plan 5b).
+    /// A female that would mate.
     pub receptive: bool,
+    /// The genome of the male whose sperm she carries, and the broods it still lasts for.
+    pub sperm: Option<Box<Genome>>,
     pub broods_left: u8,
+    /// The eggs under her abdomen.
+    pub brood: Option<Brood>,
     /// Reward since the tank day began, and over the whole day before, upkeep days.
     pub reward_today: f64,
     pub reward_yesterday: f64,
@@ -56,6 +63,23 @@ pub struct CrabState {
     /// in the recording its first network is fitted to (`crab_fit`).
     #[serde(skip)]
     pub(crate) written: bool,
+}
+
+/// The eggs a female carries: how many, the carbon of one, mol, the time to their hatching at
+/// 25 degrees C, s, and their father's genome (he may be long gone).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Brood {
+    pub eggs: f64,
+    pub c_each: f64,
+    pub left_s: f64,
+    pub father: Box<Genome>,
+}
+
+impl Brood {
+    /// The eggs' carbon, mol C.
+    pub fn carbon(&self) -> f64 {
+        self.eggs * self.c_each
+    }
 }
 
 /// A bite to come: a colony's fine cell and the time left, s.
@@ -68,8 +92,9 @@ pub struct Bite {
 }
 
 impl CrabState {
-    /// A crab with the network `genome`, nothing learned, looking for a shelter.
-    pub fn new(genome: Genome) -> CrabState {
+    /// A crab of `size_c` structural carbon with the network `genome`, nothing learned, looking
+    /// for a shelter.
+    pub fn new(genome: Genome, size_c: f64) -> CrabState {
         CrabState {
             mind: Mind::new(&genome),
             genome,
@@ -84,10 +109,13 @@ impl CrabState {
             hidden: false,
             gut_c: 0.0,
             bite: None,
+            size_c,
             moult_s: 0.0,
             soft_s: 0.0,
             receptive: false,
+            sperm: None,
             broods_left: 0,
+            brood: None,
             reward_today: 0.0,
             reward_yesterday: 0.0,
             learning: true,
@@ -95,17 +123,28 @@ impl CrabState {
         }
     }
 
-    /// Checks its numbers; names the first fault.
-    pub fn check(&self) -> Result<(), String> {
-        crab_net::check(&self.genome, &self.mind)?;
+    /// Checks its numbers, a crab of a species with `foods` foods; names the first fault.
+    pub fn check(&self, foods: usize) -> Result<(), String> {
+        crab_net::check(&self.genome, &self.mind, foods)?;
+        let stored = self.sperm.iter().chain(self.brood.iter().map(|b| &b.father));
+        for g in stored {
+            crab_net::check_genome(g, foods)?;
+        }
+        let brood = |v: fn(&Brood) -> f64| self.brood.as_ref().map_or(0.0, v);
+        // (a bite's time may be a step below 0 in the step it falls due)
+        let bite_s = self.bite.map_or(0.0, |b| if b.in_s < 0.0 { 0.0 } else { b.in_s });
         for (what, v) in [
+            ("shell's size", self.size_c),
+            ("eggs", brood(|b| b.eggs)),
+            ("carbon of an egg", brood(|b| b.c_each)),
+            ("time to the hatch", brood(|b| b.left_s)),
             ("time at its choice", self.opt_s),
             ("time without finding", self.lack_s),
             ("walk", f64::from(self.walked)),
             ("gut", self.gut_c),
             ("time since its moult", self.moult_s),
             ("time its shell stays soft", self.soft_s),
-            ("time to its bite", self.bite.map_or(0.0, |b| b.in_s.max(0.0))),
+            ("time to its bite", bite_s),
         ] {
             if !v.is_finite() || v < 0.0 {
                 return Err(format!("a crab's {what} is {v}"));
@@ -176,13 +215,27 @@ pub fn seed_rule(x: &[f32; N_CIN]) -> Opt {
 }
 
 /// The network the first crabs start with, fitted to the behaviour of rubble crabs, and the
-/// learning numbers of their species file.
-pub fn starting_genome(def: &CrabDef) -> Genome {
+/// learning numbers and tastes of their species file (`learn`, `def.diet`).
+pub fn starting_genome(def: &AnimalDef, learn: Learning) -> Genome {
     static START: std::sync::OnceLock<Weights> = std::sync::OnceLock::new();
     let start = START.get_or_init(|| {
         postcard::from_bytes(include_bytes!("../../animals/crab/stock.bin")).expect("animals/crab/stock.bin is a network")
     });
-    Genome { start: start.clone(), learn: def.seed }
+    Genome { start: start.clone(), learn, diet: def.diet.foods.iter().map(|(_, w)| *w as f32).collect() }
+}
+
+/// The species `def` with the tastes of the crab `f` in place of its file's.
+pub(crate) fn with_own_taste<'a>(def: &'a AnimalDef, f: &Forager) -> std::borrow::Cow<'a, AnimalDef> {
+    use std::borrow::Cow;
+    let Some(c) = &f.crab else { return Cow::Borrowed(def) };
+    if def.diet.foods.iter().zip(&c.genome.diet).all(|((_, w), own)| *w as f32 == *own) {
+        return Cow::Borrowed(def); // the first crabs': the file's
+    }
+    let mut own = def.clone();
+    for ((_, w), taste) in own.diet.foods.iter_mut().zip(&c.genome.diet) {
+        *w = f64::from(*taste);
+    }
+    Cow::Owned(own)
 }
 
 /// What the network reads, in this order; each from -1 to 1. An open-ended sense `v` (light,
@@ -257,7 +310,7 @@ impl Around {
             }
         }
         Around {
-            s: sense_forager(w, cache, def, f),
+            s: sense_forager(w, cache, &with_own_taste(def, f), f),
             prey: nearest.map(|(_, dx, dy)| (dx, dy)),
             prey_n,
             coral: coral_near(w, &f.a, reach),
@@ -1207,6 +1260,37 @@ pub(crate) mod tests {
         assert!((v(0.0, 0.1, 0.0) + 0.1 * drives.w_harm).abs() < 1e-6);
         assert!((v(0.0, 0.0, 0.5) + 0.5 * drives.w_stress).abs() < 1e-6);
         assert_eq!(v(0.0, -0.1, 0.0), 0.0, "healing is no reward");
+    }
+
+    #[test]
+    fn a_crab_eats_by_its_own_taste() {
+        let meal = |particles: f32| {
+            let mut w = crate::testutil::small_world(3);
+            settle_crab(&mut w);
+            for s in &mut w.reg.strains {
+                s.pore_c.fill(0.0);
+                s.pool_c = 0.0;
+            }
+            let water = w.build_cache().vol.pore_water_m3.clone();
+            for (f, share) in [(crate::fields::Field::PomC, 1.0), (crate::fields::Field::PomN, 0.15), (crate::fields::Field::PomP, 0.01)] {
+                for (c, v) in w.pore.f[f as usize].iter_mut().zip(&water) {
+                    *c = v * share;
+                }
+            }
+            let c = w.animals.foragers[0].crab.as_mut().unwrap();
+            (c.genome.diet[2], c.genome.diet[3]) = (particles, particles);
+            let tasted = {
+                let f = &w.animals.foragers[0];
+                sense_crab(&w, &w.build_cache(), &w.animals.defs[5], f)[CIN_FOOD_HERE]
+            };
+            let cache = w.build_cache();
+            let mut f = w.animals.foragers.remove(0);
+            w.forager_body(&cache, &mut f, 1.0, 0.0, 1.0, 60.0);
+            (w.animals.today.eaten_c, tasted)
+        };
+        assert_eq!(meal(0.0), (0.0, 0.0));
+        let (ate, tasted) = meal(1.0);
+        assert!(ate > 0.0 && tasted > 0.0, "{ate} {tasted}");
     }
 
     #[test]

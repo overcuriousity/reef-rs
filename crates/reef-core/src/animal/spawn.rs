@@ -50,6 +50,7 @@ pub fn spawn(def: &AnimalDef, f: &mut Forager, breed: f32, rng: &mut Rng, sigma:
             c_each,
             age_s: 0.0,
             settled: 0.0,
+            parents: None,
         }))
     } else {
         let c = (full * c_each).min(f.a.reserve);
@@ -67,8 +68,11 @@ pub fn draw_female(seed: u64, id: u64, female_share: f64) -> bool {
 }
 
 /// The sex of a new forager `id` of species `def` in the tank of `seed`: drawn by its species'
-/// `female_share`; female for a species that does not spawn.
+/// `female_share` (the crab's is its body's); female for a species that does not spawn.
 pub fn female_of(def: &AnimalDef, seed: u64, id: u64) -> bool {
+    if def.crab.is_some() {
+        return draw_female(seed, id, def.body.female_share);
+    }
     match def.forager.as_ref().and_then(|f| f.spawn.as_ref()) {
         Some(sp) => draw_female(seed, id, sp.female_share),
         None => true,
@@ -176,6 +180,15 @@ mod tests {
         assert_eq!(a.dials, b.dials, "the same draws, the same dials");
         assert_ne!(eggs(2).dials, a.dials);
         assert_eq!(a.signature, f.a.signature);
+    }
+
+    #[test]
+    fn crabs_are_of_both_sexes() {
+        let defs = built_in_animals();
+        let females = (0..200).filter(|&id| female_of(&defs[5], 7, id)).count();
+        assert!((70..=130).contains(&females), "{females} of 200");
+        let share = defs[1].forager.as_ref().unwrap().spawn.as_ref().unwrap().female_share;
+        assert!((0..200).all(|id| female_of(&defs[1], 7, id) == draw_female(7, id, share)), "the trochus's as before");
     }
 
     #[test]

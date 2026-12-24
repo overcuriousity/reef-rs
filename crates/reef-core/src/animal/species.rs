@@ -217,6 +217,9 @@ pub struct AnimalDef {
     /// What the crab's body can do and the numbers its learning starts with; only with
     /// `Rule::Crab`.
     pub crab: Option<CrabDef>,
+    /// The file's `[larva]`: a species whose females carry their eggs and release larvae. Read
+    /// both kinds of larvae through `larva()`.
+    pub larva: Option<LarvaDef>,
     /// The life stage a prey species is eaten in, for those not eaten at every stage
     /// (`eats_animals` names them all).
     pub prey_stage: Vec<(String, Stage)>,
@@ -324,6 +327,36 @@ impl SpawnDef {
     }
 }
 
+/// How a species' drifting larvae live, whether they live on their yolk or feed: the crab's
+/// file has it as `[larva]`, the trochus's in its `[spawn]` (`AnimalDef::larva`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LarvaDef {
+    /// Days until a larva can settle, and after which one still adrift dies.
+    pub days: f64,
+    pub days_max: f64,
+    /// Hazard of settling for a larva that can settle, and of dying adrift, per day.
+    pub settle_per_day: f64,
+    pub mort_per_day: f64,
+    /// How many times an adult's breathing per carbon a larva's is.
+    pub resp_mult: f64,
+    /// How it feeds; `None`: it lives on its yolk.
+    #[serde(default)]
+    pub feeding: Option<LarvaFeeding>,
+}
+
+/// How a drifting larva feeds.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LarvaFeeding {
+    /// Water a larva clears of food, m³ per s.
+    pub clearance_m3_s: f64,
+    /// The most it eats, share of its own carbon per day.
+    pub ration_per_day: f64,
+    /// The carbon a larva must have to settle, mol.
+    pub settle_c: f64,
+}
+
 /// What the crab can do beyond a forager's body (design 2026-12-19-stage3-patch5-crab-design.md);
 /// units and sources in its file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -345,6 +378,18 @@ pub struct CrabDef {
     pub bite_delay_s: (f64, f64),
     /// How many times its resting breathing it breathes out of its shelter.
     pub active_resp_mult: f64,
+    /// Days between two moults of a crab of `c_adult`; in proportion to its width for others.
+    pub moult_days_adult: f64,
+    /// The most a body grows from one moult to the next, times.
+    pub moult_growth: f64,
+    /// How long a new shell takes to harden, days.
+    pub soft_days: f64,
+    /// The organic part of a shed shell, share of the structural carbon.
+    pub moult_organic: f64,
+    /// The share of a shed shell's carbonate the crab takes back.
+    pub moult_reclaim: f64,
+    /// How far a male smells a receptive female, fine cells.
+    pub mate_scent_fine: f32,
     /// The learning numbers of a tank's first crabs.
     pub seed: Learning,
 }
@@ -416,6 +461,8 @@ struct AnimalFile {
     forager: Option<ForagerFile>,
     #[serde(default)]
     crab: Option<CrabDef>,
+    #[serde(default)]
+    larva: Option<LarvaDef>,
     #[serde(rename = "prey", default)]
     prey: Vec<PreyEntry>,
     #[serde(default)]
@@ -484,6 +531,21 @@ impl AnimalDef {
         self.prey_stage.iter().find(|(n, _)| n == species).map(|(_, s)| *s)
     }
 
+    /// How its drifting larvae live: the trochus's by `[spawn]`, the crab's by `[larva]`.
+    pub fn larva(&self) -> Option<LarvaDef> {
+        self.larva.or_else(|| {
+            let sp = self.forager.as_ref()?.spawn.as_ref()?;
+            Some(LarvaDef {
+                days: sp.larva_days,
+                days_max: sp.larva_days_max,
+                settle_per_day: sp.settle_per_day,
+                mort_per_day: sp.larva_mort_per_day,
+                resp_mult: sp.larva_resp_mult,
+                feeding: None,
+            })
+        })
+    }
+
     /// Whether it eats an animal of `species` in life stage `stage`.
     pub fn eats(&self, species: &str, stage: u8) -> bool {
         self.eats_animals.iter().any(|n| n == species)
@@ -550,6 +612,12 @@ impl AnimalDef {
             }
             plain_all(t, &["seed"], "crab")?;
         }
+        if let Some(toml::Value::Table(t)) = table.get_mut("larva") {
+            if let Some(toml::Value::Table(feeding)) = t.get_mut("feeding") {
+                plain_all(feeding, &[], "larva.feeding")?;
+            }
+            plain_all(t, &["feeding"], "larva")?;
+        }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
                 plain_all(t, &["reach"], at)?;
@@ -602,6 +670,7 @@ impl AnimalDef {
                 spawn: f.spawn,
             }),
             crab: f.crab,
+            larva: f.larva,
             prey_stage,
             pool: f.pool,
             represents: f.represents,
@@ -776,6 +845,9 @@ impl AnimalDef {
                     ("crab.strike_reach_fine", f64::from(c.strike_reach_fine)),
                     ("crab.nip_c", c.nip_c),
                     ("crab.active_resp_mult", c.active_resp_mult),
+                    ("crab.moult_days_adult", c.moult_days_adult),
+                    ("crab.soft_days", c.soft_days),
+                    ("crab.mate_scent_fine", f64::from(c.mate_scent_fine)),
                     ("crab.seed.temperature", f64::from(c.seed.temperature)),
                 ] {
                     above_zero(what, v)?;
@@ -799,11 +871,40 @@ impl AnimalDef {
                 ] {
                     share(what, f64::from(v))?;
                 }
+                share("crab.moult_organic", c.moult_organic)?;
+                share("crab.moult_reclaim", c.moult_reclaim)?;
+                if !c.moult_growth.is_finite() || c.moult_growth <= 1.0 {
+                    return Err(format!("crab.moult_growth must be above 1, is {}", c.moult_growth));
+                }
+                if self.larva.is_none() {
+                    return Err("a species on the rule Crab needs its [larva] table".into());
+                }
                 if !c.bite_delay_s.1.is_finite() || c.bite_delay_s.1 < c.bite_delay_s.0 {
                     return Err("crab.bite_delay_s must be the least and the most seconds, in that order".into());
                 }
             }
             (None, false) => {}
+        }
+        if let Some(l) = &self.larva {
+            if self.crab.is_none() {
+                return Err("only a species on the rule Crab has a [larva] table".into());
+            }
+            for (what, v) in [("larva.days", l.days), ("larva.settle_per_day", l.settle_per_day), ("larva.resp_mult", l.resp_mult)] {
+                above_zero(what, v)?;
+            }
+            number("larva.mort_per_day", l.mort_per_day)?;
+            if !l.days_max.is_finite() || l.days_max <= l.days {
+                return Err("larva.days_max must be above larva.days".into());
+            }
+            if let Some(f) = &l.feeding {
+                for (what, v) in [
+                    ("larva.feeding.clearance_m3_s", f.clearance_m3_s),
+                    ("larva.feeding.ration_per_day", f.ration_per_day),
+                    ("larva.feeding.settle_c", f.settle_c),
+                ] {
+                    above_zero(what, v)?;
+                }
+            }
         }
         if let Some(p) = &self.pool {
             if self.plan != AnimalPlan::Swarm {
@@ -1160,6 +1261,40 @@ mod tests {
         assert_eq!((k.seed.lr_policy, k.seed.temperature, k.seed.w_harm), (0.01, 1.0, 5.0));
         assert!(!c.sheet.summary.is_empty());
         c.validate().unwrap();
+    }
+
+    #[test]
+    fn crab_file_has_a_life_cycle() {
+        let c = built_in_animals().remove(5);
+        let k = c.crab.as_ref().unwrap();
+        assert_eq!((k.moult_days_adult, k.moult_growth, k.soft_days), (60.0, 1.64, 1.5));
+        assert_eq!((k.moult_organic, k.moult_reclaim, k.mate_scent_fine), (0.05, 0.5, 100.0));
+        assert_eq!(c.body.broods_per_mating, 2);
+        let z = c.larva().unwrap();
+        assert_eq!((z.days, z.days_max, z.settle_per_day, z.mort_per_day, z.resp_mult), (15.0, 30.0, 0.5, 0.1, 11.0));
+        assert_eq!(z.feeding, Some(LarvaFeeding { clearance_m3_s: 2.3e-10, ration_per_day: 1.0, settle_c: 1.2e-6 }));
+        // the trochus's larvae live on their yolk, by its [spawn] table
+        let t = built_in_animals().remove(1);
+        let sp = t.forager.as_ref().unwrap().spawn.clone().unwrap();
+        let l = t.larva().unwrap();
+        assert_eq!((l.days, l.days_max, l.settle_per_day, l.mort_per_day, l.resp_mult), (sp.larva_days, sp.larva_days_max, sp.settle_per_day, sp.larva_mort_per_day, sp.larva_resp_mult));
+        assert_eq!(l.feeding, None);
+        assert!(built_in_animals()[0].larva().is_none());
+    }
+
+    #[test]
+    fn a_crab_s_larva_numbers_are_checked() {
+        let bad = |edit: &dyn Fn(&mut LarvaDef)| {
+            let mut d = built_in_animals().remove(5);
+            edit(d.larva.as_mut().unwrap());
+            d.validate().unwrap_err()
+        };
+        assert!(bad(&|l| l.days_max = 15.0).contains("larva.days_max"));
+        assert!(bad(&|l| l.resp_mult = f64::NAN).contains("larva.resp_mult"));
+        assert!(bad(&|l| l.feeding.as_mut().unwrap().settle_c = 0.0).contains("settle_c"));
+        let mut d = built_in_animals().remove(5);
+        d.crab.as_mut().unwrap().moult_growth = 1.0;
+        assert!(d.validate().unwrap_err().contains("moult_growth"));
     }
 
     #[test]

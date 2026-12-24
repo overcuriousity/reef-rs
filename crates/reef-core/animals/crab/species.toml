@@ -44,7 +44,7 @@ stage = "Young"
 
 [body]
 c_adult = { value = 4.0e-3, unit = "mol C per head (structure)", source = "derived: 0.5 g wet (above), 33 % dry (whole Carcinus maenas, MEPS 667:99), 65 % of that organic (its energy content per dry and ash-free dry weight), the note 2.2; 45 % carbon of organic matter is an assumption: 48 mg C" }
-c_egg = { value = 2.5e-7, unit = "mol C per egg", source = "derived: Leptodius eggs of 0.36 mm (PeerJ 12:e16916, the note 2.7), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions): 3 ug C. Read from patch 5b on" }
+c_egg = { value = 2.5e-7, unit = "mol C per egg", source = "derived: Leptodius eggs of 0.36 mm (PeerJ 12:e16916, the note 2.7), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions): 3 ug C." }
 reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the trochus: no reserve share of a small crab was found" }
 resp_25 = { value = 0.029, unit = "mol O2 per mol C per day at 25 degrees C", source = "derived from Katsanevakis et al. 2007, Mar. Biol. 151:343 (Pachygrapsus marmoratus, a grapsid; abstract only; body mass taken to be in g), the note 2.3: 10 umol O2 per g wet per h at 26 C for 0.5 g, 120 umol a day against 4.0e-3 mol C, over q10 for one degree" }
 q10 = { value = 1.48, unit = "-", source = "derived from the same model's activation energy of 0.298 eV, the note 2.3" }
@@ -65,13 +65,14 @@ anoxia_hours = { value = 6.0, unit = "h, mean time to death without oxygen", sou
 harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
 heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
 feed_share = { value = 0.03, unit = "share of the kind's living carbon per day", source = "author's call: about a day's resting burning" }
-brood_size = { value = 1300.0, unit = "young per adult head and brood", source = "derived: Leptodius carries a mean of 4,529 eggs at 18 mm (PeerJ 12:e16916, the note 2.7), by the cube of the width at 12 mm. Read from patch 5b on" }
-brood_reserve = { value = 0.12, unit = "share of structural carbon", source = "author's call: a brood is 0.08 of c_adult; the rest keeps a brooding female from starving at once. Read from patch 5b on" }
-brood_days = { value = 9.0, unit = "days", source = "Xantho poressa eggs hatch after about 9 days at 25 C (abstract, the note 2.7). Read from patch 5b on" }
+brood_size = { value = 1300.0, unit = "young per adult head and brood", source = "derived: Leptodius carries a mean of 4,529 eggs at 18 mm (PeerJ 12:e16916, the note 2.7), by the cube of the width at 12 mm." }
+brood_reserve = { value = 0.12, unit = "share of structural carbon", source = "author's call: a brood is 0.08 of c_adult; the rest keeps a brooding female from starving at once." }
+brood_days = { value = 9.0, unit = "days", source = "Xantho poressa eggs hatch after about 9 days at 25 C (abstract, the note 2.7)." }
 jump_mm = { value = 0.0, unit = "mm", source = "a crab does not jump" }
 sink_speed = { value = 0.12, unit = "m per s", source = "derived: a body 8 mm thick, a tenth to a fifth denser than sea water (assumption), falling with a drag coefficient of 1 (assumption)" }
 shell_mol_per_c = { value = 0.14, unit = "mol CaCO3 per mol structural C", source = "assumption: all of a crab's ash (35 % of dry weight) taken as calcium carbonate against 45 % carbon in the rest, the note 2.2" }
 female_share = { value = 0.5, unit = "share of newborns that are female", source = "assumption" }
+broods_per_mating = { value = 2, unit = "broods", source = "assumption: one carried and one from stored sperm; Menippe stores sperm and spawns several times from one mating (snippet, the note 2.7)" }
 
 [forager]
 walks_glass = false
@@ -91,6 +92,12 @@ crack_per_s = { value = 0.005, unit = "hazard per s of cracking a young snail in
 nip_c = { value = 3.4e-6, unit = "mol host C per bite of fully extended polyps", source = "author's call: a claw tip 1.5 mm across takes 1.5 mm square of tissue at the stony corals' 1.5 mol C per m2" }
 bite_delay_s = { value = [10.0, 30.0], unit = "s from the touch to the bite, least and most", source = "framework design 2026-12-07, section 8 (owner: touch first, bite a moment later; the span is the author's call)" }
 active_resp_mult = { value = 2.0, unit = "times its resting breathing while out of its shelter", source = "assumption: active crabs breathe a few times faster than resting ones; no xanthid value was found" }
+moult_days_adult = { value = 60.0, unit = "days between moults at 12 mm; in proportion to the width", source = "assumption: no moult interval of an adult small xanthid was found (the note 2.7)" }
+moult_growth = { value = 1.64, unit = "times the structural carbon a moult", source = "Menippe mercenaria juveniles widen by 18 % a moult (TW93, snippet, the note 2.7), cubed" }
+soft_days = { value = 1.5, unit = "days", source = "assumption: 1 to 2 days until a small crab's shell is hard" }
+moult_organic = { value = 0.05, unit = "share of the structural carbon", source = "assumption: the organic part of the shed shell" }
+moult_reclaim = { value = 0.5, unit = "share of the shell's carbonate", source = "assumption: crabs eat part of their moult" }
+mate_scent_fine = { value = 100.0, unit = "fine cells of 3 mm", source = "author's call: 30 cm; at the usual scent reach of 12 mm a tank's one pair would almost never meet" }
 
 [crab.seed]
 lr_policy = { value = 0.01, unit = "-", source = "author's call: crabs change after a few to some tens of trials (the note 2.6); no rate was found" }
@@ -100,7 +107,20 @@ trace_decay = { value = 0.9, unit = "per choice", source = "author's call: credi
 temperature = { value = 1.0, unit = "-", source = "author's call: it follows its preferences as they were fitted" }
 w_harm = { value = 5.0, unit = "days of upkeep per unit of harm", source = "author's call" }
 w_stress = { value = 1.0, unit = "days of upkeep per day at full stress", source = "author's call" }
-w_mate = { value = 2.0, unit = "days of upkeep per mating", source = "author's call; read from patch 5b on" }
+w_mate = { value = 2.0, unit = "days of upkeep per mating", source = "author's call" }
+
+# Its larvae: a prezoea, four zoeae that feed, and a megalopa that settles.
+[larva]
+days = { value = 15.0, unit = "days until it can settle", source = "Xantho poressa reaches the megalopa in about 15 days at 25 C (NO21, abstract, the note 2.7)" }
+days_max = { value = 30.0, unit = "days", source = "assumption: twice that" }
+settle_per_day = { value = 0.5, unit = "hazard per day once able", source = "author's call" }
+mort_per_day = { value = 0.1, unit = "hazard per day adrift", source = "assumption: zoeal mortality of Eurytium limosum was negligible in culture (KU81, snippet, the note 2.7); a tank is rougher" }
+resp_mult = { value = 11.0, unit = "times the adult's breathing per carbon", source = "derived from the Pachygrapsus model's mass exponent of 0.754 (the note 2.3): an egg's carbon against an adult's, 16,000 to the power 0.246" }
+
+[larva.feeding]
+clearance_m3_s = { value = 2.3e-10, unit = "m3 water per larva per s", source = "assumption: 20 mL a day" }
+ration_per_day = { value = 1.0, unit = "share of its own carbon per day, at most", source = "assumption" }
+settle_c = { value = 1.2e-6, unit = "mol C per larva able to settle", source = "assumption: about five times an egg" }
 
 [[stage]]
 name = "young"

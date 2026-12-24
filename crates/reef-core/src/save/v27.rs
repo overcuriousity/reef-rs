@@ -4,6 +4,8 @@
 //! Differences from format 28:
 //! - `animal::Forager` had no `crab`: the frozen `Forager` here (read by formats 25 to 27) and
 //!   the `Animals` holding those.
+//! - `animal::Cohort` had no `parents`: the frozen `Cohort` and `SpawnWater` here (read by
+//!   formats 19 to 27).
 //! - `Event::CoralNipped`, appended last, reads old data unchanged; the animal species are not
 //!   saved, nor are the coral species' scents (`World::from_bytes` fills both).
 //!
@@ -13,7 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::animal::pool::Pool;
 use crate::animal::rule::RuleState;
-use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnWater, polyp::Polyp};
+use crate::animal::species::SCENT_LEN;
+use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnDay, polyp::Polyp};
+use crate::behaviour::Dials;
 use crate::config::WorldConfig;
 use crate::coral::Corals;
 use crate::current::Current;
@@ -52,7 +56,74 @@ impl Forager {
     }
 }
 
-/// Every animal as format 27 stored them: today's with the frozen foragers.
+/// A cohort as formats 19 to 27 stored it: today's without parents.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cohort {
+    pub species: u16,
+    pub mother: u64,
+    pub dials: Dials,
+    pub signature: [f32; SCENT_LEN],
+    pub eggs: f64,
+    pub larvae: f64,
+    pub c_each: f64,
+    pub age_s: f64,
+    pub settled: f64,
+}
+
+/// The open water's gametes and larvae as formats 19 to 27 stored them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpawnWater {
+    pub sperm: Vec<f64>,
+    pub cohorts: Vec<Cohort>,
+    pub today: SpawnDay,
+    pub yesterday: SpawnDay,
+}
+
+impl SpawnWater {
+    pub(crate) fn upgrade(self) -> crate::animal::SpawnWater {
+        let cohort = |c: Cohort| crate::animal::Cohort {
+            species: c.species,
+            mother: c.mother,
+            dials: c.dials,
+            signature: c.signature,
+            eggs: c.eggs,
+            larvae: c.larvae,
+            c_each: c.c_each,
+            age_s: c.age_s,
+            settled: c.settled,
+            parents: None,
+        };
+        crate::animal::SpawnWater {
+            sperm: self.sperm,
+            cohorts: self.cohorts.into_iter().map(cohort).collect(),
+            today: self.today,
+            yesterday: self.yesterday,
+        }
+    }
+
+    /// Today's as these formats store them, the crabs' young left out.
+    pub(crate) fn from_current(w: crate::animal::SpawnWater) -> SpawnWater {
+        let cohort = |c: crate::animal::Cohort| Cohort {
+            species: c.species,
+            mother: c.mother,
+            dials: c.dials,
+            signature: c.signature,
+            eggs: c.eggs,
+            larvae: c.larvae,
+            c_each: c.c_each,
+            age_s: c.age_s,
+            settled: c.settled,
+        };
+        SpawnWater {
+            sperm: w.sperm,
+            cohorts: w.cohorts.into_iter().filter(|c| c.parents.is_none()).map(cohort).collect(),
+            today: w.today,
+            yesterday: w.yesterday,
+        }
+    }
+}
+
+/// Every animal as format 27 stored them: today's with the frozen foragers and water.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Animals {
     pub list: Vec<Animal>,
@@ -74,7 +145,7 @@ impl Animals {
             list: self.list,
             foragers: self.foragers.into_iter().map(Forager::upgrade).collect(),
             next_id: self.next_id,
-            water: self.water,
+            water: self.water.upgrade(),
             pools: self.pools,
             shells: self.shells,
             polyps: self.polyps,
@@ -89,7 +160,7 @@ impl Animals {
             list: a.list,
             foragers: Forager::all_from_current(a.foragers),
             next_id: a.next_id,
-            water: a.water,
+            water: SpawnWater::from_current(a.water),
             pools: a.pools,
             shells: a.shells,
             polyps: a.polyps,
