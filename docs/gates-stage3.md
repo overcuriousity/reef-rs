@@ -738,5 +738,9 @@ program 197436b, `reef bench --steps 8640 --threads 2`, one run each, the three 
 
 Expected was under 1.5 times the tank without crabs.
 
+The third tank held its 20 young crabs for part of the day only: in the review's probe of the same
+tank the grown crabs had eaten all of them within five tank hours. The row stands for about 40
+crabs, not 60.
+
 Normal suites, `reef-core` and `reef` in two lanes, then the page's client tests: all passed,
 128 s together (limit 8 minutes).

@@ -52,3 +52,27 @@ Measurements: `docs/gates-stage3.md`, "Patch 5b". Numbers: `docs/params-changelo
 - Format 28 grew in 5b (the father's genome, stored sperm): **tanks saved by a 5a build do not
   load any more.**
 - With rewards of the size grazing gives, the network learns over weeks, not days.
+
+## Found by 5b's review, open
+
+- **Larvae probably starve before they can settle (owner's decision).** With the shipped numbers a
+  larva needs about 5.7e-3 mol C of drifting cells and particles per m³ at 25 °C to keep an egg's
+  weight, and about 2.75e-2 to reach the settling size. Two young default tanks held 7.7e-4 and
+  3.4e-3 after five tank hours, and the larvae there shrank. A matured, fed tank has not been
+  measured. The clearance per larva is fixed while its breathing grows with its carbon, which caps
+  its size. Read the food of a matured tank before the 30-day check. If it is too low, choose:
+  clearance that grows with the larva, slower breathing (`resp_mult`), a smaller `settle_c`, or no
+  offspring.
+- **Young crabs that settle are soon eaten (owner's decision).** In five night hours two grown
+  crabs ate 4 of 20 young ones, and 40 ate all 20 (the reviewer's probe). A crab is young for 300
+  days and has no sense of a larger crab. Choices: young ones that hide more, a sense of larger
+  crabs, or a lower chance to be caught.
+- In the 30-day check, record the larvae's `c_each` over time and the young crabs caught.
+- Minor: a settler's bite and reach shrink only to 14 % and 37 % of a grown crab's
+  (`speed_scale` stops at a twentieth of the weight), so its bite is a third of its own body.
+- Minor: a moult's empty shell counts as a shell of the species on the page and may last long; a
+  keeper may take it for a dead crab. For 5c.
+- Minor: a male looks for the nearest receptive female in either layer, then mates only within his
+  own, so a nearer one in the other layer can hide one within reach (`crab_life::nearest_receptive`).
+- Minor: a larger crab can drive a soft one out of its shelter, except a male a soft female.
+- Minor: `with_own_taste` copies the whole species definition for each crab with a mutated taste.
