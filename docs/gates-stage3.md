@@ -769,3 +769,43 @@ The new network lowers the count, by more than half with a reserve. It does not 
 average only 2 to 3 of the 20 were in a shelter at a time (1.9 to 2.9 at reserve 0.7, 5b's network
 1.9 to 2.9 too). Why was not looked into; nothing was tuned. This is a hard case, 22 crabs in the
 smallest tank; the 30-day check counts the young caught in the default tank.
+
+## Patch 5c: speed and suites (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`) with the pair its live rock now brings, and the
+same without crabs (patch 5b's speed tank); `reef bench --steps 4320 --threads 2`, half a tank day,
+side by side, while the food measurement ran on 4 other threads: **17.96 ms a step with the pair,
+17.94 without (1.00).** Worst steps 132 and 113 ms.
+
+Both normal suites and the page's client tests: all passed in 182 s (limit 8 minutes), with the same
+measurement running beside them.
+
+## Patch 5c: the food of larvae in a tank of three weeks (2026-12-24)
+
+Default tank of seed 7 without crabs, kept as in patch 4's check (lamp 1,000, 0.18 g a day in two
+meals), 20 tank days on 4 threads (`watch_food` in `crab_probe.rs`). Food is the drifting cells and
+the particles (`PomC`) of the open water, mol C per m³. **F, the mean of days 11 to 20, is
+1.82e-02.** The books' drift was at most 2.6e-13.
+
+| day | cells | particles | together | lowest hour | highest hour |
+|---|---|---|---|---|---|
+| 1 | 1.298e-4 | 5.242e-3 | 5.371e-3 | 7.906e-5 | 1.220e-2 |
+| 2 | 4.147e-4 | 9.983e-3 | 1.040e-2 | 6.697e-3 | 1.527e-2 |
+| 3 | 6.660e-4 | 1.108e-2 | 1.175e-2 | 8.165e-3 | 1.628e-2 |
+| 4 | 8.507e-4 | 1.147e-2 | 1.232e-2 | 8.808e-3 | 1.667e-2 |
+| 5 | 9.870e-4 | 1.158e-2 | 1.257e-2 | 9.072e-3 | 1.687e-2 |
+| 6 | 1.089e-3 | 1.163e-2 | 1.272e-2 | 9.220e-3 | 1.703e-2 |
+| 7 | 1.169e-3 | 1.175e-2 | 1.292e-2 | 9.345e-3 | 1.728e-2 |
+| 8 | 1.225e-3 | 1.122e-2 | 1.244e-2 | 8.857e-3 | 1.689e-2 |
+| 9 | 1.307e-3 | 1.247e-2 | 1.377e-2 | 1.015e-2 | 1.848e-2 |
+| 10 | 1.392e-3 | 1.381e-2 | 1.520e-2 | 1.152e-2 | 1.987e-2 |
+| 11 | 1.511e-3 | 1.484e-2 | 1.635e-2 | 1.303e-2 | 2.069e-2 |
+| 12 | 1.685e-3 | 1.476e-2 | 1.645e-2 | 1.316e-2 | 2.062e-2 |
+| 13 | 1.948e-3 | 1.435e-2 | 1.629e-2 | 1.277e-2 | 2.072e-2 |
+| 14 | 2.282e-3 | 1.425e-2 | 1.653e-2 | 1.306e-2 | 2.097e-2 |
+| 15 | 2.609e-3 | 1.323e-2 | 1.583e-2 | 1.220e-2 | 2.061e-2 |
+| 16 | 3.029e-3 | 1.346e-2 | 1.649e-2 | 1.271e-2 | 2.135e-2 |
+| 17 | 3.482e-3 | 1.378e-2 | 1.726e-2 | 1.307e-2 | 2.253e-2 |
+| 18 | 4.062e-3 | 1.538e-2 | 1.944e-2 | 1.436e-2 | 2.563e-2 |
+| 19 | 4.728e-3 | 1.841e-2 | 2.314e-2 | 1.853e-2 | 2.877e-2 |
+| 20 | 5.298e-3 | 1.942e-2 | 2.472e-2 | 2.067e-2 | 2.958e-2 |
