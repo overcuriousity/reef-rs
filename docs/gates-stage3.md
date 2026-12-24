@@ -785,7 +785,7 @@ measurement running beside them. On the finished program (d9d222a), with nothing
 Default tank of seed 7 without crabs, kept as in patch 4's check (lamp 1,000, 0.18 g a day in two
 meals), 20 tank days on 4 threads (`watch_food` in `crab_probe.rs`). Food is the drifting cells and
 the particles (`PomC`) of the open water, mol C per m³. **F, the mean of days 11 to 20, is
-1.82e-02.** The books' drift was at most 2.6e-13.
+1.83e-2.** The books' drift was at most 2.6e-13.
 
 | day | cells | particles | together | lowest hour | highest hour |
 |---|---|---|---|---|---|
@@ -809,3 +809,54 @@ the particles (`PomC`) of the open water, mol C per m³. **F, the mean of days 1
 | 18 | 4.062e-3 | 1.538e-2 | 1.944e-2 | 1.436e-2 | 2.563e-2 |
 | 19 | 4.728e-3 | 1.841e-2 | 2.314e-2 | 1.853e-2 | 2.877e-2 |
 | 20 | 5.298e-3 | 1.942e-2 | 2.472e-2 | 2.067e-2 | 2.958e-2 |
+
+## Patch 5c: the 30-day check (2026-12-24, run once): learning does not pay
+
+`crab_check` at 803fe26: default tank, 8 crabs, 6 Pocillopora frags, seeds 7, 8 and 9, each with
+learning crabs and with the same crabs not learning; six runs at once on 2 threads each, 3.2 h.
+Books' drift at most 2e-12. The conditions are the design's section 9, coded before any result.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED.** Gain over 30 days, mol C:
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 7 | -3.43e-3 | -2.65e-3 | -7.8e-4 |
+| 8 | -6.82e-3 | -7.06e-3 | +2.4e-4 |
+| 9 | -3.35e-3 | -3.68e-3 | +3.3e-4 |
+| together | -1.361e-2 | -1.339e-2 | -1.6 % |
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: passed** (by day 0.4 to 5 %, by night
+59 to 66 %; ratio 0.01 to 0.08). In the last five days they were also out for 20 to 47 % of the hours around noon.
+
+**3. No prey below a tenth of patch 3's day 30: passed by head count** (copepods 272 to 699 %,
+worms 37 to 46 %, amphipods 33 to 74 %). The count hides that the grown amphipods in the open fell
+from 47 to 69 on day 1 to 9 to 22 on day 30; most of the rest are small or in the pools.
+
+What the records show about the cause (read from the lines, not tested by a run):
+
+- Learning crabs caught more prey carbon (25, 47 and 44 % in seeds 7, 8 and 9; 38 % together) and
+  did not gain by it.
+- What all crabs caught fell from 2.1e-3 to 6.4e-3 mol C a day (days 1 to 5) to 0.6e-3 to 1.5e-3
+  (days 26 to 30); upkeep needs about 2.3e-3 of prey a day for eight. In days 1 to 15 crabs caught 476 to 918
+  amphipods of about 1,200. The mean amphipod caught shrank from about 7e-5 to 2e-5 to 3e-5 mol C.
+- A crab with a full reserve goes on hunting, and what its body cannot hold leaves as dissolved
+  matter (`body.rs`, "a reserve beyond what the body holds"). Up to 5 of 8 crabs were near full in
+  days 2 to 15. The learning crabs' budget lacks 6e-3 to 18e-3 mol C, as this would explain; the
+  overflow itself was not recorded.
+- The check holds 8 crabs; live rock brings 2.
+
+| run | prey caught, mol C | crabs alive | matings | broods | hatched | settled |
+|---|---|---|---|---|---|---|
+| 7 learning | 8.51e-2 | 8 | 3 | 0 | 0 | 0 |
+| 7 not | 6.81e-2 | 8 | 3 | 2 | 1 | 0 |
+| 8 learning | 7.84e-2 | 7 | 2 | 2 | 0 | 0 |
+| 8 not | 5.32e-2 | 7 | 2 | 1 | 1 | 0 |
+| 9 learning | 6.89e-2 | 8 | 2 | 1 | 0 | 0 |
+| 9 not | 4.77e-2 | 8 | 2 | 0 | 0 | 0 |
+
+Larvae: both hatched broods (1,300 each) grew (2.5e-7 to 4.7e-7 and 5.1e-7 mol C each in two days),
+so they found food, but about 99 % were lost each day and none was left on the third. What took
+them was not recorded.
+
+Nothing was changed after the result. The lines, the judge and the tanks of days 3 and 30 are kept
+in `.superpowers/check5c` (not in git).

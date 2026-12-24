@@ -50,10 +50,9 @@ Measurements: `docs/gates-stage3.md`, "Patch 5c".
 
 ## Next
 
-- The patch's one 30-day check: `crab_check` in `crates/reef-core/tests/crab_probe.rs`, seeds 7, 8
-  and 9, each with `LEARN=1` and `LEARN=0`. If learning crabs do no better than their twins, or a
-  prey species is eaten out, stop and ask the owner. Prey is compared with day 30 of the `now` tank
-  of patch 3's runs, as patch 4's check recorded none.
+- **The 30-day check was run on 2026-12-24 and failed its learning condition** (`docs/gates-stage3.md`,
+  last section): learning crabs caught 38 % more and gained 1.6 % less. Nothing was changed. The
+  owner decides how to go on; the pull request waits for that.
 - The corals' re-hatch with the cast.
 
 ## To watch in the 30-day check
