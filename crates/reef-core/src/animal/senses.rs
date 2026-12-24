@@ -428,7 +428,9 @@ pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<
     };
     let (before, behind) = (layer_of(true), layer_of(false));
     // its own place in depth: on the face it is the rock layer's front
-    let all = w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a));
+    // (a crab in its shelter is out of sight)
+    let out = |f: &&Forager| !f.crab.as_ref().is_some_and(|c| c.hidden);
+    let all = w.animals.list.iter().chain(w.animals.foragers.iter().filter(out).map(|f| &f.a));
     let near = all
         .filter(|a| a.id != g.id && eaters.contains(&a.species))
         .filter_map(|a| {
