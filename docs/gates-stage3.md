@@ -905,3 +905,76 @@ three hours. The bar had left out that a full crab must replace what it burns.
 
 Trial hour of the six half tanks of the second check: books closed to 3e-14, 4 crabs and 3 frags
 in each, same start for both runs of a seed.
+
+## Patch 5d: the second 30-day check (2026-12-24, run once): learning does not pay, and crabs get stuck
+
+`crab_check` at edc083d with `HALF=1`: half tanks (108 cells, 4 crabs, 3 Pocillopora frags, 0.09 g of
+food a day), seeds 10, 11 and 12, each learning and not; six runs at once on 2 threads each, 70 min.
+Books' drift at most 5e-13. Same conditions as the first check, prey reference halved.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED, in all three seeds.**
+Gain over 30 days, mol C (four crabs start with about 1.8e-2):
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 10 | +8.26e-4 | +1.218e-3 | -3.9e-4 |
+| 11 | -1.64e-4 | -1.0e-5 | -1.5e-4 |
+| 12 | +1.044e-3 | +1.384e-3 | -3.4e-4 |
+| together | +1.706e-3 | +2.592e-3 | -8.9e-4 (-34 %) |
+
+The percentage is large because the gains are small: the difference is about 1.6 % of the crabs'
+starting carbon. The pooled difference changed sign many times during the run (-2.3e-3 on day 2,
++1.1e-3 on day 25, -8.9e-4 on day 30). So the check shows no benefit; it does not prove harm.
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: FAILED, narrowly, in seed 11** (0.26
+learning, 0.23 not; limit 0.20). The other four runs gave 0.01 to 0.13. It fails with and without
+learning, so learning is not the cause; see "stuck" below.
+
+**3. No prey below a tenth of the reference on day 30: passed** (copepods 506 to 670 %, worms 23 to
+41 %, amphipods 17 to 28 %). Mid-run the worms fell to 160 to 292, 2 to 4 % of the reference, and
+recovered. Grown amphipods in the open fell to 3 to 35 by day 30.
+
+Findings:
+
+- **5d's change works**: given off at most 1.1e-4 mol C a run, of 2.4e-2 to 3.5e-2 caught. The
+  crabs gained this time in four of six runs; all 24 lived.
+- **Learning crabs hunt much more and catch little more.** Together against their twins: 82 % more
+  time at hunting, 9 % less at grazing, 11 % more time outside; 4.6 % more prey carbon, 3.0 % more
+  food in all, 4.2 % more burnt.
+- **Learning did not teach full crabs to hide.** Above 0.8 of the fullest reserve, learning crabs
+  were outside 66 to 74 % of the time (twins 64 to 67 %).
+- Broods 3, 3, 4, 4 in seeds 11 and 12, none in seed 10; 11,700 larvae hatched, none settled; corals caught
+  9,768 of them.
+
+### Crabs that want to hide get stuck outside
+
+In lit hours crabs were often outside while they had chosen to shelter. Least share of all lit
+crab-minutes (outside, less those with any other choice):
+
+| run | days 1-3 | days 4-15 | days 16-30 |
+|---|---|---|---|
+| 10 learning / not | 0.1 / 8.4 % | 10 / 19 % | 11 / 11 % |
+| 11 learning / not | 16 / 16.5 % | 46 / 51 % | 16 / 4.7 % |
+| 12 learning / not | 0.1 / 8.4 % | 13 / 4.6 % | 11 / 11 % |
+| first check, all six | 0 to 4.2 % | 1.8 to 5.6 % | 1.3 to 4.5 % |
+
+Copies of five saved tanks were run on for 13 tank hours with a scratch probe (kept in
+`.superpowers/check5d/stuck`, not in the code). In four of them crabs stood in one place for hours
+trying to reach a shelter: in seed 11 without learning, day 11, three crabs stood at the same spot
+in the rock layer from about 09:00 until the probe ended at 13:00, all heading for the same shelter.
+
+**Cause** (`animal/crab.rs`, `to_shelter`, `nearest_shelter`): the nearest shelter is chosen in a
+straight line, whether or not a way leads there. Rock in between holds the crab back. After 10
+minutes it forgets that shelter, then picks the same one again, as it is still the nearest. Crabs also
+hunted for hours at the same spots, perhaps for the same reason (`Walker::go` is used for prey
+too); that was not tested.
+
+What this means for the result: condition 2 fails by it in seed 11 (at least 16 of the 17 % outside).
+The stuck crabs burn energy for nothing and learn from rewards that do not come from their choice, in learning runs
+and twins alike, so the comparison is noisier. **Whether learning would pay without it is not known.**
+The first check had the fault too, less often; its result stands as recorded.
+
+Later in the run (days 16 to 30) crabs are out by day mostly by choice, 39 to 53 % of the time;
+that is the written behaviour of a starving crab and not this fault.
+
+Nothing was changed after the result.
