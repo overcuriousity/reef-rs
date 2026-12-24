@@ -9,7 +9,8 @@
 //! - `Event::CoralNipped`, appended last, reads old data unchanged; the animal species are not
 //!   saved, nor are the coral species' scents (`World::from_bytes` fills both).
 //!
-//! Upgrading format 27 -> 28 changes nothing in the tank: no forager of format 27 is a crab.
+//! Upgrading format 27 -> 28 puts the pair of crabs into the live rock that a new tank's brings
+//! (`World::seed_rock_crabs`), and changes nothing else.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +32,9 @@ use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
-pub const NOTE: &str = "format 27 upgraded to 28: the tank can hold crabs, which learn in life and keep what they learned; nothing else changes";
+pub const NOTE: &str = "format 27 upgraded to 28: the tank can hold crabs, which learn in life and keep what they learned; one female and one male crab hide in the live rock, paid from its dead material, what that cannot pay booked as imported; nothing else changes";
+/// The note of a tank that has no room for the pair.
+pub const NOTE_NO_ROOM: &str = "format 27 upgraded to 28: the tank can hold crabs, which learn in life and keep what they learned; no crabs were put in, because the live rock has no two free shelters or the tank holds as many foragers as it takes; nothing else changes";
 
 /// A forager as formats 25 to 27 stored it: today's without a crab's state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -201,9 +204,19 @@ pub struct World {
 }
 
 impl World {
-    /// The tank as the program holds it (`save::upgrade_v27_to_v28`). The light is not set:
-    /// `World::from_bytes` rebuilds it.
-    pub fn upgrade(self) -> crate::world::World {
+    /// The tank as the program holds it, with the rock's pair of crabs, and the note that says so
+    /// or why none came (`save::upgrade_v27_to_v28`). The light is not set: `World::from_bytes`
+    /// rebuilds it.
+    pub fn upgrade(self) -> (crate::world::World, String) {
+        let mut world = self.into_world();
+        // (the species are the program's, as `World::from_bytes` sets them)
+        world.animals.defs = crate::animal::species::built_in_animals();
+        let note = if world.seed_rock_crabs() { NOTE } else { NOTE_NO_ROOM };
+        (world, note.to_string())
+    }
+
+    /// The tank as stored, field for field.
+    pub(crate) fn into_world(self) -> crate::world::World {
         crate::world::World {
             cfg: self.cfg,
             step: self.step,
