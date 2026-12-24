@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use reef_core::animal::crab_fit::{AGREE, AGREE_HARD, Sample, agreement, fit, hard, record, varied, write};
+use reef_core::animal::crab_fit::{AGREE, AGREE_HARD, Sample, agreement, fit, HARD, hard, record, varied, write};
 use reef_core::animal::crab_net::{N_CIN, Opt};
 use reef_core::config::{Layer, STEPS_PER_DAY};
 use reef_core::{Params, World, WorldConfig};
@@ -23,19 +23,26 @@ pub struct Settings {
 /// The samples kept for the gate's test, at most.
 const KEPT: usize = 4_000;
 
-/// A small tank of `seed` with its rock's animals, two corals and a feeder, run in.
+/// Frags in each tank, so that the crabs meet some.
+const CORALS: usize = 8;
+
+/// A small tank of `seed` with its rock's animals, `CORALS` frags spread along the rock and a feeder, run in.
 fn tank(seed: u64, run_in: u64) -> World {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut w = World::create(cfg, Params::default_params(), 0).expect("the smallest tank can be made");
     w.equip.feeder.times_s = vec![10 * 3600, 20 * 3600];
-    for species in 0..2 {
+    for i in 0..CORALS {
+        let species = i % 3;
         let occ = &w.corals.occ[Layer::Rock as usize];
         let (fw, fh) = (occ.w, occ.h);
         let grids = [&w.grid, &w.front];
-        let free = |i: &usize| w.corals.can_place_shop(grids, species, Layer::Rock, i % fw, i / fw, &w.params).is_ok();
-        if let Some(i) = (0..fw * fh).find(free) {
+        let free = |x: usize, y: usize| w.corals.can_place_shop(grids, species, Layer::Rock, x, y, &w.params).is_ok();
+        // the free place nearest to the frag's own part of the tank's length
+        let at = (2 * i + 1) * fw / (2 * CORALS);
+        let places = (0..fw * fh).map(|k| (k % fw, k / fw)).filter(|&(x, y)| free(x, y));
+        if let Some((x, y)) = places.min_by_key(|&(x, _)| x.abs_diff(at)) {
             let net = reef_core::coral::brain::naive_net();
-            w.add_shop_frag_with(species, 0, net, Layer::Rock, i % fw, i / fw).expect("the place is free");
+            w.add_shop_frag_with(species, 0, net, Layer::Rock, x, y).expect("the place is free");
         }
     }
     for _ in 0..run_in {
@@ -107,6 +114,10 @@ pub fn run(out: &Path, s: &Settings) -> Result<String, String> {
         100.0 * on_hard,
         of_hard.len()
     );
+    for (name, part) in HARD {
+        let of: Vec<Sample> = kept.iter().copied().filter(|(x, _)| part(x)).collect();
+        eprintln!("  {name}: {:.1} % of {}", 100.0 * agreement(&g, &of), of.len());
+    }
     if all < AGREE || on_hard < AGREE_HARD {
         return Err(format!("the network {line}: too little, nothing is written"));
     }

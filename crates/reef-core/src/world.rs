@@ -3874,7 +3874,10 @@ impl World {
                 }
             }
         }
-        if r.ate_c > 0.0 {
+        if f.crab.is_some() {
+            let def = &self.animals.defs[f.a.species as usize];
+            f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
+        } else if r.ate_c > 0.0 {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];

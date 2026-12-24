@@ -672,18 +672,33 @@ passed, 178 s together (limit 8 minutes).
 
 ## Patch 5a: the first network, and a first look at crabs (2026-12-24)
 
-`reef seed-crab` with its defaults (8 crabs in each of two small tanks, 6 days of run-in, 3 days
-watched, 1,000 epochs), first full run: the network agrees with the written behaviour in
-**94.8 %** of 3,840 samples of the tank it was not fitted to (gate 90 %) and in **82.7 %** of the
-706 hard ones (gate 80 %). A short trial before it (1 day of run-in, 1 day watched, 300 epochs,
-no prey added to the samples) reached 88.0 % and 80.6 % and was refused.
+`reef seed-crab` with its defaults: 8 crabs in each of two small tanks with 8 coral frags, 6 days
+of run-in, 3 days watched, 1,000 epochs. The network is fitted to the crabs of one tank and
+checked on 3,840 samples of the other.
 
-What the gate does not show: of the watched choices 0.3 % were hunting, none nipping and none
-mating, so the network's likeness to the rule there is hardly tested.
+| samples | agree with the written behaviour | gate |
+|---|---|---|
+| all 3,840 | **94.9 %** | 90 % |
+| hard ones, 1,226 | **90.2 %** | 80 % |
+| within an hour of the lamp going on, 321 | 83.2 % | none |
+| within an hour of the lamp going off, 318 | 91.5 % | none |
+| prey near, 36 | 97.2 % | none |
+| coral near, 681 | 92.4 % | none |
 
-Two tank days of six crabs on the shipped network, learning, in a new small tank (`reef new --seed
-12 --length-cells 75`, `watch_crabs` in `crab_probe.rs`): hidden 94 to 100 % of the time from 8 to
-19 h and 15 to 31 % from 19 h (43 % in the first dark hour) to 6 h; by night they graze (23 to
-55 % of the time) and explore (14 to 30 %), and hunt 2 to 8 %. No coral was in the tank. The books
-closed (drift 2.5e-13). All six lived. This is a look, not the patch's 30-day check, and says nothing about whether
-learning helps.
+This is the second full fit. The first passed too (94.8 % and 82.7 %, but 73 % around the lamp
+going on), and was replaced because the review found the crab's hunger sense always at zero: any
+nibble counted as a meal, so the written behaviour never nipped. The sense was corrected, the
+tanks got 8 frags instead of 2, and the fit was made again; the gate stayed. A short trial before
+both (1 day of run-in, 1 day watched, 300 epochs) reached 88.0 % and 80.6 % and was refused.
+
+What the gate does not show: of the watched choices 0.5 % were hunting, 0.8 % nipping and none
+mating. Only 36 of the samples have prey near, and mating is untested until crabs mate (5b).
+
+Two tank days of six crabs on this network, learning, in a new small tank (`reef new --seed 12
+--length-cells 75`, `watch_crabs` in `crab_probe.rs`): hidden 98 to 100 % of the time from 8 to
+18 h, 88 % in the hour to 19 h, 37 % in the first dark hour, 12 to 35 % from 20 to 6 h, 75 % and
+94 % in the two hours before the lamp; by night they graze and explore, and hunt 2 to 10 %. No
+coral was in this tank. The books closed (drift 2.5e-13). All six lived. This is a look, not the patch's 30-day
+check, and says nothing about whether learning helps.
+
+Normal suites after the review's fixes: all passed, 168 s.

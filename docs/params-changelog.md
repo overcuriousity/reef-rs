@@ -3371,3 +3371,6 @@ frozen before any simulation with a crab was run.
   the hour before the lamp (8 h), hunting above 0.3 of the prey sense, nipping only after half a
   day without a meal and below 0.4 of the reserve, food worth grazing above 0.2. The fit leaves
   5 % of the chances to the other choices, so that a crab can find out what pays.
+- **The crab's hunger clock** (`crab::unfed_s`): the time since its last meal runs up to a day and
+  runs back by as long as its body lives on what it took in. Before, any nibble set it to zero.
+  Changed before any run that judges the crab; other animals keep theirs.

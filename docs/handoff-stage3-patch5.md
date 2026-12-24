@@ -28,5 +28,16 @@ Measurements: `docs/gates-stage3.md`, "Patch 5a".
 
 ## To watch in the 30-day check
 
-- Hunting, nipping and mating were almost absent when the first network was fitted.
+- Hunting and nipping were rare, and mating absent, when the first network was fitted.
 - Whether crabs keep their reserve: in the young, bare tanks of the fit most lost theirs in 3 days.
+
+## Found by 5a's review, left open
+
+- A catch is digested up to a minute later, so its reward mostly goes to the choice after the hunt;
+  the hunt gets it only through its trace. In a trial the chance of hunting after 10 days was 0.34
+  instead of 0.37. For 5b: let the next choice wait until the gut is empty, or leave it.
+- `CrabState::check` lets a bite time that is not a number through in a damaged file; that bite
+  never lands.
+- Format 28 grows in 5b (the father's genome, stored sperm): **tanks saved by a 5a build will not
+  load in the finished patch.**
+- With rewards of the size grazing gives, the network learns over weeks, not days.

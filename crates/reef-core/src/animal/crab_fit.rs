@@ -52,11 +52,21 @@ pub fn record(w: &mut World, crabs: usize, steps: u64) -> Vec<Sample> {
     all
 }
 
-/// Whether the choice at `x` matters most: within an hour of the lamp going on or off, prey
-/// near, or a coral near.
+/// A kind of place, by what a crab senses there.
+pub type Kind = fn(&[f32; N_CIN]) -> bool;
+
+/// Where the choice matters most: within an hour of the lamp going on or off, prey near, or a
+/// coral near.
+pub const HARD: [(&str, Kind); 4] = [
+    ("lamp going on", |x| hours_past(x, SEED_LAMP_H.0).abs() <= 1.0),
+    ("lamp going off", |x| hours_past(x, SEED_LAMP_H.1).abs() <= 1.0),
+    ("prey near", |x| x[CIN_PREY] > 0.2),
+    ("coral near", |x| x[CIN_CORAL] > 0.5),
+];
+
+/// Whether the choice at `x` matters most (`HARD`).
 pub fn hard(x: &[f32; N_CIN]) -> bool {
-    let turning = |h: f64| hours_past(x, h).abs() <= 1.0;
-    turning(SEED_LAMP_H.0) || turning(SEED_LAMP_H.1) || x[CIN_PREY] > 0.2 || x[CIN_CORAL] > 0.5
+    HARD.iter().any(|(_, is)| is(x))
 }
 
 /// `samples`, each followed by the same place met with another reserve and another time since

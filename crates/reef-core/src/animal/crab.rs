@@ -119,6 +119,14 @@ impl CrabState {
     }
 }
 
+/// How long a crab has gone unfed, s, after it ate `ate_c`: the time that has run up, a day at
+/// most, less the time its body lives on what it took in. It nibbles all day, in its shelter
+/// too, so the time since its last bite would always be nothing.
+pub(crate) fn unfed_s(def: &AnimalDef, since_s: f64, ate_c: f64) -> f64 {
+    let upkeep_day = def.body.resp_25 * def.body.c_adult;
+    (since_s.min(86_400.0) - ate_c * def.body.assim / upkeep_day * 86_400.0).max(0.0)
+}
+
 /// It is day where a crab feels more light than this (`CIN_LIGHT`): about 5 µmol photons per m²
 /// per s, the light a trochus takes for day (author's call).
 pub const SEED_DAY_LIGHT: f32 = 0.05;
@@ -185,7 +193,7 @@ pub const CIN_CLOCK_SIN: usize = 1;
 pub const CIN_CLOCK_COS: usize = 2;
 /// Reserve as a share of the most it can hold.
 pub const CIN_RESERVE: usize = 3;
-/// Time since its last meal, days, 1 at most.
+/// How long it has gone unfed (`unfed_s`), days, 1 at most.
 pub const CIN_SINCE_MEAL: usize = 4;
 pub const CIN_HARM: usize = 5;
 pub const CIN_O2_STRESS: usize = 6;
@@ -565,7 +573,9 @@ fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT]
     let known = c.home.and_then(|slot| way_home(w, cache, slot, a)).filter(|(_, dx, dy)| dx * dx + dy * dy <= HOME_FAR * HOME_FAR);
     let way = known.or_else(|| {
         let (fx, fy) = fine_cell(w, a.x, a.y);
-        c.home = nearest_shelter(w, cache, a.layer, fx, fy, SHELTER_WITHIN).map(|(slot, ..)| slot);
+        // the front layer has the sand and the rock's foot; most of its rock is the layer behind
+        let near = |layer| nearest_shelter(w, cache, layer, fx, fy, SHELTER_WITHIN).map(|(slot, ..)| slot);
+        c.home = near(a.layer).or_else(|| if a.layer == Layer3::Front { near(Layer3::Rock) } else { None });
         way_home(w, cache, c.home?, a)
     });
     let Some((site, dx, dy)) = way else {
@@ -1528,5 +1538,52 @@ pub(crate) mod tests {
         let bare = with(night, &[(CIN_FOOD_HERE, 0.0)]);
         assert_eq!(seed_rule(&bare), Opt::Explore);
         assert_eq!(seed_rule(&with(bare, &[(CIN_HOME_DISTANCE, 0.8)])), Opt::Shelter);
+    }
+
+    #[test]
+    fn nibbling_in_its_shelter_does_not_feed_a_crab() {
+        let mut w = crate::testutil::small_world_with_copepods(3);
+        let id = settle_crab(&mut w);
+        w.animals.foragers[0].a.since_meal_s = 80_000.0;
+        for _ in 0..24 {
+            set_to(&mut w, id, Opt::Shelter);
+            w.step();
+        }
+        let since = crab(&w, id).a.since_meal_s;
+        assert!((79_000.0..=80_240.0).contains(&since), "{since}");
+        assert!(senses(&w, id)[CIN_SINCE_MEAL] > 0.9);
+    }
+
+    #[test]
+    fn a_crab_is_fed_by_as_much_time_as_its_food_lasts() {
+        let mut w = crate::testutil::small_world(3);
+        settle_crab(&mut w);
+        let def = w.animals.defs[5].clone();
+        // assimilated, it lasts a quarter of a day
+        let meal = 0.25 * def.body.resp_25 * def.body.c_adult / def.body.assim;
+        for (since, left) in [(80_000.0, 58_400.0), (300_000.0, 64_800.0), (3_600.0, 0.0)] {
+            let f = &mut w.animals.foragers[0];
+            f.a.since_meal_s = since;
+            f.crab.as_mut().unwrap().gut_c = meal;
+            assert!(digest(&mut w));
+            assert!((w.animals.foragers[0].a.since_meal_s - left).abs() < 1.0, "{}", w.animals.foragers[0].a.since_meal_s);
+        }
+    }
+
+    #[test]
+    fn a_crab_in_front_of_the_rock_finds_a_shelter_in_it() {
+        let mut w = crate::testutil::small_world(3);
+        let id = settle_crab(&mut w);
+        let cache = w.build_cache();
+        let (x, y) = (w.animals.foragers[0].a.x as usize, w.animals.foragers[0].a.y as usize);
+        assert_eq!(nearest_shelter(&w, &cache, Layer3::Front, x, y, SHELTER_WITHIN), None, "none in its own layer");
+        let f = &mut w.animals.foragers[0];
+        (f.a.layer, f.a.on_glass, f.a.on_surface) = (Layer3::Front, true, false);
+        set_to(&mut w, id, Opt::Shelter);
+        walk(&mut w, id, 1);
+        assert!(crab(&w, id).crab.as_ref().unwrap().home.is_some_and(|slot| is_rock(&w, slot)));
+        walk(&mut w, id, 40);
+        let f = crab(&w, id);
+        assert!(f.crab.as_ref().unwrap().hidden, "{:?} {} {} glass {}", f.a.layer, f.a.x, f.a.y, f.a.on_glass);
     }
 }
