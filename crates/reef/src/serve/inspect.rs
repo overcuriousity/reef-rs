@@ -243,7 +243,7 @@ fn species_list(world: &World) -> Value {
     Value::Array(out)
 }
 
-fn animal_feeds_on(diet: &reef_core::animal::species::Diet) -> Vec<&'static str> {
+fn animal_feeds_on(def: &reef_core::animal::species::AnimalDef) -> Vec<&'static str> {
     use reef_core::animal::species::Food;
     let mut labels: Vec<&'static str> = Vec::new();
     let mut push = |s: &'static str| {
@@ -251,7 +251,7 @@ fn animal_feeds_on(diet: &reef_core::animal::species::Diet) -> Vec<&'static str>
             labels.push(s);
         }
     };
-    for (food, w) in &diet.foods {
+    for (food, w) in &def.diet.foods {
         if !(*w > 0.0) {
             continue;
         }
@@ -266,6 +266,10 @@ fn animal_feeds_on(diet: &reef_core::animal::species::Diet) -> Vec<&'static str>
             Food::KeeperFood => push("added food"),
             Food::Species(_) => push("small animals"),
         }
+    }
+    if def.crab.is_some() {
+        push("small animals");
+        push("coral polyps");
     }
     labels
 }
@@ -355,7 +359,7 @@ fn animal_species(world: &World, idx: usize) -> Value {
             "no2_tol": def.body.no2_tol,
             "no2_limit": no2_limit,
             "stocking_l_per_head": f.stocking_l_per_head,
-            "feeds_on": animal_feeds_on(&def.diet),
+            "feeds_on": animal_feeds_on(def),
         },
         "checks": checks,
     })
@@ -2508,6 +2512,15 @@ mod tests {
         assert_eq!(tro["kind"], "animal");
         assert!(tro["represents"].as_u64().unwrap() >= 1);
         assert!(arr.iter().all(|s| s["name"] != "tisbe"), "unsold tisbe not listed");
+    }
+
+    #[test]
+    fn the_shop_sells_the_crab() {
+        let w = crate::test_world::small(3, 0);
+        let v = answer(&w, &Question::Species { name: "crab".into() }, false).unwrap();
+        assert_eq!((v["kind"].as_str(), v["walks_glass"].as_bool()), (Some("animal"), Some(false)));
+        let eats: Vec<&str> = v["needs"]["feeds_on"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
+        assert!(eats.contains(&"small animals") && eats.contains(&"coral polyps"), "{eats:?}");
     }
 
     #[test]

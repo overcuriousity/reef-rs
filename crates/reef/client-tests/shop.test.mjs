@@ -786,3 +786,16 @@ test("animalSurfaceNearby_detects_glass_and_nearby_solid_cells", () => {
   assert.equal(animalSurfaceNearby(scene, "rock", 20, 9), true);
   assert.equal(animalSurfaceNearby(scene, "rock", 8, 4), false); // away from the rock and the side panes
 });
+
+test("the_shop_offers_the_crab_and_not_on_the_glass", () => {
+  const [card] = cardsOf([trochus({ name: "crab", latin: "Leptodius sp.", walks_glass: false,
+    needs: { feeds_on: ["small animals", "coral polyps"] } })]);
+  assert.deepEqual([card.animal, card.walksGlass, card.fitLine], [true, false, "2 / 5 heads"]);
+  assert.deepEqual(filterCards([card], "coral polyps"), [card]);
+  // with the toggle at Front, open water still gives the rock, never the pane (`animalPlaceAt`)
+  const shop = Object.create(Shop.prototype);
+  const scene = { width: 400, height: 360, faceAt: () => "water", bedY: () => 320 };
+  Object.assign(shop, { layer: "front", drag: { card }, tankNow: () => ({ scene, art: () => ({ x: 50, y: 100 }) }) });
+  shop.artAt = () => ({ x: 50, y: 100 });
+  assert.equal(shop.animalPlaceAt(50, 100).layer, "rock");
+});

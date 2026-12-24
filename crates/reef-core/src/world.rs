@@ -2250,9 +2250,12 @@ impl World {
             return Err(format!("there is no animal species {species:?}"));
         };
         let def = self.animals.defs[sp].clone();
-        let Some(_) = def.forager.as_ref().filter(|fd| fd.sold) else {
+        let Some(fd) = def.forager.as_ref().filter(|fd| fd.sold) else {
             return Err(format!("{species} is not sold in the shop"));
         };
+        if glass && !fd.walks_glass {
+            return Err(format!("a {species} cannot stand on the glass"));
+        }
         if glass && layer != Layer3::Front {
             return Err("only an animal in the front layer can be set on the glass".into());
         }
@@ -13036,6 +13039,33 @@ mod keeper_animals {
         }
         let females = w.animals.foragers.iter().filter(|f| f.a.female).count();
         assert!(females > 0 && females < 12, "{females} of 12 female");
+    }
+
+    #[test]
+    fn a_crab_is_bought_and_seeks_shelter() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        let start = w.inventory();
+        for _ in 0..40 {
+            w.apply(add("crab", Layer3::Rock, false, fx, fy)).unwrap();
+        }
+        assert!(w.drift_since(start) < 1e-12, "what was bought is imported");
+        let females = w.animals.foragers.iter().filter(|f| f.a.female).count();
+        assert!((1..40).contains(&females), "{females} of 40 female");
+        let c = w.animals.foragers[0].crab.as_ref().unwrap();
+        assert_eq!((c.opt, c.hidden, c.home), (crate::animal::crab_net::Opt::Shelter, false, None));
+        w.animals.foragers.truncate(1);
+        w.step();
+        assert!(w.animals.foragers[0].crab.as_ref().unwrap().home.is_some(), "it is on its way to one");
+    }
+
+    #[test]
+    fn no_crab_on_the_glass() {
+        let mut w = world();
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let e = w.apply(add("crab", Layer3::Front, true, fx, fy)).unwrap_err();
+        assert!(e.to_string().contains("a crab cannot stand on the glass"), "{e}");
+        assert!(w.animals.foragers.is_empty());
     }
 
     #[test]
