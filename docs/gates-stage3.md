@@ -648,3 +648,42 @@ from 1.0 to 0.41 (fed) and 0.38 (unfed) by day 30, as Pocillopora's fell from 1.
   lost no more than frag 4 at 11 cells. Keepers report damage and sometimes death (`docs/tasks/2026-12-13-aiptasia-sources.md`, section 4, item 7: the rate is an author's call). Keep, or raise?
 - **Symbionts double per host carbon in both runs** and the pigment share falls by more than half.
   Wanted as Aiptasia's acclimation to a 1000 lamp, or a sign to look at?
+
+## Patch 5a: speed (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`) as made, and the same tank with two crabs put on
+its rock (`add_crabs` in `crates/reef-core/tests/crab_probe.rs`); program 03de042, 2 threads
+(`RAYON_NUM_THREADS=2`, `--threads 2`), `reef bench --steps 8640`, on the machine of patch 4's
+measurement. The two tanks ran side by side, so that both met the same load; another project's
+build ran during the first pair.
+
+| pair | no crab, ms a step | 2 crabs, ms a step | ratio | wall time a tank day, no crab / 2 crabs |
+|---|---|---|---|---|
+| 1 | 19.38 | 19.72 | 1.02 | 167 s / 170 s |
+| 2 | 19.93 | 20.07 | 1.01 | 172 s / 173 s |
+
+**Two crabs cost 1 to 2 % of a step.** The times themselves are above patch 4's 144 s a tank day
+with and without crabs; patch 4's runs went one at a time and these two at once on a loaded
+machine, so whether the program itself became slower since patch 4 cannot be read from them.
+Runs of 780 steps spread too widely to use (14.6 to 24.4 ms).
+
+Normal suites, `reef-core` and `reef` in two lanes at once, then the page's client tests: all
+passed, 178 s together (limit 8 minutes).
+
+## Patch 5a: the first network, and a first look at crabs (2026-12-24)
+
+`reef seed-crab` with its defaults (8 crabs in each of two small tanks, 6 days of run-in, 3 days
+watched, 1,000 epochs), first full run: the network agrees with the written behaviour in
+**94.8 %** of 3,840 samples of the tank it was not fitted to (gate 90 %) and in **82.7 %** of the
+706 hard ones (gate 80 %). A short trial before it (1 day of run-in, 1 day watched, 300 epochs,
+no prey added to the samples) reached 88.0 % and 80.6 % and was refused.
+
+What the gate does not show: of the watched choices 0.3 % were hunting, none nipping and none
+mating, so the network's likeness to the rule there is hardly tested.
+
+Two tank days of six crabs on the shipped network, learning, in a new small tank (`reef new --seed
+12 --length-cells 75`, `watch_crabs` in `crab_probe.rs`): hidden 94 to 100 % of the time from 8 to
+19 h and 15 to 31 % from 19 h (43 % in the first dark hour) to 6 h; by night they graze (23 to
+55 % of the time) and explore (14 to 30 %), and hunt 2 to 8 %. No coral was in the tank. The books
+closed (drift 2.5e-13). All six lived. This is a look, not the patch's 30-day check, and says nothing about whether
+learning helps.

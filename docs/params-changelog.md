@@ -3366,3 +3366,8 @@ frozen before any simulation with a crab was run.
   `temperature` 1, `w_harm` 5, `w_stress` 1, `w_mate` 2.
 - **New `scent`** (three numbers) in each coral species' file, author's calls: only the crab
   reads it, to tell corals apart. No coral's behaviour changes.
+- **The written behaviour the first network is fitted to** (`crab::seed_rule`), author's calls:
+  day above 0.05 of the light sense (about 5 µmol photons per m² per s), starving at a fifth of the reserve, home in
+  the hour before the lamp (8 h), hunting above 0.3 of the prey sense, nipping only after half a
+  day without a meal and below 0.4 of the reserve, food worth grazing above 0.2. The fit leaves
+  5 % of the chances to the other choices, so that a crab can find out what pays.

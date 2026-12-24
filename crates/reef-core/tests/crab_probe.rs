@@ -29,3 +29,47 @@ fn add_crabs() {
     reef_core::save(&w, std::path::Path::new(&out)).expect("written");
     println!("{n} crabs in {out}");
 }
+
+/// Runs the tank `WORLD` for `DAYS` (1) and prints, per tank hour, the share of its crabs'
+/// time hidden and at each choice, and at the end each crab's reserve and what it learned.
+#[test]
+#[ignore = "a probe: runs whole tank days"]
+fn watch_crabs() {
+    use reef_core::animal::crab_net::Opt;
+    let mut w = reef_core::load(std::path::Path::new(&env("WORLD").expect("WORLD"))).expect("a tank");
+    let days: u64 = env("DAYS").map_or(1, |v| v.parse().expect("DAYS is a number"));
+    let before = w.inventory();
+    let (mut seen, mut hidden, mut opts) = ([0u32; 24], [0u32; 24], [[0u32; 6]; 24]);
+    let (mut nips, mut moved) = (0, 0u32);
+    let mut homes = std::collections::BTreeSet::new();
+    for _ in 0..days * 8_640 {
+        w.step();
+        let hour = (w.clock.second_of_day(w.step) / 3600) as usize;
+        for f in &w.animals.foragers {
+            let Some(c) = &f.crab else { continue };
+            seen[hour] += 1;
+            hidden[hour] += u32::from(c.hidden);
+            opts[hour][c.opt as usize] += 1;
+            if let Some(h) = c.home {
+                moved += u32::from(homes.insert((f.a.id, h)));
+            }
+        }
+        nips += w.drain_events().iter().filter(|e| matches!(e, reef_core::Event::CoralNipped { .. })).count();
+    }
+    println!("hour hidden {:?}", Opt::ALL);
+    for h in 0..24 {
+        let share = |n: u32| 100.0 * f64::from(n) / f64::from(seen[h].max(1));
+        let all: Vec<String> = opts[h].iter().map(|n| format!("{:5.1}", share(*n))).collect();
+        println!("{h:4} {:5.1}  {}", share(hidden[h]), all.join(" "));
+    }
+    for f in &w.animals.foragers {
+        let Some(c) = &f.crab else { continue };
+        let learned: f32 = c.mind.now.0.iter().zip(&c.genome.start.0).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        println!(
+            "crab {}: reserve {:.3} of its body, harm {:.2}, reward today {:.2}, yesterday {:.2} days of upkeep, greatest weight change {learned:.3}",
+            f.a.id, f.a.reserve / f.a.c, f.a.harm, c.reward_today, c.reward_yesterday
+        );
+    }
+    println!("{nips} nips, {moved} homes, drift {:.1e}", w.drift_since(before));
+    assert!(w.drift_since(before) < 1e-6, "the books close");
+}
