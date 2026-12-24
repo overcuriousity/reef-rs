@@ -381,6 +381,7 @@ const NIP_AT: f32 = 1.5;
 const HUNT_AT: f32 = 3.0;
 const SALT_CHOOSE: u64 = 0xC4AB_0001;
 const SALT_WALK: u64 = 0xC4AB_0002;
+const SALT_STRIKE: u64 = 0xC4AB_0003;
 
 /// One step of the crab `f`: it senses; if what it does is over (`is_over`), its network learns
 /// from what came of it and chooses anew; then its reflexes and the program of its choice say
@@ -570,6 +571,112 @@ impl Walker<'_> {
         }
         o
     }
+}
+
+/// The crabs' strikes of a step, in forager order, after all have moved: each takes at most one
+/// animal, so none is caught twice, and what is caught is gone before the corals catch.
+///
+/// - A crab that hunts tries the nearest prey within its reach: a swarm animal by the hazard
+///   `strike_per_s`, a young snail by `crack_per_s` (its shell is left where it was). A catch
+///   ends the hunt.
+/// - A crab in its shelter takes from the pools of its prey there and at the neighbouring
+///   sites `pool_take_per_day × heads / (heads + 1)` heads a day each.
+///
+/// The prey's carbon goes into its gut. `outs` goes with `foragers`.
+pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forager>, outs: &mut Vec<[f32; S_OUT]>) {
+    let ids: Vec<u64> = foragers.iter().filter(|f| f.crab.is_some()).map(|f| f.a.id).collect();
+    for id in ids {
+        let Some(k) = foragers.iter().position(|f| f.a.id == id) else { continue };
+        let Some(def) = w.animals.defs.get(foragers[k].a.species as usize).cloned() else { continue };
+        let (Some(cd), Some(c)) = (&def.crab, &foragers[k].crab) else { continue };
+        let mut rng = Rng::new(w.cfg.seed ^ SALT_STRIKE, w.step, id);
+        let caught_c = if c.hidden {
+            c.home.map_or(0.0, |home| take_from_pools(w, cache, &def, cd, home, &mut rng))
+        } else if c.opt == Opt::Hunt && !c.done {
+            strike(w, &def, cd, k, foragers, outs, &mut rng)
+        } else {
+            0.0
+        };
+        if caught_c <= 0.0 {
+            continue;
+        }
+        if let Some(c) = foragers.iter_mut().find(|f| f.a.id == id).and_then(|f| f.crab.as_mut()) {
+            c.gut_c += caught_c;
+            c.done = !c.hidden;
+        }
+    }
+}
+
+/// The crab `foragers[k]` strikes at the nearest prey in reach; the carbon it caught, mol.
+fn strike(
+    w: &mut World,
+    def: &AnimalDef,
+    cd: &CrabDef,
+    k: usize,
+    foragers: &mut Vec<Forager>,
+    outs: &mut Vec<[f32; S_OUT]>,
+    rng: &mut Rng,
+) -> f64 {
+    let me = &foragers[k].a;
+    let near = |a: &Animal| {
+        let d2 = (a.x - me.x).powi(2) + (a.y - me.y).powi(2);
+        (d2 <= cd.strike_reach_fine.powi(2) && is_prey(w, def, me, a)).then_some(d2)
+    };
+    let nearest = |all: &mut dyn Iterator<Item = (usize, &Animal)>| {
+        all.filter_map(|(i, a)| Some((near(a)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let swarm = nearest(&mut w.animals.list.iter().enumerate());
+    let snail = nearest(&mut foragers.iter().map(|f| &f.a).enumerate());
+    let chance = |per_s: f64| 1.0 - (-per_s * DT_S).exp();
+    let u = rng.unit();
+    match (swarm, snail) {
+        (Some(s), other) if other.is_none_or(|o| s.0 <= o.0) => {
+            if u >= chance(cd.strike_per_s) {
+                return 0.0;
+            }
+            let a = w.animals.list.remove(s.1);
+            let rep = w.animals.represented(a.species);
+            w.animals.species_today_mut(a.species).caught += rep;
+            a.carbon()
+        }
+        (_, Some((_, i))) => {
+            if u >= chance(cd.crack_per_s) {
+                return 0.0;
+            }
+            let prey = foragers.remove(i);
+            outs.remove(i);
+            w.leave_shell(&prey);
+            let rep = w.animals.represented(prey.a.species);
+            w.animals.species_today_mut(prey.a.species).caught += rep;
+            prey.carbon()
+        }
+        _ => 0.0,
+    }
+}
+
+/// What a crab in its shelter at the slot `home` takes from the pools of its prey there and at
+/// the neighbouring sites in a step, mol C.
+fn take_from_pools(w: &mut World, cache: &Cache, def: &AnimalDef, cd: &CrabDef, home: u32, rng: &mut Rng) -> f64 {
+    let mut slots = vec![home];
+    slots.extend(cache.pool_pairs.iter().filter_map(|&(a, b)| match home {
+        h if h == a => Some(b),
+        h if h == b => Some(a),
+        _ => None,
+    }));
+    let mut c = 0.0;
+    for i in 0..w.animals.pools.len() {
+        let (species, slot) = (w.animals.pools[i].species, w.animals.pools[i].slot);
+        let eaten = |d: &AnimalDef| def.eats_animals.contains(&d.name);
+        if !slots.contains(&slot) || !w.animals.defs.get(species as usize).is_some_and(eaten) {
+            continue;
+        }
+        let heads = w.animals.pools[i].heads().max(0.0);
+        let n = (cd.pool_take_per_day * heads / (heads + 1.0) * DT_S / 86_400.0).min(heads);
+        c += w.animals.pools[i].take_heads(n);
+        // whole animals in the day's count, by chance
+        w.animals.species_today_mut(species).caught += (n + rng.unit()).floor() as u64;
+    }
+    c
 }
 
 #[cfg(test)]
@@ -964,5 +1071,164 @@ pub(crate) mod tests {
             (a.x, a.y, a.layer, a.on_face) = (at.0, at.1, Layer3::Rock, true);
             assert_eq!(coral_near(&w, &crab(&w, id).a, 4.0).unwrap().colony, colony);
         }
+    }
+
+    /// A small world with one hunting crab whose every strike lands, and its place.
+    fn sure_hunter() -> (World, f32, f32) {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        let id = settle_crab(&mut w);
+        set_to(&mut w, id, Opt::Hunt);
+        let cd = w.animals.defs[5].crab.as_mut().unwrap();
+        (cd.strike_per_s, cd.crack_per_s) = (1.0e3, 1.0e3);
+        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        (w, x, y)
+    }
+
+    fn hunt(w: &mut World) {
+        let cache = w.build_cache();
+        let mut all = std::mem::take(&mut w.animals.foragers);
+        let mut outs = vec![[0.0; S_OUT]; all.len()];
+        crabs_hunt(w, &cache, &mut all, &mut outs);
+        assert_eq!(all.len(), outs.len());
+        w.animals.foragers = all;
+    }
+
+    #[test]
+    fn a_strike_takes_the_nearest_and_books_it() {
+        let (mut w, x, y) = sure_hunter();
+        w.animals.list.push(crate::animal::tests::animal(900, x + 3.5, y));
+        w.animals.list.push(crate::animal::tests::animal(901, x + 1.0, y));
+        w.animals.list.push(crate::animal::tests::animal(902, x + 4.5, y));
+        let (before, c) = (w.inventory(), w.animals.list[1].carbon());
+        hunt(&mut w);
+        assert_eq!(w.animals.list.iter().map(|a| a.id).collect::<Vec<_>>(), [900, 902], "the nearest, one a step");
+        let crab = w.animals.foragers[0].crab.as_ref().unwrap();
+        assert!(crab.done && crab.gut_c == c);
+        let real = w.animals.represented(0);
+        assert_eq!(w.animals.species_today_mut(0).caught, real);
+        assert!(w.drift_since(before) < 1e-15);
+        // the hunt is over: it takes no second one
+        hunt(&mut w);
+        assert_eq!(w.animals.list.len(), 2);
+        // out of reach, or not hunting: nothing
+        w.animals.list.remove(0);
+        w.animals.foragers[0].crab.as_mut().unwrap().done = false;
+        hunt(&mut w);
+        assert_eq!(w.animals.list.len(), 1);
+    }
+
+    #[test]
+    fn prey_is_never_booked_twice() {
+        // copepods that touch a coral that surely catches, in reach of a crab that surely strikes
+        let mut w = crate::testutil::coral_world(3);
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        let id = settle_crab(&mut w);
+        set_to(&mut w, id, Opt::Hunt);
+        w.animals.defs[5].crab.as_mut().unwrap().strike_per_s = 1.0e3;
+        w.corals.species[0].body.catch_copepods = 1.0e9;
+        w.corals.colonies.truncate(1);
+        for c in &mut w.corals.colonies[0].cells {
+            c.ext = 1.0;
+        }
+        let ((x, y), _) = beside_a_coral(&w);
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y) = (x, y);
+        for id in 900..903 {
+            w.animals.list.push(crate::animal::tests::animal(id, x, y));
+        }
+        let before = w.inventory();
+        let alive = [0];
+        let env = crate::coral::body::PatchEnv {
+            light: [0.0; crate::light::N_BANDS],
+            flow_m_s: 0.0,
+            conc: [0.0; crate::fields::N_FIELDS],
+            drift_c: 0.0,
+            temp_c: 25.0,
+            omega: 1.0,
+            area_m2: 1.0e-5,
+            crown_m2: 0.0,
+            in_reach: false,
+            prey_c: 0.0,
+        };
+        let envs = vec![vec![env; w.corals.colonies[0].cells.len()]];
+        hunt(&mut w);
+        let gut = w.animals.foragers[0].crab.as_ref().unwrap().gut_c;
+        let coral: f64 = w.catch_animals(&alive, &envs, 60.0)[0].iter().map(|p| p.1).sum();
+        let one = crate::animal::tests::animal(0, x, y).carbon();
+        assert!((gut - one).abs() < 1e-18 && (coral - 2.0 * one).abs() < 1e-18, "{gut} {coral} {one}");
+        assert!(w.animals.list.is_empty());
+        // what the coral caught is on its way into its tissue: counted here by hand
+        let mut now = w.inventory();
+        now.add(crate::inventory::biomass_elements().scaled(coral));
+        assert!(now.rel_diff(before) < 1e-12);
+    }
+
+    #[test]
+    fn a_hidden_crab_eats_from_its_pools() {
+        let (mut w, ..) = sure_hunter();
+        w.animals.pools.clear();
+        let id = w.animals.foragers[0].a.id;
+        set_to(&mut w, id, Opt::Shelter);
+        walk(&mut w, id, 1);
+        let c = w.animals.foragers[0].crab.as_ref().unwrap();
+        let home = c.home.unwrap();
+        assert!(c.hidden);
+        let cache = w.build_cache();
+        let beside = cache.pool_pairs.iter().find_map(|&(a, b)| (a == home).then_some(b).or((b == home).then_some(a))).unwrap();
+        let far = cache.pool_sites.iter().map(|s| s.slot).find(|s| *s != home && !cache.pool_pairs.iter().any(|&p| p == (home.min(*s), home.max(*s)))).unwrap();
+        for slot in [home, beside, far] {
+            let mut p = crate::animal::pool::Pool::new(0, slot, crate::animal::rule::starting_dials(&w.animals.defs[0].dials));
+            p.adult = crate::animal::pool::Heads { n: 9.0, c: 9.0e-8, reserve: 0.0, harm: 0.0 };
+            w.animals.pools.push(p);
+        }
+        w.animals.pools.sort_by_key(|p| p.slot);
+        let before = w.inventory();
+        hunt(&mut w);
+        // 2 a day × 9/10, for ten seconds
+        let want = 2.0 * 0.9 * DT_S / 86_400.0;
+        for p in &w.animals.pools {
+            let took = 9.0 - p.heads();
+            assert!((took - if p.slot == far { 0.0 } else { want }).abs() < 1e-9, "{took} at {}", p.slot);
+        }
+        let c = w.animals.foragers[0].crab.as_ref().unwrap();
+        assert!((c.gut_c - 2.0 * want * 1.0e-8).abs() < 1e-16 && !c.done, "it goes on sheltering");
+        assert!(w.drift_since(before) < 1e-12);
+    }
+
+    #[test]
+    fn a_young_snail_can_be_cracked_a_grown_one_not() {
+        let (mut w, x, y) = sure_hunter();
+        w.animals.foragers.insert(0, crate::animal::tests::forager(900, x + 1.0, y));
+        hunt(&mut w);
+        assert_eq!(w.animals.foragers.len(), 2, "a grown snail is safe");
+        w.animals.foragers[0].a.stage = 0;
+        let (before, snail) = (w.inventory(), w.animals.foragers[0].clone());
+        hunt(&mut w);
+        assert_eq!(w.animals.foragers.len(), 1);
+        assert_eq!(w.animals.foragers[0].crab.as_ref().unwrap().gut_c, snail.a.carbon());
+        let shell = w.animals.shells.last().unwrap();
+        assert_eq!((shell.shell_mol, shell.species, shell.x), (snail.shell_mol, 1, snail.a.x));
+        assert!(w.drift_since(before) < 1e-12);
+    }
+
+    #[test]
+    fn the_catch_is_digested_in_the_world_s_step() {
+        let (mut w, x, y) = sure_hunter();
+        // (a snail: a copepod in the water drifts out of reach within a step)
+        w.animals.foragers.push(crate::animal::tests::forager(900, x, y));
+        w.animals.foragers[1].a.stage = 0;
+        w.animals.foragers[1].a.c *= 1.0e-3;
+        let before = w.inventory();
+        let mut ate = 0.0;
+        for _ in 0..7 {
+            w.step();
+            ate += f64::from(u8::from(w.animals.species_today_mut(5).eaten_c > 0.0));
+        }
+        assert_eq!(w.animals.foragers.len(), 1, "cracked");
+        assert!(ate > 0.0);
+        assert!(w.drift_since(before) < 1e-9);
     }
 }

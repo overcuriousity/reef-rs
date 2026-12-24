@@ -3680,7 +3680,8 @@ impl World {
     /// The foragers' turn of a step, after the swarm's. Every step each forager senses only its
     /// rule's fields, decides by its statically dispatched species rule, a crab by its network
     /// (`crab_decide`), and moves (`move_forager`),
-    /// side by side; one that reaches the overflow leaves the tank, booked as exported. On the body
+    /// side by side; one that reaches the overflow leaves the tank, booked as exported. Then the
+    /// crabs strike (`crabs_hunt`). On the body
     /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
@@ -3694,7 +3695,8 @@ impl World {
         if self.animals.foragers.is_empty() {
             return;
         }
-        let mut foragers = std::mem::take(&mut self.animals.foragers);
+        // (moved on a copy: a crab looks for the others where they were)
+        let mut foragers = self.animals.foragers.clone();
         let world = &*self;
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
             .par_iter_mut()
@@ -3721,6 +3723,7 @@ impl World {
                 (out, m)
             })
             .collect();
+        self.animals.foragers.clear();
         let mut outs = Vec::with_capacity(foragers.len());
         let mut kept = Vec::with_capacity(foragers.len());
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
@@ -3737,6 +3740,7 @@ impl World {
                 outs.push(out);
             }
         }
+        crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3748,6 +3752,33 @@ impl World {
             kept = alive;
         }
         self.animals.foragers = kept;
+    }
+
+    /// The empty shell of the dead forager `f` sinks from its place to the first surface below.
+    pub(crate) fn leave_shell(&mut self, f: &crate::animal::Forager) {
+        use crate::animal::senses::{Spot, where_is};
+        if f.shell_mol <= 0.0 {
+            return;
+        }
+        let mut sy = f.a.y as f64;
+        let max_y = (self.grid.h * FINE).saturating_sub(1) as f64;
+        while sy + 1.0 <= max_y {
+            match where_is(self, f.a.layer, f.a.x as usize, (sy + 1.0) as usize) {
+                Spot::Water => sy += 1.0,
+                Spot::Surface { .. } => {
+                    sy += 1.0;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        self.animals.shells.push(crate::animal::EmptyShell {
+            species: f.a.species,
+            layer: f.a.layer,
+            x: f.a.x,
+            y: sy as f32,
+            shell_mol: f.shell_mol,
+        });
     }
 
     /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
@@ -3807,27 +3838,7 @@ impl World {
         if r.died {
             self.animals.today.died += real;
             self.animals.species_today_mut(f.a.species).died += real;
-            if f.shell_mol > 0.0 {
-                let mut sy = f.a.y as f64;
-                let max_y = (self.grid.h * FINE).saturating_sub(1) as f64;
-                while sy + 1.0 <= max_y {
-                    match crate::animal::senses::where_is(self, f.a.layer, f.a.x as usize, (sy + 1.0) as usize) {
-                        crate::animal::senses::Spot::Water => sy += 1.0,
-                        crate::animal::senses::Spot::Surface { .. } => {
-                            sy += 1.0;
-                            break;
-                        }
-                        _ => break,
-                    }
-                }
-                self.animals.shells.push(crate::animal::EmptyShell {
-                    species: f.a.species,
-                    layer: f.a.layer,
-                    x: f.a.x,
-                    y: sy as f32,
-                    shell_mol: f.shell_mol,
-                });
-            }
+            self.leave_shell(f);
             return false;
         }
         f.a.c += r.d_c;

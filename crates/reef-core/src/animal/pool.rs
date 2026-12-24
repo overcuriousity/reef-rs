@@ -106,6 +106,20 @@ impl Pool {
         self.young.carbon() + self.adult.carbon()
     }
 
+    /// Takes up to `n` heads out, the young first, and returns their carbon, mol C.
+    pub fn take_heads(&mut self, n: f64) -> f64 {
+        let mut left = n.max(0.0);
+        let mut c = 0.0;
+        for h in [&mut self.young, &mut self.adult] {
+            if h.n > 0.0 && left > 0.0 {
+                let out = h.take((left / h.n).min(1.0));
+                left -= out.n;
+                c += out.carbon();
+            }
+        }
+        c
+    }
+
     fn stage_mut(&mut self, stage: usize) -> &mut Heads {
         if stage == 0 { &mut self.young } else { &mut self.adult }
     }
@@ -633,6 +647,18 @@ mod tests {
         let mut conc = [0.0; N_FIELDS];
         conc[Field::O2 as usize] = o2;
         AnimalEnv { temp_c: 25.0, conc, slot: None }
+    }
+
+    #[test]
+    fn heads_are_taken_young_first_with_their_carbon() {
+        let mut p = Pool::new(0, 1, Dials([0.0; crate::behaviour::N_DIALS]));
+        p.young = Heads { n: 2.0, c: 2.0, reserve: 1.0, harm: 0.0 };
+        p.adult = Heads { n: 4.0, c: 8.0, reserve: 4.0, harm: 0.0 };
+        let c = p.take_heads(3.0);
+        assert!((c - (3.0 + 3.0)).abs() < 1e-12, "{c}");
+        assert!((p.heads() - 3.0).abs() < 1e-12 && p.young.n == 0.0);
+        assert!((p.carbon() - 9.0).abs() < 1e-12);
+        assert!((p.take_heads(100.0) - 9.0).abs() < 1e-12 && p.heads() == 0.0, "no more than there are");
     }
 
     fn meal(def: &AnimalDef, heads: f64) -> Intake {
