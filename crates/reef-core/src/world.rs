@@ -3757,8 +3757,14 @@ impl World {
 
     /// The empty shell of the dead forager `f` sinks from its place to the first surface below.
     pub(crate) fn leave_shell(&mut self, f: &crate::animal::Forager) {
+        self.leave_shell_of(f, f.shell_mol);
+    }
+
+    /// An empty shell of `shell_mol` sinks from the place of the forager `f` to the first
+    /// surface below: its own when it died, what is left of the old one after a crab's moult.
+    pub(crate) fn leave_shell_of(&mut self, f: &crate::animal::Forager, shell_mol: f64) {
         use crate::animal::senses::{Spot, where_is};
-        if f.shell_mol <= 0.0 {
+        if shell_mol <= 0.0 {
             return;
         }
         let mut sy = f.a.y as f64;
@@ -3778,7 +3784,7 @@ impl World {
             layer: f.a.layer,
             x: f.a.x,
             y: sy as f32,
-            shell_mol: f.shell_mol,
+            shell_mol,
         });
     }
 
@@ -3821,7 +3827,8 @@ impl World {
         ate.gut_c = f.crab.as_mut().map_or(0.0, |c| std::mem::take(&mut c.gut_c));
         let mut body = def.body.clone();
         body.resp_25 *= crate::animal::crab::resp_mult(def, f);
-        let r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, draw, dt_s);
+        let most_c = crate::animal::crab_life::growth_limit(def, f);
+        let r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, most_c, draw, dt_s);
         if let Some(c) = f.crab.as_mut() {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
             let gained = r.d_c + r.d_reserve;
@@ -3847,35 +3854,12 @@ impl World {
         f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
         f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
         let shell_per_c = self.animals.defs[f.a.species as usize].body.shell_mol_per_c;
-        if r.grew_c > 0.0 && shell_per_c > 0.0 && cache.vol.pool_m3 > 0.0 {
-            let ph = &self.params.physics;
-            let pm3 = cache.vol.pool_m3;
-            let omega = crate::carbonate::solve(
-                self.pool[Field::Dic as usize] / pm3,
-                self.pool[Field::Alk as usize] / pm3,
-                self.pool[Field::Ca as usize] / pm3,
-                self.temp_c,
-                ph.salinity,
-                ph.rho_sw,
-            )
-            .omega_arag;
-            if omega > 1.0 {
-                let want = r.grew_c * shell_per_c;
-                let avail = self.pool[Field::Ca as usize]
-                    .max(0.0)
-                    .min(self.pool[Field::Dic as usize].max(0.0))
-                    .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
-                let d_shell = want.min(0.25 * avail).max(0.0);
-                if d_shell > 0.0 {
-                    self.pool[Field::Ca as usize] -= d_shell;
-                    self.pool[Field::Dic as usize] -= d_shell;
-                    self.pool[Field::Alk as usize] -= 2.0 * d_shell;
-                    self.ledger.water_o -= d_shell;
-                    f.shell_mol += d_shell;
-                }
-            }
+        if f.crab.is_none() {
+            f.shell_mol += self.build_shell(cache.vol.pool_m3, r.grew_c * shell_per_c);
         }
         if f.crab.is_some() {
+            // a crab's shell grows only at its moults
+            self.crab_moult(f, cache.vol.pool_m3, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
         } else if r.ate_c > 0.0 {
@@ -3902,6 +3886,38 @@ impl World {
             None => {}
         }
         true
+    }
+
+    /// Takes the calcium, carbonate and alkalinity of up to `want` mol of shell out of an open
+    /// water of `pool_m3`, at most a quarter of what is there and none where aragonite would
+    /// dissolve; the shell built, mol.
+    pub(crate) fn build_shell(&mut self, pool_m3: f64, want: f64) -> f64 {
+        if want <= 0.0 || pool_m3 <= 0.0 {
+            return 0.0;
+        }
+        let ph = &self.params.physics;
+        let omega = crate::carbonate::solve(
+            self.pool[Field::Dic as usize] / pool_m3,
+            self.pool[Field::Alk as usize] / pool_m3,
+            self.pool[Field::Ca as usize] / pool_m3,
+            self.temp_c,
+            ph.salinity,
+            ph.rho_sw,
+        )
+        .omega_arag;
+        if omega.is_nan() || omega <= 1.0 {
+            return 0.0;
+        }
+        let avail = self.pool[Field::Ca as usize]
+            .max(0.0)
+            .min(self.pool[Field::Dic as usize].max(0.0))
+            .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
+        let d_shell = want.min(0.25 * avail).max(0.0);
+        self.pool[Field::Ca as usize] -= d_shell;
+        self.pool[Field::Dic as usize] -= d_shell;
+        self.pool[Field::Alk as usize] -= 2.0 * d_shell;
+        self.ledger.water_o -= d_shell;
+        d_shell
     }
 
     /// Books what an animal's body step moved: the open water, the pores, the strains and the

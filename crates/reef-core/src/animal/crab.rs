@@ -262,7 +262,7 @@ pub const CIN_PREY: usize = 12;
 pub const CIN_CORAL: usize = 13;
 pub const CIN_CORAL_EXT: usize = 14;
 pub const CIN_CORAL_SCENT: usize = 15;
-/// A receptive mate near, a soft shell, a brood (0 until plan 5b).
+/// A receptive mate near, a soft shell, a brood.
 pub const CIN_MATE: usize = 18;
 pub const CIN_SOFT: usize = 19;
 pub const CIN_BROOD: usize = 20;
@@ -332,6 +332,7 @@ impl Around {
         x[CIN_TAN_STRESS] = s[SIN_TAN_STRESS];
         x[CIN_HOME_DISTANCE] = 1.0;
         if let Some(c) = &f.crab {
+            x[CIN_SOFT] = f32::from(u8::from(c.soft_s > 0.0));
             x[CIN_HIDDEN] = f32::from(u8::from(c.hidden));
             if let Some((_, dx, dy)) = c.home.and_then(|slot| way_home(w, cache, slot, &f.a)) {
                 x[CIN_HOME_DISTANCE] = (dx * dx + dy * dy).sqrt() / 100.0;
@@ -349,7 +350,7 @@ impl Around {
         x[CIN_ON_GLASS] = s[SIN_ON_GLASS];
         x[CIN_BLOCKED] = s[SIN_BLOCKED];
         x[CIN_CURRENT] = squash(s[SIN_CURRENT]);
-        x[CIN_ADULT] = f32::from(u8::from(f.a.stage as usize + 1 == def.stages.len()));
+        x[CIN_ADULT] = f32::from(u8::from(crate::animal::crab_life::is_adult(def, &f.a)));
         x[CIN_ONE] = 1.0;
         x.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
     }
@@ -540,7 +541,8 @@ pub(crate) fn crab_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
     c.lack_s = if finds { 0.0 } else { c.lack_s + dt_s };
     let hurt = f.a.harm - c.harm_before > HARM_JUMP;
     c.harm_before = f.a.harm;
-    if hurt || c.opt_s >= cd.option_max_s || is_over(c, &around) {
+    let exposed = c.soft_s > 0.0 && c.opt != Opt::Shelter;
+    if hurt || exposed || c.opt_s >= cd.option_max_s || is_over(c, &around) {
         choose_anew(w, c, &x, f.a.id);
     }
     c.opt_s += dt_s;
@@ -562,14 +564,17 @@ fn is_over(c: &CrabState, around: &Around) -> bool {
 }
 
 /// The network of the crab `id` learns from what came of its last choice and makes the next, by
-/// the crab's own draw of the step.
+/// the crab's own draw of the step. A soft crab goes to its shelter whatever its network says (a
+/// reflex; design, section 2).
 fn choose_anew(w: &World, c: &mut CrabState, x: &[f32; N_CIN], id: u64) {
     if c.opt == Opt::Shelter && !c.hidden {
         c.home = None; // it could not get there
     }
     let dt_days = c.opt_s / 86_400.0;
     crab_net::learn(&c.genome, &mut c.mind, x, dt_days, c.learning);
-    c.opt = if c.written {
+    c.opt = if c.soft_s > 0.0 {
+        Opt::Shelter
+    } else if c.written {
         seed_rule(x)
     } else {
         crab_net::choose(&c.genome, &c.mind, x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, id).unit())
@@ -1067,13 +1072,13 @@ pub(crate) mod tests {
     }
 
     /// The crab does `opt`, chosen just now.
-    fn set_to(w: &mut World, id: u64, opt: Opt) {
+    pub(crate) fn set_to(w: &mut World, id: u64, opt: Opt) {
         let c = w.animals.foragers.iter_mut().find(|f| f.a.id == id).unwrap().crab.as_mut().unwrap();
         (c.opt, c.opt_s) = (opt, 0.0);
     }
 
     /// `n` steps of the crab alone in the still world.
-    fn walk(w: &mut World, id: u64, n: usize) -> [f32; S_OUT] {
+    pub(crate) fn walk(w: &mut World, id: u64, n: usize) -> [f32; S_OUT] {
         let cache = w.build_cache();
         let k = w.animals.foragers.iter().position(|f| f.a.id == id).unwrap();
         let mut o = [0.0; S_OUT];
@@ -1210,7 +1215,7 @@ pub(crate) mod tests {
     }
 
     /// One body step of the crab in the world, by itself.
-    fn digest(w: &mut World) -> bool {
+    pub(crate) fn digest(w: &mut World) -> bool {
         let cache = w.build_cache();
         let mut f = w.animals.foragers.remove(0);
         let lives = w.forager_body(&cache, &mut f, 0.0, 0.0, 1.0, 60.0);

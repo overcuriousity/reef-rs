@@ -180,7 +180,7 @@ pub fn pool_body(
             mated_broods: 0,
             on_glass: false,
         };
-        let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, f64::INFINITY, dt_s);
+        let r = body_step_with(def, &body, &g, ate[if stage == 0 { 0 } else { 1 }], env, o2_share, f64::INFINITY, f64::INFINITY, dt_s);
         for f in 0..N_FIELDS {
             out.d_pool[f] += r.d_pool[f];
         }

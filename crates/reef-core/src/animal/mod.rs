@@ -6,6 +6,7 @@ pub mod body;
 pub mod brain;
 pub mod crab;
 pub mod crab_fit;
+pub mod crab_life;
 pub mod crab_net;
 pub mod crawl;
 pub mod drift;

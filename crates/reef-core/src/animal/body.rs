@@ -96,11 +96,12 @@ pub fn body_step(
     draw: f64,
     dt_s: f64,
 ) -> AnimalOut {
-    body_step_with(def, &def.body, g, ate, env, o2_share, draw, dt_s)
+    body_step_with(def, &def.body, g, ate, env, o2_share, f64::INFINITY, draw, dt_s)
 }
 
 /// `body_step` with the body's numbers given: those of the species (`body_step`) or of a
-/// number of its animals together (`AnimalBody::scaled`, a pool).
+/// number of its animals together (`AnimalBody::scaled`, a pool), and with the most structural
+/// carbon it can grow to, `most_c` (a crab between two moults).
 #[allow(clippy::too_many_arguments)]
 pub fn body_step_with(
     def: &AnimalDef,
@@ -109,6 +110,7 @@ pub fn body_step_with(
     ate: &Intake,
     env: &AnimalEnv,
     o2_share: f64,
+    most_c: f64,
     draw: f64,
     dt_s: f64,
 ) -> AnimalOut {
@@ -162,7 +164,7 @@ pub fn body_step_with(
         Some(stage) => {
             let target = stage.c_share * b.c_adult;
             let most = target / (stage.days * DAY_S) * temp * dt_s;
-            (target, most)
+            (target.min(most_c), most)
         }
         None => (0.0, 0.0),
     };
@@ -838,7 +840,7 @@ mod tests {
         let def = &built_in_animals()[0];
         let a = Animal { c: def.body.c_adult, reserve: 0.2 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
         let by_step = body_step(def, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
-        let by_with = body_step_with(def, &def.body, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
+        let by_with = body_step_with(def, &def.body, &a, &meal(def), &pool_env(0.2), 1.0, f64::INFINITY, 0.5, COR_S);
         assert_eq!(by_step, by_with);
     }
 
