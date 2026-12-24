@@ -2,8 +2,11 @@
 //! one mixed body of water, so they are kept as counts: each species' active sperm, and the
 //! cohorts of eggs and larvae, one per spawning female.
 
-use crate::animal::species::AnimalDef;
 use crate::animal::SpawnWater;
+use crate::animal::body::{AnimalOut, Intake, add_at, digest};
+use crate::animal::species::AnimalDef;
+use crate::fields::{Field, N_FIELDS};
+use crate::world::World;
 
 /// Fewer real animals than this in a cohort count as none: their carbon becomes particles.
 const NONE_LEFT: f64 = 0.01;
@@ -85,8 +88,9 @@ pub fn step_water_with_o2(
         let mort = c.larvae * (1.0 - (-l.mort_per_day * dt_d).exp());
         c.larvae -= mort;
         out.dead_c += mort * c.c_each;
-        // settling, once able (water.today.settled is booked when settlers actually place)
-        if c.age_s >= l.days * 86_400.0 {
+        // settling, once able: old enough, and a larva that feeds grown enough
+        // (water.today.settled is booked when settlers actually place)
+        if c.age_s >= l.days * 86_400.0 && l.feeding.is_none_or(|f| c.c_each >= f.settle_c) {
             let settle = c.larvae * (1.0 - (-l.settle_per_day * dt_d).exp());
             c.larvae -= settle;
             c.settled += settle;
@@ -118,6 +122,55 @@ pub fn step_water_with_o2(
         };
     }
     out
+}
+
+/// One step of `dt_s` of the feeding larvae's meals (the crab's zoeae) in an open water of
+/// `pool_m3`: each clears `clearance_m3_s` of drifting cells, every strain alike, and of
+/// particles; all cohorts together take `1 - exp(-share)` of what is there, by the water each
+/// clears, and none more than `ration_per_day` of its carbon a day. What they eat is digested as
+/// any animal's (`body::digest`) and grows the larvae, those settled and still waiting
+/// (`Cohort::settled`) as well.
+pub(crate) fn larvae_feed(w: &mut World, pool_m3: f64, dt_s: f64) {
+    if pool_m3.is_nan() || pool_m3 <= 0.0 {
+        return;
+    }
+    // (cohort, larvae, the share of the water they clear, the most they eat, mol C)
+    let mut eaters: Vec<(usize, f64, f64, f64)> = Vec::new();
+    for (i, c) in w.animals.water.cohorts.iter().enumerate() {
+        let n = c.larvae + c.settled;
+        let feeding = w.animals.defs.get(c.species as usize).and_then(AnimalDef::larva).and_then(|l| l.feeding);
+        if let (Some(f), true) = (feeding, n > 0.0) {
+            eaters.push((i, n, f.clearance_m3_s * n * dt_s / pool_m3, f.ration_per_day * dt_s / 86_400.0 * n * c.c_each));
+        }
+    }
+    let cleared: f64 = eaters.iter().map(|e| e.2).sum();
+    if cleared <= 0.0 {
+        return;
+    }
+    let taken = (1.0 - (-cleared).exp()) / cleared;
+    let cells: Vec<f64> = w.reg.strains.iter().map(|s| s.pool_c.max(0.0)).collect();
+    let particles = [Field::PomC, Field::PomN, Field::PomP].map(|f| w.pool[f as usize].max(0.0));
+    let there: f64 = cells.iter().sum::<f64>() + particles[0];
+    for (i, n, share, most) in eaters {
+        let mut part = share * taken;
+        if there * part > most {
+            part = most / there;
+        }
+        let ate = Intake {
+            cells: cells.iter().enumerate().map(|(k, c)| (k, c * part)).filter(|(_, c)| *c > 0.0).collect(),
+            particles: vec![(None, particles.map(|v| v * part))],
+            ..Intake::default()
+        };
+        let species = w.animals.water.cohorts[i].species;
+        let assim = w.animals.defs[species as usize].body.assim;
+        let (mut out, mut here) = (AnimalOut::default(), [0.0; N_FIELDS]);
+        let built = digest(&ate, assim, &mut out, &mut here);
+        add_at(&mut out, None, &here);
+        w.book_animal_out(&out);
+        w.animals.water.cohorts[i].c_each += built / n;
+        w.animals.today.ate(species, out.ate_c);
+        w.animals.species_today_mut(species).eaten_c += out.ate_c;
+    }
 }
 
 /// Drops the cohorts that hold no egg, larva or settled larva.
@@ -257,5 +310,158 @@ mod tests {
         assert!(out.burnt_c > 0.1 * start_c, "expected elevated larval respiration, got burnt_c={} of {}", out.burnt_c, start_c);
         let end_c = water.cohorts.iter().map(Cohort::carbon).sum::<f64>();
         assert!((start_c - end_c - out.dead_c - out.burnt_c).abs() < 1e-12 * start_c);
+    }
+
+    /// The trochus's larvae after a day, to the last digit as before larvae could feed (plan
+    /// 5b): the numbers were taken from the program of commit 2fa41eb.
+    #[test]
+    fn trochus_larvae_live_as_before() {
+        let defs = built_in_animals();
+        let mut w = SpawnWater {
+            sperm: vec![0.0, 1e9],
+            cohorts: vec![cohort(50_000.0, 0.0, c_each()), Cohort { age_s: 3.4 * DAY, ..cohort(10.0, 40_000.0, c_each()) }],
+            ..SpawnWater::default()
+        };
+        let (dead, burnt, settled) = run(&mut w, &defs, 1.0 * DAY);
+        let c = &w.cohorts;
+        let got = [c[0].eggs, c[0].larvae, c[0].c_each, c[1].larvae, c[1].settled, w.sperm[1], dead, burnt, settled];
+        let want = [
+            0.15637041971948495, 10458.561368717816, 4.680400483078482e-9, 1473.6241925167233, 0.5483841077823253,
+            6144.212353328258, 0.00037367633070230926, 0.00010113612702868945, 0.00011740883667058546,
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// A small world with `n` zoeae of `c_each` mol C, `age` days old, and nothing else in its
+    /// open water's animals; `food` mol C per m³ of particles of living composition.
+    fn with_zoeae(n: f64, c_each: f64, age: f64, food: f64) -> (World, f64) {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        w.animals.list.clear();
+        w.temp_c = 25.0;
+        let pool_m3 = w.build_cache().vol.pool_m3;
+        for s in &mut w.reg.strains {
+            s.pool_c = 0.0;
+        }
+        w.pool[Field::PomC as usize] = food * pool_m3;
+        w.pool[Field::PomN as usize] = food * pool_m3 * crate::inventory::BIOMASS_N_PER_C;
+        w.pool[Field::PomP as usize] = food * pool_m3 * crate::inventory::BIOMASS_P_PER_C;
+        let def = &w.animals.defs[5];
+        let g = crate::animal::crab::starting_genome(def, def.crab.as_ref().unwrap().seed);
+        let mut father = g.clone();
+        father.start.0.iter_mut().for_each(|v| *v = 0.5 * *v + 0.01);
+        father.diet.fill(0.25);
+        w.animals.water.cohorts = vec![Cohort {
+            species: 5,
+            age_s: age * DAY,
+            parents: Some(Box::new((g, father))),
+            ..cohort(0.0, n, c_each)
+        }];
+        (w, pool_m3)
+    }
+
+    const EGG: f64 = 2.5e-7;
+
+    #[test]
+    fn zoeae_grow_on_what_they_eat() {
+        // a thin soup: what they clear is far below their ration
+        let (mut w, pool_m3) = with_zoeae(1300.0, EGG, 1.0, 1.0e-3);
+        w.reg.strains[0].pool_c = 1.0e-3 * pool_m3;
+        w.animals.water.cohorts[0].settled = 0.5;
+        let before = w.inventory();
+        larvae_feed(&mut w, pool_m3, 60.0);
+        assert!(w.drift_since(before) < 1e-12, "{:e}", w.drift_since(before));
+        let share = 1.0 - (-2.3e-10 * 1300.5 * 60.0 / pool_m3).exp();
+        let ate = share * 2.0e-3 * pool_m3;
+        assert!((w.animals.today.eaten_c - ate).abs() < 1e-9 * ate, "{} {ate}", w.animals.today.eaten_c);
+        let grew = (w.animals.water.cohorts[0].c_each - EGG) * 1300.5;
+        assert!((grew - 0.7 * ate).abs() < 1e-6 * ate, "{grew}");
+        assert!((w.reg.strains[0].pool_c / (1.0e-3 * pool_m3) - (1.0 - share)).abs() < 1e-12);
+        // a snail's larvae live on their yolk
+        w.animals.water.cohorts = vec![cohort(0.0, 1000.0, 1.0e-9)];
+        larvae_feed(&mut w, pool_m3, 60.0);
+        assert_eq!(w.animals.water.cohorts[0].c_each, 1.0e-9);
+    }
+
+    #[test]
+    fn two_broods_share_the_food() {
+        let (mut w, pool_m3) = with_zoeae(1000.0, EGG, 1.0, 1.0e-3);
+        // so many that they clear the whole water several times a step
+        let mut more = w.animals.water.cohorts[0].clone();
+        more.larvae = 3.0e12;
+        w.animals.water.cohorts[0].larvae = 1.0e12;
+        w.animals.water.cohorts.push(more);
+        w.pool[Field::PomC as usize] = 1.0;
+        let before = w.inventory();
+        larvae_feed(&mut w, pool_m3, 60.0);
+        assert!(w.pool[Field::PomC as usize] >= 0.0 && w.animals.today.eaten_c <= 1.0);
+        assert!(w.drift_since(before) < 1e-9);
+        let c = &w.animals.water.cohorts;
+        assert!((c[0].c_each - c[1].c_each).abs() < 1e-15, "each larva the same");
+    }
+
+    #[test]
+    fn a_full_ration_is_not_exceeded() {
+        let (mut w, pool_m3) = with_zoeae(1300.0, EGG, 1.0, 10.0);
+        larvae_feed(&mut w, pool_m3, 60.0);
+        let ration = 1300.0 * EGG * 60.0 / DAY;
+        assert!((w.animals.today.eaten_c - ration).abs() < 1e-9 * ration, "{} {ration}", w.animals.today.eaten_c);
+        assert!((w.animals.water.cohorts[0].c_each / EGG - 1.0 - 0.7 * 60.0 / DAY).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zoeae_without_food_never_settle() {
+        let (mut w, pool_m3) = with_zoeae(1300.0, EGG, 0.0, 0.0);
+        let defs = w.animals.defs.clone();
+        let mut last = EGG;
+        for day in 1..=30 {
+            larvae_feed(&mut w, pool_m3, DAY);
+            let out = step_water(&mut w.animals.water, &defs, pool_m3, 25.0, DAY);
+            assert!(out.settling.is_empty() && out.dead_c.is_finite() && out.burnt_c.is_finite());
+            let c = &w.animals.water.cohorts[0];
+            assert!(c.c_each > 0.0 && c.c_each < last && c.settled == 0.0, "day {day}: {}", c.c_each);
+            assert_eq!(c.larvae > 0.0, day < 30, "day {day}");
+            last = c.c_each;
+        }
+        drop_empty(&mut w.animals.water);
+        assert!(w.animals.water.cohorts.is_empty());
+        // grown and old enough they settle; grown but young they do not
+        let settles = |c_each: f64, age: f64| {
+            let (mut w, pool_m3) = with_zoeae(1300.0, c_each, age, 0.0);
+            step_water(&mut w.animals.water, &defs, pool_m3, 25.0, 60.0);
+            w.animals.water.cohorts[0].settled > 0.0
+        };
+        assert!(settles(1.3e-6, 15.0) && !settles(1.3e-6, 14.0) && !settles(1.1e-6, 15.0));
+    }
+
+    #[test]
+    fn a_settler_is_a_young_crab_of_both_parents() {
+        let (mut w, _) = with_zoeae(0.0, 1.3e-6, 15.0, 0.0);
+        w.params.animal.mutation_sigma = 0.0;
+        w.animals.water.cohorts[0].settled = 12.0;
+        let (mother, father) = *w.animals.water.cohorts[0].parents.clone().unwrap();
+        let before = w.inventory();
+        while w.animals.foragers.is_empty() {
+            w.step();
+            assert!(w.step < 20);
+        }
+        assert_eq!(w.animals.foragers.len(), 12);
+        assert!(w.drift_since(before) < 1e-12, "{:e}", w.drift_since(before));
+        w.animals.check().unwrap();
+        for f in &w.animals.foragers {
+            let c = f.crab.as_ref().unwrap();
+            let g = &c.genome;
+            assert!((0..g.start.0.len()).all(|i| [mother.start.0[i], father.start.0[i]].contains(&g.start.0[i])));
+            assert!(g.start != mother.start && g.start != father.start, "of both");
+            assert_eq!(c.mind.now, g.start, "nothing learned yet");
+            assert_eq!((f.a.species, f.a.stage, f.shell_mol, c.size_c, c.soft_s), (5, 0, 0.0, f.a.c, 0.0));
+            let crate::animal::senses::Spot::Surface { slot } = crate::animal::senses::spot_of_animal(&w, &f.a) else {
+                panic!("not on a surface")
+            };
+            assert!(crate::animal::crab::is_rock(&w, slot as u32), "on rock");
+        }
+        let g = |k: usize| &w.animals.foragers[k].crab.as_ref().unwrap().genome;
+        assert!(g(0) != g(1), "each its own mix");
+        assert!((0..12).any(|k| w.animals.foragers[k].a.female) && (0..12).any(|k| !w.animals.foragers[k].a.female));
     }
 }

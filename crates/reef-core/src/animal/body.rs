@@ -122,36 +122,8 @@ pub fn body_step_with(
     // what goes into or out of the water where the animal is
     let mut here = [0.0; N_FIELDS];
 
-    // 1. eating: faeces leave as particles; the assimilated part is built into the reserve as
-    // far as its nitrogen and phosphorus allow; what is left over is given off
-    let (mut c_in, mut n_in, mut p_in) = (0.0, 0.0, 0.0);
-    for &(strain, slot, c) in &ate.films {
-        out.d_strains.push((strain, Some(slot), -c));
-        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
-    }
-    for &(strain, c) in &ate.cells {
-        out.d_strains.push((strain, None, -c));
-        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
-    }
-    for &(at, [c, n, p]) in &ate.particles {
-        let mut taken = [0.0; N_FIELDS];
-        taken[Field::PomC as usize] = -c;
-        taken[Field::PomN as usize] = -n;
-        taken[Field::PomP as usize] = -p;
-        add_at(&mut out, at, &taken);
-        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
-    }
-    (c_in, n_in, p_in) = (c_in + ate.gut_c, n_in + ate.gut_c * RN, p_in + ate.gut_c * RP);
-    out.ate_c = c_in;
-    let waste = 1.0 - b.assim;
-    here[Field::PomC as usize] += waste * c_in;
-    here[Field::PomN as usize] += waste * n_in;
-    here[Field::PomP as usize] += waste * p_in;
-    let (a_c, a_n, a_p) = (b.assim * c_in, b.assim * n_in, b.assim * p_in);
-    let built = a_c.min(a_n / RN).min(a_p / RP).max(0.0);
-    here[Field::DomLC as usize] += a_c - built;
-    here[Field::Tan as usize] += a_n - built * RN;
-    here[Field::Po4 as usize] += a_p - built * RP;
+    // 1. eating
+    let built = digest(ate, b.assim, &mut out, &mut here);
     let mut reserve = g.reserve + built;
     let mut c = g.c;
 
@@ -241,6 +213,43 @@ pub fn body_step_with(
     out.d_reserve = reserve - g.reserve;
     add_at(&mut out, env.slot, &here);
     out
+}
+
+/// Eating `ate`, booked in `out` and, what is given off, in `here`: faeces leave as particles; the
+/// share `assim` is built into biomass as far as its nitrogen and phosphorus allow, and what is
+/// left of it over is given off. The biomass built, mol C.
+pub(crate) fn digest(ate: &Intake, assim: f64, out: &mut AnimalOut, here: &mut [f64; N_FIELDS]) -> f64 {
+    use crate::fields::Field;
+    use crate::inventory::{BIOMASS_N_PER_C as RN, BIOMASS_P_PER_C as RP};
+    let (mut c_in, mut n_in, mut p_in) = (0.0, 0.0, 0.0);
+    for &(strain, slot, c) in &ate.films {
+        out.d_strains.push((strain, Some(slot), -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(strain, c) in &ate.cells {
+        out.d_strains.push((strain, None, -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(at, [c, n, p]) in &ate.particles {
+        let mut taken = [0.0; N_FIELDS];
+        taken[Field::PomC as usize] = -c;
+        taken[Field::PomN as usize] = -n;
+        taken[Field::PomP as usize] = -p;
+        add_at(out, at, &taken);
+        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
+    }
+    (c_in, n_in, p_in) = (c_in + ate.gut_c, n_in + ate.gut_c * RN, p_in + ate.gut_c * RP);
+    out.ate_c = c_in;
+    let waste = 1.0 - assim;
+    here[Field::PomC as usize] += waste * c_in;
+    here[Field::PomN as usize] += waste * n_in;
+    here[Field::PomP as usize] += waste * p_in;
+    let (a_c, a_n, a_p) = (assim * c_in, assim * n_in, assim * p_in);
+    let built = a_c.min(a_n / RN).min(a_p / RP).max(0.0);
+    here[Field::DomLC as usize] += a_c - built;
+    here[Field::Tan as usize] += a_n - built * RN;
+    here[Field::Po4 as usize] += a_p - built * RP;
+    built
 }
 
 /// Adds `d` to the open water (`None`) or to a slot's pore water in `out`.

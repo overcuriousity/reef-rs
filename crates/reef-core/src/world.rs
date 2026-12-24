@@ -3416,12 +3416,13 @@ impl World {
         self.shape_changed(layer, &cells);
     }
 
-    /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`):
+    /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`), the
+    /// feeding ones' meals first (`larvae_feed`):
     /// what eggs and larvae burnt is booked as the body's burning is, the dead become particles,
     /// and the settlers become young foragers (`place_settler`). Settled larvae that find no
     /// place, or meet a full tank (`animal.max_foragers`), go back adrift.
     fn water_turn(&mut self, pool_m3: f64, o2_share: f64) {
-        use crate::animal::larvae::{drop_empty, step_water_with_o2};
+        use crate::animal::larvae::{drop_empty, larvae_feed, step_water_with_o2};
         let dt_s = COR_EVERY as f64 * DT_S;
         // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
         if !self.animals.shells.is_empty() && pool_m3 > 0.0 {
@@ -3454,6 +3455,7 @@ impl World {
         if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
             return;
         }
+        larvae_feed(self, pool_m3, dt_s);
         let out = step_water_with_o2(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s, o2_share);
         let b = out.burnt_c;
         self.pool[Field::O2 as usize] -= b;
@@ -3484,8 +3486,9 @@ impl World {
     /// One young forager from `represents` settled larvae of cohort `i`, on a surface of the
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
     /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
-    /// by draw and the mother's signature with `animal.scent_individual` noise. Returns false, and changes
-    /// nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
+    /// by draw and the mother's signature with `animal.scent_individual` noise. A crab settles at
+    /// one of the rock's shelters (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
+    /// hard skin of its size without a shell yet. Returns false, and changes nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};
         use crate::animal::{Forager, Layer3};
@@ -3493,17 +3496,24 @@ impl World {
             return false;
         }
         let (fw, fh) = (self.grid.w * FINE, self.grid.h * FINE);
+        let is_crab = self.animals.water.cohorts[i].parents.is_some();
         let mut spot = None;
-        for _ in 0..64 {
+        if is_crab {
+            let sites = crate::animal::crab::shelters(self);
+            let k = (rng.unit() * sites.len() as f64) as usize;
+            spot = sites.get(k).map(|&(layer, face, x, y)| (layer, face, x as usize, y as usize));
+        }
+        let draws = if is_crab { 0 } else { 64 };
+        for _ in 0..draws {
             let layer = if rng.unit() < 0.5 { Layer3::Rock } else { Layer3::Front };
             let fx = ((rng.unit() * fw as f64) as usize).min(fw - 1);
             let fy = ((rng.unit() * fh as f64) as usize).min(fh - 1);
             if matches!(where_is(self, layer, fx, fy), Spot::Surface { .. }) {
-                spot = Some((layer, fx, fy));
+                spot = Some((layer, false, fx, fy));
                 break;
             }
         }
-        let Some((layer, fx, fy)) = spot else { return false };
+        let Some((layer, face, fx, fy)) = spot else { return false };
         let c = &self.animals.water.cohorts[i];
         let def = self.animals.defs[c.species as usize].clone();
         let represents = f64::from(def.represents);
@@ -3516,10 +3526,16 @@ impl World {
         f.a.c = represents * c.c_each;
         f.a.reserve = 0.0;
         f.shell_mol = 0.0;
-        (f.a.layer, f.a.x, f.a.y) = (layer, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, face, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        if let (Some(p), Some(crab)) = (&c.parents, &mut f.crab) {
+            const SALT_GENES: u64 = 0xC4AB_0005;
+            let mut draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_GENES, self.step, id);
+            let genome = crate::animal::crab_net::crossover(&p.0, &p.1, &mut draw, self.params.animal.mutation_sigma as f32);
+            **crab = crate::animal::crab::CrabState::new(genome, f.a.c);
+        }
         let settled_sp = c.species;
         self.animals.water.cohorts[i].settled -= represents;
         self.animals.water.today.settled += represents;
@@ -3929,7 +3945,7 @@ impl World {
 
     /// Books what an animal's body step moved: the open water, the pores, the strains and the
     /// water formed by burning.
-    fn book_animal_out(&mut self, r: &crate::animal::body::AnimalOut) {
+    pub(crate) fn book_animal_out(&mut self, r: &crate::animal::body::AnimalOut) {
         for f in 0..N_FIELDS {
             self.pool[f] += r.d_pool[f];
         }

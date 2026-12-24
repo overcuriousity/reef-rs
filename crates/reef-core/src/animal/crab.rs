@@ -432,7 +432,7 @@ fn coral_near(w: &World, a: &Animal, reach: f32) -> Option<CoralNear> {
 }
 
 /// Whether a slot is live rock (its outline or its face), not sand.
-fn is_rock(w: &World, slot: u32) -> bool {
+pub(crate) fn is_rock(w: &World, slot: u32) -> bool {
     let (slot, n) = (slot as usize, w.grid.n_slots());
     let (grid, at) = if slot < n { (&w.grid, slot) } else { (&w.front, slot - n) };
     let (x, y) = grid.cell_of(at);
