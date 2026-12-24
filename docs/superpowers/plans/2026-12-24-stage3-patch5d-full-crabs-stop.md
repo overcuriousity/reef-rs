@@ -31,17 +31,30 @@ way on 2026-12-24.
 | number | value | reason |
 |---|---|---|
 | `APPETITE_FROM` | 0.8 of the fullest reserve | below it a crab eats as today; above it its appetite falls evenly to 0 at 1.0. No satiation curve of a xanthid was looked for; animals generally eat less when full |
-| Check's tanks | 8 crabs, seeds 10, 11, 12, learning and not | as the first check, on tanks not seen before |
-| Beside them | the rock's own pair, learning, seeds 10, 11, 12 | what a keeper's tank holds; a finding, no condition |
+| Check's tanks | half as long (108 cells, 0.65 m deep), 4 crabs (2 of each sex), 3 Pocillopora frags, 0.09 g of food a day; seeds 10, 11, 12, learning and not | half of everything in the first check, on tanks not seen before |
+| Prey reference | half of patch 3's day 30: Tisbe 5,194, worms 7,121, amphipods 1,188 | half the tank |
 
-**Why the check keeps 8 crabs.** The proposal to the owner said 2. The numbers speak against it: at
+**Why half tanks (owner, 2026-12-24: fewer or shorter simulations).** Measured with six tanks at
+once on 2 threads each: 8.1 ms a step against 17.9, 2.2 times as fast. New half tanks of seeds 10
+to 12 hold 44 to 51 % of the prey and shelters of the full ones, so a crab has the same room and food.
+Six runs of 30 days should take about 1.5 h, against 3.2 h for the first check.
+
+**Why not fewer days.** In the first check learning crabs led by about a quarter on day 10 and by most
+on days 12 to 18, and by nothing from day 20. A check that stops at day 15 would have flattered
+learning; the days stay 30. **Why not fewer tanks.** Single seeds swung either way by day; three
+is the least that shows it.
+
+**What it costs.** Half the crabs a run make each result noisier: one death or brood weighs twice
+as much. A narrow pass or failure is to be reported as narrow.
+
+**Why not a pair to a full tank.** An earlier proposal to the owner said 2. The numbers speak against it: at
 night hungry crabs regained about 1.1e-4 mol C each in 3 hours, so a well-fed pair would be full
 within days. A full grown crab gains only through broods, so "gained more over 30 days" would
-measure the luck of mating, not learning. With 8 crabs food stays short enough to matter.
-The pair runs show how crabs fare at a normal number.
+measure the luck of mating, not learning. At the first check's density food stays short enough to matter. How a
+pair fares in a full tank is not simulated; the owner's own tank will show it.
 
-**What may still spoil the check.** A crab starts half full, so without broods 8 crabs can gain at
-most 4.8e-3 mol C. If crabs are full at the end in both runs of a seed, the condition says little
+**What may still spoil the check.** A crab starts half full, so without broods 4 crabs can gain at
+most 2.4e-3 mol C. If crabs are full at the end in both runs of a seed, the condition says little
 there; the report must say so and the condition still counts as written.
 
 ## Review Focus
@@ -94,11 +107,12 @@ mol C, and `AnimalSpeciesDay::over_c`, its sum over the day (in memory only, not
 - [ ] **Step 1: Write the failing test** `what_a_body_cannot_hold_is_told` in `body.rs`: a full
   animal that eats gives `over_c` equal to its gain in `DomLC` from that source; a hungry one 0.
 - [ ] **Step 2:** run it: FAIL. **Step 3:** implement, sum it in `forager_body`. **Step 4:** PASS.
-- [ ] **Step 5: `crab_check`:** each species' `over_c` and `burnt_c` in the line; env `CRABS`: 8
-  (default) as before, or `pair`, which keeps the rock's own two and puts in none. What takes the
+- [ ] **Step 5: `crab_check`:** each species' `over_c` and `burnt_c` in the line; env `HALF=1`:
+  the half tank of the table above; without it the check is as before. What takes the
   larvae is told already (the crab species' `caught` less `by_crabs`).
-- [ ] **Step 6: Trial** of one tank hour, seed 10, `CRABS=8` with `LEARN=1` and `0`, and
-  `CRABS=pair`. Expected: books closed to 1e-6, every number finite, 8, 8 and 2 crabs.
+- [ ] **Step 6: Trial** of one tank hour, seeds 10, 11 and 12, `HALF=1`, `LEARN=1` and `0`,
+  all six at once. Expected: books closed to 1e-6, every number finite, 4 crabs in each, the same
+  start for both runs of a seed.
 - [ ] **Step 7:** Repeat the scratch measurement of the gates document (tanks of day 3, all
   crabs' reserve set to full, 3 night hours). Expected: caught carbon at least 80 % below the
   1.64e-3 and 4.13e-4 measured without appetite, and `over_c` below a tenth of what is caught.
@@ -109,14 +123,13 @@ mol C, and `AnimalSpeciesDay::over_c`, its sum over the day (in memory only, not
 
 - [ ] **Step 1:** One fresh final review of this plan's range; Critical and Important findings
   fixed test first; both suites green.
-- [ ] **Step 2: The check, once:** seeds 10, 11, 12 × (`CRABS=8 LEARN=1`, `CRABS=8 LEARN=0`,
-  `CRABS=pair LEARN=1`), nine runs of 30 days in the background, at most 8 at once with one
-  thread each, `nice -n 10`. The first check's six took 3.2 h; nine are likely to take 4 to 6.
-- [ ] **Step 3: Judge** by the first check's script, unchanged but for the seeds: learning crabs
+- [ ] **Step 2: The check, once:** seeds 10, 11, 12 × `LEARN=1` and `0`, `HALF=1`, six runs of 30
+  days in the background at once, 2 threads each, `nice -n 10`.
+- [ ] **Step 3: Judge** by the first check's script, unchanged but for the seeds and the halved
+  prey reference: learning crabs
   gain more in all 3 seeds and by a tenth pooled; days 1 to 3 out by day at most a fifth of the
   night; no prey below a tenth of its reference. Findings: waste, hunger over time, grown
-  amphipods in the open, what learning crabs do when full, broods, larvae and who caught them,
-  the three pairs.
+  amphipods in the open, what learning crabs do when full, broods, larvae and who caught them.
 - [ ] **Step 4:** Record all in `docs/gates-stage3.md`, whatever the result, beside the first
   check, which stays. Update the handoff. **Commit** `Patch 5d: the second 30-day check`.
 - [ ] **Step 5:** Closing report for 5c and 5d with every ruling and deferred minor. Passed: ask
