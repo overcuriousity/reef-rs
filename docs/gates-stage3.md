@@ -1043,4 +1043,5 @@ Findings:
 - Together, learning crabs caught 27 % more prey carbon than their twins and ate 7 % more in all.
 - Matings 2 and hatched broods 3 a run in seeds 11 and 12, none in seed 10. 15,600 larvae hatched, none settled.
 
-Nothing was changed after the result. Whether patch 5 goes on is the owner's decision.
+Nothing was changed after the result. **The owner accepted patch 5 with learning on (2026-12-27), knowing
+that the first condition failed in seed 11.** The condition itself stands as written.

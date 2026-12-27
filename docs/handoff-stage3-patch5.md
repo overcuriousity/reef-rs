@@ -52,7 +52,8 @@ Measurements: `docs/gates-stage3.md`, "Patch 5c".
 
 - **Three 30-day checks were run and all failed their learning condition** (`docs/gates-stage3.md`).
   In the third (2026-12-27) learning crabs gained more together and in two of three seeds; the condition asks
-  for all three. Its other two conditions passed. **The owner decides how to go on.**
+  for all three. Its other two conditions passed. **The owner accepted patch 5 with learning on
+  (2026-12-27).**
 - **Crabs that got stuck: fixed 2026-12-27** (`animal/route.rs`). They could not turn round the edge of
   a one-cell step; now they follow the shortest way over the surfaces, to a shelter and to a mate.
 - The corals' re-hatch with the cast.
