@@ -978,3 +978,30 @@ Later in the run (days 16 to 30) crabs are out by day mostly by choice, 39 to 53
 that is the written behaviour of a starving crab and not this fault.
 
 Nothing was changed after the result.
+
+## Patch 5: crabs find their way (2026-12-27)
+
+**The cause was found to be narrower than written above.** It is not rock in between: a crawler that
+heads straight cannot turn round the edge of a step of a single cell (6 mm) in sand or rock. New tanks have
+such steps too. Measured with a scratch test, not kept in the code, in new half tanks of seeds 10, 11 and
+12, still water, crabs put on random places (300 a kind of place) and told to shelter for an hour:
+
+| share that had chosen a shelter and was not in it after an hour | before | after |
+|---|---|---|
+| from the rock's outline and the sand of its layer | 10, 5, 9 % | 0, 0, 0 % |
+| from the front sand | 20, 14, 22 % | 0, 0, 0 % |
+| from the front pane | 46, 46, 40 % | 0, 0, 0 % |
+| from the rock's face | 0, 0, 0 % | 0, 0, 0 % |
+
+**Males had the same fault on the way to a female**: from random places on the rock layer's outline,
+at most 90 cells away, 63, 54 and 70 % came to her within half an hour before, and all after.
+
+**Hunting did not have it**: eight crabs a tank that only hunted for two night hours stood still for
+five minutes with prey in sight but out of reach in 0 % of the time. Exploring and
+grazing crabs roam. These are left as they were.
+
+### The third 30-day check: written before it is run
+
+As the second check in everything (`HALF=1`, seeds 10, 11 and 12, learning and not, 30 days, the same
+three conditions), but with crabs that find their way, so that the two can be compared. Asked for by
+the owner on 2026-12-27.
