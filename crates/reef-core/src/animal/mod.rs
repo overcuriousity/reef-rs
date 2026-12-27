@@ -15,6 +15,7 @@ pub mod larvae;
 pub mod motion;
 pub mod polyp;
 pub mod pool;
+pub(crate) mod route;
 pub mod rule;
 pub mod senses;
 pub mod spawn;

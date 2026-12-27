@@ -1,12 +1,15 @@
 //! The rubble crab (design `2026-12-19-stage3-patch5-crab-design.md`): what it is doing, what it
 //! senses, its reflexes and what its body does for each choice its network (`crab_net`) makes.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::animal::body::{intake_scale, speed_scale};
 use crate::animal::brain::*;
 use crate::animal::crab_life;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
+use crate::animal::route::{self, Place, Side};
 use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
 use crate::animal::{Animal, Forager, Layer3};
@@ -529,29 +532,32 @@ fn way_home<'a>(w: &World, cache: &'a Cache, slot: u32, a: &Animal) -> Option<(&
     Some((site, dx, dy))
 }
 
-/// The shelter nearest to the fine cell (fx, fy) of `layer`, at most `within` fine cells away:
-/// a rock slot small animals can hide in (`World::pool_sites`) that is none of `taken`, and its
-/// cell nearest to that place; ties to the first slot.
-pub(crate) fn nearest_shelter(
-    w: &World,
-    cache: &Cache,
-    layer: Layer3,
-    fx: usize,
-    fy: usize,
-    within: usize,
-    taken: &[u32],
-) -> Option<(u32, usize, usize)> {
-    let mut best: Option<(usize, u32, usize, usize)> = None;
-    for s in cache.pool_sites.iter().filter(|s| s.layer == layer && !taken.contains(&s.slot)) {
-        for &(x, y) in &s.cells {
-            let (x, y) = (x as usize, y as usize);
-            let d2 = x.abs_diff(fx).pow(2) + y.abs_diff(fy).pow(2);
-            if d2 <= within * within && best.is_none_or(|b| d2 < b.0) && is_rock(w, s.slot) {
-                best = Some((d2, s.slot, x, y));
-            }
+/// Where an animal in the shelter `site` stands.
+fn side_of(site: &PoolSite) -> Side {
+    match (site.face, site.layer) {
+        (true, _) => Side::Face,
+        (_, Layer3::Front) => Side::Front,
+        _ => Side::Rock,
+    }
+}
+
+/// The shelter the crab `a` has the shortest way to over the surfaces, and that way
+/// (`route::way`, at most `HOME_FAR` long): a rock slot small animals can hide in
+/// (`World::pool_sites`) at most `within` fine cells away that is none of `taken`.
+pub(crate) fn nearest_shelter(w: &World, cache: &Cache, a: &Animal, within: usize, taken: &[u32]) -> Option<(u32, Vec<Place>)> {
+    let from = Place::of(w, a)?;
+    let mut doors = HashMap::new();
+    for s in cache.pool_sites.iter().filter(|s| !taken.contains(&s.slot)) {
+        let near = s.cells.iter().filter(|c| c.0.abs_diff(from.x).pow(2) as usize + c.1.abs_diff(from.y).pow(2) as usize <= within * within);
+        for &(x, y) in near.filter(|_| is_rock(w, s.slot)) {
+            doors.insert(Place { side: side_of(s), x, y }, s.slot);
         }
     }
-    best.map(|(_, slot, x, y)| (slot, x, y))
+    if doors.is_empty() {
+        return None;
+    }
+    let way = route::way(w, from, HOME_FAR, |p| doors.contains_key(&p))?;
+    Some((doors[way.last()?], way))
 }
 
 /// After so many steps held back it lets go and falls free (author's call, the trochus's
@@ -568,7 +574,7 @@ const EXPLORE_FINE: f32 = 30.0;
 /// It looks for a shelter so far about it, and gives up a home farther than `HOME_FAR` for one
 /// near it, fine cells (author's calls: 12 and 30 cm).
 const SHELTER_WITHIN: usize = 40;
-const HOME_FAR: f32 = 100.0;
+const HOME_FAR: usize = 100;
 /// The spread of its turns while it explores, radians a step (author's call).
 const EXPLORE_TURN: f64 = 0.35;
 /// How often it tries to cross between the front and the rock layer while it explores
@@ -580,6 +586,8 @@ const EXPLORE_CROSS: f64 = 0.1;
 const NIP_AT: f32 = 1.5;
 const HUNT_AT: f32 = 3.0;
 const MATE_AT: f32 = 1.0;
+/// The longest way he goes to her, fine cells (author's call: twice as far as he smells her).
+const MATE_WAY: usize = 200;
 const SALT_CHOOSE: u64 = 0xC4AB_0001;
 const SALT_WALK: u64 = 0xC4AB_0002;
 const SALT_STRIKE: u64 = 0xC4AB_0003;
@@ -656,7 +664,7 @@ fn choose_anew(w: &World, c: &mut CrabState, x: &[f32; N_CIN], id: u64) {
 }
 
 /// Holding still, eating nothing.
-fn standing() -> [f32; S_OUT] {
+pub(crate) fn standing() -> [f32; S_OUT] {
     let mut o = [0.5; S_OUT];
     (o[SOUT_SPEED], o[SOUT_HOLD], o[SOUT_EAT], o[SOUT_JUMP], o[SOUT_BREED]) = (0.0, 1.0, 0.0, 0.0, 0.0);
     o
@@ -688,9 +696,13 @@ fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, arou
         }),
         Opt::Explore => walker.explore(),
         Opt::Mate => around.mate.map_or_else(standing, |(dx, dy, layer)| {
-            let mut o = walker.go(dx, dy, MATE_AT);
-            towards_layer(&mut o, f.a.layer, layer);
-            o
+            if let Some(o) = route::landing(w, &f.a) {
+                return o;
+            }
+            let (x, y) = (f.a.x + dx, f.a.y + dy);
+            let by_her = |p: Place| p.layer() == layer && (f32::from(p.x) + 0.5 - x).hypot(f32::from(p.y) + 0.5 - y) <= MATE_AT;
+            let way = Place::of(w, &f.a).and_then(|from| route::way(w, from, MATE_WAY, by_her));
+            way.map_or_else(|| walker.explore(), |way| route::follow(w, &f.a, &way))
         }),
     };
     c.hidden = false;
@@ -700,40 +712,28 @@ fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, arou
     o
 }
 
-/// The way to the crab's shelter, and hiding in it. With none, one that is gone, or one too far
-/// off, it takes the nearest that no crab holds which it would not drive out
-/// (`crab_life::drives_out`); where there is none it explores.
+/// The way to the crab's shelter over the surfaces, and hiding in it. With none, one that is gone,
+/// or one it has no way to or too long a one, it takes the nearest it can get to that no crab
+/// holds which it would not drive out (`crab_life::drives_out`); where there is none it explores.
 fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT] {
     let (w, a) = (walker.w, walker.a);
-    let known = c.home.and_then(|slot| way_home(w, cache, slot, a)).filter(|(_, dx, dy)| dx * dx + dy * dy <= HOME_FAR * HOME_FAR);
-    let way = known.or_else(|| {
-        let (fx, fy) = fine_cell(w, a.x, a.y);
-        let taken = crab_life::held_against(w, a);
-        // the front layer has the sand and the rock's foot; most of its rock is the layer behind
-        let near = |layer| nearest_shelter(w, cache, layer, fx, fy, SHELTER_WITHIN, &taken).map(|(slot, ..)| slot);
-        c.home = near(a.layer).or_else(|| if a.layer == Layer3::Front { near(Layer3::Rock) } else { None });
-        way_home(w, cache, c.home?, a)
+    c.hidden = false;
+    if let Some(o) = route::landing(w, a) {
+        return o;
+    }
+    let known = c.home.and_then(|slot| {
+        let site = shelter(cache, slot)?;
+        let there = |p: Place| p.side == side_of(site) && site.cells.contains(&(p.x, p.y));
+        route::way(w, Place::of(w, a)?, HOME_FAR, there)
     });
-    let Some((site, dx, dy)) = way else {
-        c.hidden = false;
-        return walker.explore();
-    };
-    c.hidden = (dx, dy) == (0.0, 0.0) && (site.layer, site.face) == (a.layer, a.on_face) && !a.on_glass;
-    if c.hidden {
-        return standing();
-    }
-    let mut o = walker.go(dx, dy, 0.0);
-    towards_layer(&mut o, a.layer, site.layer);
-    o
-}
-
-/// Has a crab in the layer `at` cross to the layer `to`, if it is the other of the two it walks in.
-fn towards_layer(o: &mut [f32; S_OUT], at: Layer3, to: Layer3) {
-    match (at, to) {
-        (Layer3::Rock, Layer3::Front) => o[SOUT_CROSS] = 1.0,
-        (Layer3::Front, Layer3::Rock) => o[SOUT_CROSS] = 0.0,
-        _ => {}
-    }
+    let way = known.or_else(|| {
+        let (slot, way) = nearest_shelter(w, cache, a, SHELTER_WITHIN, &crab_life::held_against(w, a)).unzip();
+        c.home = slot;
+        way
+    });
+    let Some(way) = way else { return walker.explore() };
+    c.hidden = way.len() == 1;
+    route::follow(w, a, &way)
 }
 
 /// A crab about to walk.
@@ -1077,26 +1077,96 @@ pub(crate) mod tests {
         let cache = w.build_cache();
         let f = crab(&w, id);
         let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
-        let (slot, hx, hy) = nearest_shelter(&w, &cache, Layer3::Rock, fx, fy, 40, &[]).unwrap();
-        assert_eq!((hx, hy), (fx, fy), "it stands on rock");
+        let (slot, way) = nearest_shelter(&w, &cache, &f.a, 40, &[]).unwrap();
+        assert_eq!(way, [Place { side: Side::Rock, x: fx as u16, y: fy as u16 }], "it stands on rock");
         w.animals.foragers[0].crab.as_mut().unwrap().home = Some(slot);
         assert_eq!(senses(&w, id)[CIN_HOME_DISTANCE], 0.0);
         w.animals.foragers[0].a.x += 10.0;
         assert!((senses(&w, id)[CIN_HOME_DISTANCE] - 0.1).abs() < 0.02);
     }
 
+    /// A grown crab standing at `p`.
+    fn crab_at(w: &World, p: Place) -> Forager {
+        let def = &w.animals.defs[5];
+        let mut f = Forager::of(def, 5, 9_000);
+        (f.a.x, f.a.y, f.a.layer) = (f32::from(p.x) + 0.5, f32::from(p.y) + 0.5, p.layer());
+        (f.a.on_face, f.a.on_glass, f.a.on_surface) = (p.side == Side::Face, p.side == Side::Glass, true);
+        f.a.reserve = 0.5 * def.body.reserve_max * def.body.c_adult;
+        f
+    }
+
+    /// The places on the sand of the side `side`.
+    fn on_sand(w: &World, side: Side) -> Vec<Place> {
+        let layer = if side == Side::Rock { Layer3::Rock } else { Layer3::Front };
+        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
+        let sand = |&(x, y): &(usize, usize)| matches!(where_is(w, layer, x, y), Spot::Surface { slot } if slot != usize::MAX && !is_rock(w, slot as u32));
+        (0..fw * fh).map(|i| (i % fw, i / fw)).filter(sand).map(|(x, y)| Place { side, x: x as u16, y: y as u16 }).collect()
+    }
+
     #[test]
-    fn a_shelter_is_rock_and_in_reach() {
+    fn a_shelter_is_rock_in_reach_and_free() {
         let w = crate::testutil::small_world(3);
         let cache = w.build_cache();
-        let (fw, fh) = (w.grid.w * FINE, w.grid.h * FINE);
-        // over the sand at the far side the nearest is still rock
-        let (slot, x, y) = nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, fw, &[]).unwrap();
-        assert!(is_rock(&w, slot));
-        let d2 = (fw - 1).abs_diff(x).pow(2) + (fh / 2).abs_diff(y).pow(2);
-        let within = (d2 as f64).sqrt().floor() as usize;
-        if within > 0 {
-            assert_eq!(nearest_shelter(&w, &cache, Layer3::Rock, fw - 1, fh / 2, within - 1, &[]), None);
+        let found = on_sand(&w, Side::Rock).into_iter().find_map(|p| {
+            let f = crab_at(&w, p);
+            nearest_shelter(&w, &cache, &f.a, SHELTER_WITHIN, &[]).filter(|(_, way)| way.len() > 5).map(|s| (f, s))
+        });
+        let (f, (slot, way)) = found.expect("a shelter some way off");
+        assert!(is_rock(&w, slot) && way.len() <= HOME_FAR + 1);
+        assert_eq!(nearest_shelter(&w, &cache, &f.a, 1, &[]), None, "none so near");
+        assert_ne!(nearest_shelter(&w, &cache, &f.a, SHELTER_WITHIN, &[slot]).map(|s| s.0), Some(slot), "another where that is taken");
+    }
+
+    // (both in a small world whose sand has steps of a cell, at which a crab heading straight stays)
+    #[test]
+    fn a_crab_gets_over_ledges_to_its_shelter() {
+        let w = crate::testutil::small_world(8);
+        let cache = w.build_cache();
+        let mut tried = 0;
+        for size in [1.0, 0.01] {
+            for p in [Side::Rock, Side::Front].into_iter().flat_map(|side| on_sand(&w, side)).step_by(7) {
+                let mut f = crab_at(&w, p);
+                f.a.c *= size;
+                if nearest_shelter(&w, &cache, &f.a, SHELTER_WITHIN, &[]).is_none() {
+                    continue;
+                }
+                tried += 1;
+                for _ in 0..if size < 1.0 { 60 } else { 30 } {
+                    let o = crab_decide(&w, &cache, &w.animals.defs[5], &mut f, 0.0);
+                    if f.crab.as_ref().unwrap().hidden {
+                        break;
+                    }
+                    crate::animal::crawl::move_forager(&w, &mut f, &o, DT_S);
+                }
+                assert!(f.crab.as_ref().unwrap().hidden, "size {size}: from {p:?} it came to {:?}", Place::of(&w, &f.a));
+            }
+        }
+        assert!(tried > 20, "{tried}");
+    }
+
+    #[test]
+    fn a_male_gets_over_ledges_to_a_female() {
+        let mut w = crate::testutil::small_world(8);
+        w.animals.foragers.clear();
+        let cache = w.build_cache();
+        let sand = on_sand(&w, Side::Rock);
+        let site = shelters(&w).into_iter().find(|s| s.1).expect("a shelter in the face");
+        let mut her = crab_at(&w, Place { side: Side::Face, x: site.2, y: site.3 });
+        her.crab.as_mut().unwrap().receptive = true;
+        let (x, y) = (her.a.x, her.a.y);
+        w.animals.foragers.push(her);
+        let near: Vec<Place> = sand.into_iter().filter(|p| (f32::from(p.x) - x).hypot(f32::from(p.y) - y) < 90.0).step_by(7).collect();
+        assert!(near.len() > 1, "{}", near.len());
+        for p in near {
+            let mut f = crab_at(&w, p);
+            (f.a.id, f.a.female, f.a.stage) = (9_001, false, w.animals.defs[5].stages.len() as u8 - 1);
+            let met = (0..60).any(|_| {
+                f.crab.as_mut().unwrap().opt = Opt::Mate;
+                let o = crab_decide(&w, &cache, &w.animals.defs[5], &mut f, 0.0);
+                crate::animal::crawl::move_forager(&w, &mut f, &o, DT_S);
+                f.a.layer == Layer3::Rock && (f.a.x - x).hypot(f.a.y - y) <= 2.0
+            });
+            assert!(met, "from {p:?} it came to {:?}", Place::of(&w, &f.a));
         }
     }
 
@@ -1919,9 +1989,6 @@ pub(crate) mod tests {
     fn a_crab_in_front_of_the_rock_finds_a_shelter_in_it() {
         let mut w = crate::testutil::small_world(3);
         let id = settle_crab(&mut w);
-        let cache = w.build_cache();
-        let (x, y) = (w.animals.foragers[0].a.x as usize, w.animals.foragers[0].a.y as usize);
-        assert_eq!(nearest_shelter(&w, &cache, Layer3::Front, x, y, SHELTER_WITHIN, &[]), None, "none in its own layer");
         let f = &mut w.animals.foragers[0];
         (f.a.layer, f.a.on_glass, f.a.on_surface) = (Layer3::Front, true, false);
         set_to(&mut w, id, Opt::Shelter);

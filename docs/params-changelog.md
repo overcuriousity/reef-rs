@@ -3425,3 +3425,16 @@ Entered before any simulation that uses it. In `animals/crab/species.toml`:
   before any run of tank days): `assim` × the prey's carbon must fit into what its reserve lacks. The
   falling appetite alone did not do: a hunt goes on for up to ten minutes, so a nearly full crab
   still caught, and gave off half of it (`docs/gates-stage3.md`). No new number.
+
+## 2026-12-27: crabs find their way (stage 3, patch 5)
+
+Entered before the third 30-day check. A fault put right, no number of the species changed.
+
+- **A crab goes to its shelter, and a male to a female, over the surfaces** (`animal/route.rs`),
+  not in a straight line. A crawler that heads straight cannot turn round the edge of a step of one
+  cell in sand or rock, so it stayed before it.
+- `SHELTER_WITHIN` (12 cm) and `HOME_FAR` (30 cm) keep their values. `HOME_FAR` is now the length of
+  the way, also to a new shelter; a shelter no way leads to is not chosen.
+- **`MATE_WAY` 200 fine cells** (author's call): the longest way a male goes to a female, twice as far
+  as he smells her.
+- A crab that has nothing to hold on to takes hold of the rock behind it, or sinks.

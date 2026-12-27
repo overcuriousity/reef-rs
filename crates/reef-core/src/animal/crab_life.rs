@@ -788,8 +788,9 @@ mod tests {
         w.animals.foragers[0].a.c *= 0.5;
         w.animals.foragers[1].crab.as_mut().unwrap().home = None;
         w.animals.foragers[0].crab.as_mut().unwrap().soft_s = 0.0;
-        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
-        (w.animals.foragers[1].a.x, w.animals.foragers[1].a.y) = (x, y);
+        let there = w.animals.foragers[0].a.clone();
+        let a = &mut w.animals.foragers[1].a;
+        (a.x, a.y, a.layer, a.on_face, a.on_surface) = (there.x, there.y, there.layer, there.on_face, there.on_surface);
         walk(&mut w, id, 1);
         assert_eq!(w.animals.foragers[1].crab.as_ref().unwrap().home, Some(taken));
     }
