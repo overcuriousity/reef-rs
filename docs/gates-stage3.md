@@ -1005,3 +1005,42 @@ grazing crabs roam. These are left as they were.
 As the second check in everything (`HALF=1`, seeds 10, 11 and 12, learning and not, 30 days, the same
 three conditions), but with crabs that find their way, so that the two can be compared. Asked for by
 the owner on 2026-12-27.
+
+## Patch 5: the third 30-day check (2026-12-27, run once): learning ahead in two of three seeds, so failed
+
+`crab_check` with the code of 69b1389, as written above; six runs at once on 1 thread each of 4 cores,
+2.4 to 2.8 h. Books' drift at most 5e-13. All 24 crabs lived.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED, in seed 11.** The pooled
+half is met. Gain over 30 days, mol C:
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 10 | +9.07e-4 | -6.96e-4 | +1.60e-3 |
+| 11 | +8.65e-4 | +1.275e-3 | -4.1e-4 |
+| 12 | +2.229e-3 | +5.42e-4 | +1.69e-3 |
+| together | +4.001e-3 | +1.122e-3 | +2.88e-3 (+257 %) |
+
+The percentage is large because the gains are small: the difference is about 5 % of the crabs' starting
+carbon (1.6 % the other way in the second check). Three seeds do not prove a gain: the differences
+scatter as widely as their mean.
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: passed** (ratio 0.01 to 0.02 in all six;
+0.01 to 0.26 in the second check).
+
+**3. No prey below a tenth of the reference on day 30: passed** (copepods 489 to 611 %, worms 21 to 39 %,
+amphipods 18 to 31 %). As before the worms fell in between, to 2.3 to 4.1 %, and recovered.
+
+Findings:
+
+- **Crabs no longer get stuck.** The least share of lit crab-minutes spent outside while sheltering was
+  chosen is 0 to 0.2 % on days 1 to 3, 0.1 to 0.3 % on days 4 to 15 and 0.5 to 0.6 % after (second check: up to 51 %).
+- **Seed 11 turned on its last day.** Until day 29 its learning crabs led by 2.3e-3. On day 30 the twins
+  caught 119 amphipods (4.2e-3 mol C); the grown ones in the open, 67 for days, fell to 1. The learning
+  crabs' tank had 2 or 3 left from about day 26. The condition is judged on day 30 and counts as written.
+- From day 6 to 30 the learning crabs were ahead on 21, 24 and 20 of 25 days (seeds 10, 11, 12). Days
+  of one tank are not independent.
+- Together, learning crabs caught 27 % more prey carbon than their twins and ate 7 % more in all.
+- Matings 2 and hatched broods 3 a run in seeds 11 and 12, none in seed 10. 15,600 larvae hatched, none settled.
+
+Nothing was changed after the result. Whether patch 5 goes on is the owner's decision.

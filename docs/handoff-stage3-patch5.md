@@ -50,13 +50,11 @@ Measurements: `docs/gates-stage3.md`, "Patch 5c".
 
 ## Next
 
-- **Two 30-day checks were run on 2026-12-24 and both failed their learning condition**
-  (`docs/gates-stage3.md`). Between them plan 5d made full crabs stop eating, which works. In the
-  second, learning crabs gained less than their twins in all three seeds, and seed 11 also failed
-  the day-and-night condition. **The owner decides how to go on; plan 5d allows no third check.**
-- **Fault found, not fixed: crabs get stuck.** They head in a straight line for the nearest shelter,
-  are held back by rock, and pick the same shelter again (`crab.rs`, `to_shelter`). They then stay outside for
-  hours, by day too. Hunting may suffer from the same.
+- **Three 30-day checks were run and all failed their learning condition** (`docs/gates-stage3.md`).
+  In the third (2026-12-27) learning crabs gained more together and in two of three seeds; the condition asks
+  for all three. Its other two conditions passed. **The owner decides how to go on.**
+- **Crabs that got stuck: fixed 2026-12-27** (`animal/route.rs`). They could not turn round the edge of
+  a one-cell step; now they follow the shortest way over the surfaces, to a shelter and to a mate.
 - The corals' re-hatch with the cast.
 
 ## To watch in the 30-day check
