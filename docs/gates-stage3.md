@@ -648,3 +648,400 @@ from 1.0 to 0.41 (fed) and 0.38 (unfed) by day 30, as Pocillopora's fell from 1.
   lost no more than frag 4 at 11 cells. Keepers report damage and sometimes death (`docs/tasks/2026-12-13-aiptasia-sources.md`, section 4, item 7: the rate is an author's call). Keep, or raise?
 - **Symbionts double per host carbon in both runs** and the pigment share falls by more than half.
   Wanted as Aiptasia's acclimation to a 1000 lamp, or a sign to look at?
+
+## Patch 5a: speed (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`) as made, and the same tank with two crabs put on
+its rock (`add_crabs` in `crates/reef-core/tests/crab_probe.rs`); program 03de042, 2 threads
+(`RAYON_NUM_THREADS=2`, `--threads 2`), `reef bench --steps 8640`, on the machine of patch 4's
+measurement. The two tanks ran side by side, so that both met the same load; another project's
+build ran during the first pair.
+
+| pair | no crab, ms a step | 2 crabs, ms a step | ratio | wall time a tank day, no crab / 2 crabs |
+|---|---|---|---|---|
+| 1 | 19.38 | 19.72 | 1.02 | 167 s / 170 s |
+| 2 | 19.93 | 20.07 | 1.01 | 172 s / 173 s |
+
+**Two crabs cost 1 to 2 % of a step.** The times themselves are above patch 4's 144 s a tank day
+with and without crabs; patch 4's runs went one at a time and these two at once on a loaded
+machine, so whether the program itself became slower since patch 4 cannot be read from them.
+Runs of 780 steps spread too widely to use (14.6 to 24.4 ms).
+
+Normal suites, `reef-core` and `reef` in two lanes at once, then the page's client tests: all
+passed, 178 s together (limit 8 minutes).
+
+## Patch 5a: the first network, and a first look at crabs (2026-12-24)
+
+`reef seed-crab` with its defaults: 8 crabs in each of two small tanks with 8 coral frags, 6 days
+of run-in, 3 days watched, 1,000 epochs. The network is fitted to the crabs of one tank and
+checked on 3,840 samples of the other.
+
+| samples | agree with the written behaviour | gate |
+|---|---|---|
+| all 3,840 | **94.9 %** | 90 % |
+| hard ones, 1,226 | **90.2 %** | 80 % |
+| within an hour of the lamp going on, 321 | 83.2 % | none |
+| within an hour of the lamp going off, 318 | 91.5 % | none |
+| prey near, 36 | 97.2 % | none |
+| coral near, 681 | 92.4 % | none |
+
+This is the second full fit. The first passed too (94.8 % and 82.7 %, but 73 % around the lamp
+going on), and was replaced because the review found the crab's hunger sense always at zero: any
+nibble counted as a meal, so the written behaviour never nipped. The sense was corrected, the
+tanks got 8 frags instead of 2, and the fit was made again; the gate stayed. A short trial before
+both (1 day of run-in, 1 day watched, 300 epochs) reached 88.0 % and 80.6 % and was refused.
+
+What the gate does not show: of the watched choices 0.5 % were hunting, 0.8 % nipping and none
+mating. Only 36 of the samples have prey near, and mating is untested until crabs mate (5b).
+
+Two tank days of six crabs on this network, learning, in a new small tank (`reef new --seed 12
+--length-cells 75`, `watch_crabs` in `crab_probe.rs`): hidden 98 to 100 % of the time from 8 to
+18 h, 88 % in the hour to 19 h, 37 % in the first dark hour, 12 to 35 % from 20 to 6 h, 75 % and
+94 % in the two hours before the lamp; by night they graze and explore, and hunt 2 to 10 %. No
+coral was in this tank. The books closed (drift 2.5e-13). All six lived. This is a look, not the patch's 30-day
+check, and says nothing about whether learning helps.
+
+Normal suites after the review's fixes: all passed, 168 s.
+
+## Patch 5b: the first network, refitted with mates (2026-12-24)
+
+`reef seed-crab` with its defaults, as in 5a. New in the recording: every second crab is a
+female, every second female moults at a drawn time within the watch, and one in five varied
+samples of a grown crab has a mate near. The gate is the same, and this was the first fit.
+
+| samples | agree with the written behaviour | gate |
+|---|---|---|
+| all 3,840 | **93.1 %** | 90 % |
+| hard ones, 1,146 (now also: a mate near) | **87.1 %** | 80 % |
+| within an hour of the lamp going on, 321 | 83.5 % | none |
+| within an hour of the lamp going off, 318 | 88.7 % | none |
+| prey near, 86 | 90.7 % | none |
+| coral near, 535 | 84.5 % | none |
+| mate near, 5 | 80.0 % (4 of 5) | none |
+
+Overall and on the hard ones it agrees somewhat less than 5a's network (94.9 % and 90.2 %).
+Five samples with a mate near are too few to judge mating by. The unit test
+`the_shipped_network_seeks_a_mate` covers nine more made-up night situations; 5a's network failed
+it and this one passes.
+
+## Patch 5b: speed (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`), the same with 2 crabs, and the same with 40
+grown crabs, 20 larvae about to settle and 1,300 drifting (`add_crabs` with `CRABS=40 BROOD=20`);
+program 197436b, `reef bench --steps 8640 --threads 2`, one run each, the three side by side.
+
+| tank | ms a step, mean | ratio | worst step, ms | wall time |
+|---|---|---|---|---|
+| no crab | 16.86 | 1 | 97 | 146 s |
+| 2 crabs | 17.01 | 1.01 | 111 | 147 s |
+| 40 crabs and larvae | 17.24 | 1.02 | 159 | 149 s |
+
+Expected was under 1.5 times the tank without crabs.
+
+The third tank held its 20 young crabs for part of the day only: in the review's probe of the same
+tank the grown crabs had eaten all of them within five tank hours. The row stands for about 40
+crabs, not 60.
+
+Normal suites, `reef-core` and `reef` in two lanes, then the page's client tests: all passed,
+128 s together (limit 8 minutes).
+
+## Patch 5c: the first network fitted again, with young crabs (2026-12-24)
+
+`reef seed-crab` with its defaults (3 days watched after 6 days of run-in, 8 crabs, every fourth
+young, 1,000 epochs), 8 threads. The written behaviour now keeps a young crab with more than 0.4 of
+its fullest reserve in its shelter by night too (`SEED_YOUNG_FED`). First of at most three fits.
+The tanks' own pair of crabs is taken out before the run-in.
+
+Agreement with the written behaviour on 3,808 samples of the other tank: **94.4 % of all (gate 90),
+90.0 % of the 1,550 hard ones (gate 80).** By kind: lamp going on 81.6 % of 321, lamp going off
+90.7 % of 313, prey near 97.4 % of 234, coral near 91.1 % of 719, mate near 80.0 % of 5, young at
+night 90.9 % of 519. (Plan 5b's network: 93.1 and 87.1 %, without the last kind.)
+
+**Young caught** (`watch_young` in `crab_probe.rs`): the smallest tank, 20 settlers at drawn shelters
+beside 2 grown crabs, 20:00 to 01:00; animals of their own kind caught, seeds 7, 8, 9:
+
+| network | reserve 0 | mean | reserve 0.7 | mean |
+|---|---|---|---|---|
+| 5b's | 11, 10, 8 | 9.7 | 11, 12, 11 | 11.3 |
+| new | 6, 5, 9 | 6.7 | 5, 4, 7 | 5.3 |
+
+The new network lowers the count, by more than half with a reserve. It does not hide them well: on
+average only 2 to 3 of the 20 were in a shelter at a time (1.9 to 2.9 at reserve 0.7, 5b's network
+1.9 to 2.9 too). Why was not looked into; nothing was tuned. This is a hard case, 22 crabs in the
+smallest tank; the 30-day check counts the young caught in the default tank.
+
+## Patch 5c: speed and suites (2026-12-24)
+
+Default tank (`reef new --seed 7 --start-unix 0`) with the pair its live rock now brings, and the
+same without crabs (patch 5b's speed tank); `reef bench --steps 4320 --threads 2`, half a tank day,
+side by side, while the food measurement ran on 4 other threads: **17.96 ms a step with the pair,
+17.94 without (1.00).** Worst steps 132 and 113 ms.
+
+Both normal suites and the page's client tests: all passed in 182 s (limit 8 minutes), with the same
+measurement running beside them. On the finished program (d9d222a), with nothing beside: 162 s.
+
+## Patch 5c: the food of larvae in a tank of three weeks (2026-12-24)
+
+Default tank of seed 7 without crabs, kept as in patch 4's check (lamp 1,000, 0.18 g a day in two
+meals), 20 tank days on 4 threads (`watch_food` in `crab_probe.rs`). Food is the drifting cells and
+the particles (`PomC`) of the open water, mol C per m³. **F, the mean of days 11 to 20, is
+1.83e-2.** The books' drift was at most 2.6e-13.
+
+| day | cells | particles | together | lowest hour | highest hour |
+|---|---|---|---|---|---|
+| 1 | 1.298e-4 | 5.242e-3 | 5.371e-3 | 7.906e-5 | 1.220e-2 |
+| 2 | 4.147e-4 | 9.983e-3 | 1.040e-2 | 6.697e-3 | 1.527e-2 |
+| 3 | 6.660e-4 | 1.108e-2 | 1.175e-2 | 8.165e-3 | 1.628e-2 |
+| 4 | 8.507e-4 | 1.147e-2 | 1.232e-2 | 8.808e-3 | 1.667e-2 |
+| 5 | 9.870e-4 | 1.158e-2 | 1.257e-2 | 9.072e-3 | 1.687e-2 |
+| 6 | 1.089e-3 | 1.163e-2 | 1.272e-2 | 9.220e-3 | 1.703e-2 |
+| 7 | 1.169e-3 | 1.175e-2 | 1.292e-2 | 9.345e-3 | 1.728e-2 |
+| 8 | 1.225e-3 | 1.122e-2 | 1.244e-2 | 8.857e-3 | 1.689e-2 |
+| 9 | 1.307e-3 | 1.247e-2 | 1.377e-2 | 1.015e-2 | 1.848e-2 |
+| 10 | 1.392e-3 | 1.381e-2 | 1.520e-2 | 1.152e-2 | 1.987e-2 |
+| 11 | 1.511e-3 | 1.484e-2 | 1.635e-2 | 1.303e-2 | 2.069e-2 |
+| 12 | 1.685e-3 | 1.476e-2 | 1.645e-2 | 1.316e-2 | 2.062e-2 |
+| 13 | 1.948e-3 | 1.435e-2 | 1.629e-2 | 1.277e-2 | 2.072e-2 |
+| 14 | 2.282e-3 | 1.425e-2 | 1.653e-2 | 1.306e-2 | 2.097e-2 |
+| 15 | 2.609e-3 | 1.323e-2 | 1.583e-2 | 1.220e-2 | 2.061e-2 |
+| 16 | 3.029e-3 | 1.346e-2 | 1.649e-2 | 1.271e-2 | 2.135e-2 |
+| 17 | 3.482e-3 | 1.378e-2 | 1.726e-2 | 1.307e-2 | 2.253e-2 |
+| 18 | 4.062e-3 | 1.538e-2 | 1.944e-2 | 1.436e-2 | 2.563e-2 |
+| 19 | 4.728e-3 | 1.841e-2 | 2.314e-2 | 1.853e-2 | 2.877e-2 |
+| 20 | 5.298e-3 | 1.942e-2 | 2.472e-2 | 2.067e-2 | 2.958e-2 |
+
+## Patch 5c: the 30-day check (2026-12-24, run once): learning does not pay
+
+`crab_check` at 803fe26: default tank, 8 crabs, 6 Pocillopora frags, seeds 7, 8 and 9, each with
+learning crabs and with the same crabs not learning; six runs at once on 2 threads each, 3.2 h.
+Books' drift at most 2e-12. The conditions are the design's section 9, coded before any result.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED.** Gain over 30 days, mol C:
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 7 | -3.43e-3 | -2.65e-3 | -7.8e-4 |
+| 8 | -6.82e-3 | -7.06e-3 | +2.4e-4 |
+| 9 | -3.35e-3 | -3.68e-3 | +3.3e-4 |
+| together | -1.361e-2 | -1.339e-2 | -1.6 % |
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: passed** (by day 0.4 to 5 %, by night
+59 to 66 %; ratio 0.01 to 0.08). In the last five days they were also out for 20 to 47 % of the hours around noon.
+
+**3. No prey below a tenth of patch 3's day 30: passed by head count** (copepods 272 to 699 %,
+worms 37 to 46 %, amphipods 33 to 74 %). The count hides that the grown amphipods in the open fell
+from 47 to 69 on day 1 to 9 to 22 on day 30; most of the rest are small or in the pools.
+
+What the records show about the cause (read from the lines, not tested by a run):
+
+- Learning crabs caught more prey carbon (25, 47 and 44 % in seeds 7, 8 and 9; 38 % together) and
+  did not gain by it.
+- What all crabs caught fell from 2.1e-3 to 6.4e-3 mol C a day (days 1 to 5) to 0.6e-3 to 1.5e-3
+  (days 26 to 30); upkeep needs about 2.3e-3 of prey a day for eight. In days 1 to 15 crabs caught 476 to 918
+  amphipods of about 1,200. The mean amphipod caught shrank from about 7e-5 to 2e-5 to 3e-5 mol C.
+- A crab with a full reserve goes on hunting, and what its body cannot hold leaves as dissolved
+  matter (`body.rs`, "a reserve beyond what the body holds"). Up to 5 of 8 crabs were near full in
+  days 2 to 15. The learning crabs' budget lacks 6e-3 to 18e-3 mol C, as this would explain; the
+  overflow itself was not recorded.
+- The check holds 8 crabs; live rock brings 2.
+
+| run | prey caught, mol C | crabs alive | matings | broods | hatched | settled |
+|---|---|---|---|---|---|---|
+| 7 learning | 8.51e-2 | 8 | 3 | 0 | 0 | 0 |
+| 7 not | 6.81e-2 | 8 | 3 | 2 | 1 | 0 |
+| 8 learning | 7.84e-2 | 7 | 2 | 2 | 0 | 0 |
+| 8 not | 5.32e-2 | 7 | 2 | 1 | 1 | 0 |
+| 9 learning | 6.89e-2 | 8 | 2 | 1 | 0 | 0 |
+| 9 not | 4.77e-2 | 8 | 2 | 0 | 0 | 0 |
+
+Larvae: both hatched broods (1,300 each) grew (2.5e-7 to 4.7e-7 and 5.1e-7 mol C each in two days),
+so they found food, but about 99 % were lost each day and none was left on the third. Corals and
+anemones caught 1,005 and 1,096 of them (the crab species' `caught` less `by_crabs`).
+
+Nothing was changed after the result. The lines, the judge and the tanks of days 3 and 30 are kept
+in `.superpowers/check5c` (not in git).
+
+## Patch 5c: causes, measured on the check's saved tanks (2026-12-24)
+
+A scratch test, not kept in the code, on copies of the tanks; at most 3 tank hours each, from midnight.
+
+**Full crabs waste their catch.** Tanks of day 3, every crab's reserve set, 3 night hours:
+
+| tank | reserve, of the fullest | caught, mol C | bodies gained, mol C |
+|---|---|---|---|
+| 7 learning | 1.0 | 1.64e-3 | -9.1e-5 |
+| 7 learning | 0.3 | 1.47e-3 | +8.8e-4 |
+| 9 learning | 1.0 | 4.13e-4 | -1.7e-4 |
+| 9 learning | 0.3 | 8.47e-4 | +4.2e-4 |
+
+**Pocillopora eat the larvae.** 1,300 larvae put into the tanks of day 30 (6 Pocillopora; 28
+Aiptasia in seed 7), one hour, as a loss rate a day:
+
+| tank | all corals | without Aiptasia | without Pocillopora |
+|---|---|---|---|
+| 7 not learning | 4.9 | 4.7 | 0.45 |
+| 8 not learning | 4.5 | 4.4 | 0.39 |
+
+A rate of 4.7 a day leaves 1 in 100 after a day, as in the check; 0.4 leaves two thirds.
+
+## Patch 5d: do full crabs still waste their catch? (2026-12-24)
+
+The measurement of the section above again: tanks of day 3 of the first check, learning crabs, every
+crab's reserve set full, 3 night hours. "Given off" is the new count `over_c`.
+
+| tank | program | caught, mol C | given off, mol C | fullness after |
+|---|---|---|---|---|
+| 7 | 5c | 1.64e-3 | not counted | |
+| 7 | falling appetite only | 6.80e-4 | 3.43e-4 | |
+| 7 | and only what it has room for | 1.03e-4 | 0 | 0.977 |
+| 9 | 5c | 4.13e-4 | not counted | |
+| 9 | falling appetite only | 5.37e-4 | 2.22e-4 | |
+| 9 | and only what it has room for | 1.48e-4 | 0 | 0.981 |
+
+The plan asked for a catch at least 80 % lower and less than a tenth given off. The second is met.
+The first is met in tank 7 (94 %) and **missed in tank 9 (64 %)**: there the crabs' catch, about
+1.0e-4 mol C once digested, is less than half of the 2.3e-4 or so that eight active crabs burn in
+three hours. The bar had left out that a full crab must replace what it burns.
+
+Trial hour of the six half tanks of the second check: books closed to 3e-14, 4 crabs and 3 frags
+in each, same start for both runs of a seed.
+
+## Patch 5d: the second 30-day check (2026-12-24, run once): learning does not pay, and crabs get stuck
+
+`crab_check` at edc083d with `HALF=1`: half tanks (108 cells, 4 crabs, 3 Pocillopora frags, 0.09 g of
+food a day), seeds 10, 11 and 12, each learning and not; six runs at once on 2 threads each, 70 min.
+Books' drift at most 5e-13. Same conditions as the first check, prey reference halved.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED, in all three seeds.**
+Gain over 30 days, mol C (four crabs start with about 1.8e-2):
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 10 | +8.26e-4 | +1.218e-3 | -3.9e-4 |
+| 11 | -1.64e-4 | -1.0e-5 | -1.5e-4 |
+| 12 | +1.044e-3 | +1.384e-3 | -3.4e-4 |
+| together | +1.706e-3 | +2.592e-3 | -8.9e-4 (-34 %) |
+
+The percentage is large because the gains are small: the difference is about 1.6 % of the crabs'
+starting carbon. The pooled difference changed sign many times during the run (-2.3e-3 on day 2,
++1.1e-3 on day 25, -8.9e-4 on day 30). So the check shows no benefit; it does not prove harm.
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: FAILED, narrowly, in seed 11** (0.26
+learning, 0.23 not; limit 0.20). The other four runs gave 0.01 to 0.13. It fails with and without
+learning, so learning is not the cause; see "stuck" below.
+
+**3. No prey below a tenth of the reference on day 30: passed** (copepods 506 to 670 %, worms 23 to
+41 %, amphipods 17 to 28 %). Mid-run the worms fell to 160 to 292, 2 to 4 % of the reference, and
+recovered. Grown amphipods in the open fell to 3 to 35 by day 30.
+
+Findings:
+
+- **5d's change works**: given off at most 1.1e-4 mol C a run, of 2.4e-2 to 3.5e-2 caught. The
+  crabs gained this time in four of six runs; all 24 lived.
+- **Learning crabs hunt much more and catch little more.** Together against their twins: 82 % more
+  time at hunting, 9 % less at grazing, 11 % more time outside; 4.6 % more prey carbon, 3.0 % more
+  food in all, 4.2 % more burnt.
+- **Learning did not teach full crabs to hide.** Above 0.8 of the fullest reserve, learning crabs
+  were outside 66 to 74 % of the time (twins 64 to 67 %).
+- Broods 3, 3, 4, 4 in seeds 11 and 12, none in seed 10; 11,700 larvae hatched, none settled; corals caught
+  9,768 of them.
+
+### Crabs that want to hide get stuck outside
+
+In lit hours crabs were often outside while they had chosen to shelter. Least share of all lit
+crab-minutes (outside, less those with any other choice):
+
+| run | days 1-3 | days 4-15 | days 16-30 |
+|---|---|---|---|
+| 10 learning / not | 0.1 / 8.4 % | 10 / 19 % | 11 / 11 % |
+| 11 learning / not | 16 / 16.5 % | 46 / 51 % | 16 / 4.7 % |
+| 12 learning / not | 0.1 / 8.4 % | 13 / 4.6 % | 11 / 11 % |
+| first check, all six | 0 to 4.2 % | 1.8 to 5.6 % | 1.3 to 4.5 % |
+
+Copies of five saved tanks were run on for 13 tank hours with a scratch probe (kept in
+`.superpowers/check5d/stuck`, not in the code). In four of them crabs stood in one place for hours
+trying to reach a shelter: in seed 11 without learning, day 11, three crabs stood at the same spot
+in the rock layer from about 09:00 until the probe ended at 13:00, all heading for the same shelter.
+
+**Cause** (`animal/crab.rs`, `to_shelter`, `nearest_shelter`): the nearest shelter is chosen in a
+straight line, whether or not a way leads there. Rock in between holds the crab back. After 10
+minutes it forgets that shelter, then picks the same one again, as it is still the nearest. Crabs also
+hunted for hours at the same spots, perhaps for the same reason (`Walker::go` is used for prey
+too); that was not tested.
+
+What this means for the result: condition 2 fails by it in seed 11 (at least 16 of the 17 % outside).
+The stuck crabs burn energy for nothing and learn from rewards that do not come from their choice, in learning runs
+and twins alike, so the comparison is noisier. **Whether learning would pay without it is not known.**
+The first check had the fault too, less often; its result stands as recorded.
+
+Later in the run (days 16 to 30) crabs are out by day mostly by choice, 39 to 53 % of the time;
+that is the written behaviour of a starving crab and not this fault.
+
+Nothing was changed after the result.
+
+## Patch 5: crabs find their way (2026-12-27)
+
+**The cause was found to be narrower than written above.** It is not rock in between: a crawler that
+heads straight cannot turn round the edge of a step of a single cell (6 mm) in sand or rock. New tanks have
+such steps too. Measured with a scratch test, not kept in the code, in new half tanks of seeds 10, 11 and
+12, still water, crabs put on random places (300 a kind of place) and told to shelter for an hour:
+
+| share that had chosen a shelter and was not in it after an hour | before | after |
+|---|---|---|
+| from the rock's outline and the sand of its layer | 10, 5, 9 % | 0, 0, 0 % |
+| from the front sand | 20, 14, 22 % | 0, 0, 0 % |
+| from the front pane | 46, 46, 40 % | 0, 0, 0 % |
+| from the rock's face | 0, 0, 0 % | 0, 0, 0 % |
+
+**Males had the same fault on the way to a female**: from random places on the rock layer's outline,
+at most 90 cells away, 63, 54 and 70 % came to her within half an hour before, and all after.
+
+**Hunting did not have it**: eight crabs a tank that only hunted for two night hours stood still for
+five minutes with prey in sight but out of reach in 0 % of the time. Exploring and
+grazing crabs roam. These are left as they were.
+
+### The third 30-day check: written before it is run
+
+As the second check in everything (`HALF=1`, seeds 10, 11 and 12, learning and not, 30 days, the same
+three conditions), but with crabs that find their way, so that the two can be compared. Asked for by
+the owner on 2026-12-27.
+
+## Patch 5: the third 30-day check (2026-12-27, run once): learning ahead in two of three seeds, so failed
+
+`crab_check` with the code of 69b1389, as written above; six runs at once on 1 thread each of 4 cores,
+2.4 to 2.8 h. Books' drift at most 5e-13. All 24 crabs lived.
+
+**1. Learning crabs gain more in every seed and by a tenth pooled: FAILED, in seed 11.** The pooled
+half is met. Gain over 30 days, mol C:
+
+| seed | learning | not learning | difference |
+|---|---|---|---|
+| 10 | +9.07e-4 | -6.96e-4 | +1.60e-3 |
+| 11 | +8.65e-4 | +1.275e-3 | -4.1e-4 |
+| 12 | +2.229e-3 | +5.42e-4 | +1.69e-3 |
+| together | +4.001e-3 | +1.122e-3 | +2.88e-3 (+257 %) |
+
+The percentage is large because the gains are small: the difference is about 5 % of the crabs' starting
+carbon (1.6 % the other way in the second check). Three seeds do not prove a gain: the differences
+scatter as widely as their mean.
+
+**2. Outside by day at most a fifth of the night, days 1 to 3: passed** (ratio 0.01 to 0.02 in all six;
+0.01 to 0.26 in the second check).
+
+**3. No prey below a tenth of the reference on day 30: passed** (copepods 489 to 611 %, worms 21 to 39 %,
+amphipods 18 to 31 %). As before the worms fell in between, to 2.3 to 4.1 %, and recovered.
+
+Findings:
+
+- **Crabs no longer get stuck.** The least share of lit crab-minutes spent outside while sheltering was
+  chosen is 0 to 0.2 % on days 1 to 3, 0.1 to 0.3 % on days 4 to 15 and 0.5 to 0.6 % after (second check: up to 51 %).
+- **Seed 11 turned on its last day.** Until day 29 its learning crabs led by 2.3e-3. On day 30 the twins
+  caught 119 amphipods (4.2e-3 mol C); the grown ones in the open, 67 for days, fell to 1. The learning
+  crabs' tank had 2 or 3 left from about day 26. The condition is judged on day 30 and counts as written.
+- From day 6 to 30 the learning crabs were ahead on 21, 24 and 20 of 25 days (seeds 10, 11, 12). Days
+  of one tank are not independent.
+- Together, learning crabs caught 27 % more prey carbon than their twins and ate 7 % more in all.
+- Matings 2 and hatched broods 3 a run in seeds 11 and 12, none in seed 10. 15,600 larvae hatched, none settled.
+
+Nothing was changed after the result. **The owner accepted patch 5 with learning on (2026-12-27), knowing
+that the first condition failed in seed 11.** The condition itself stands as written.

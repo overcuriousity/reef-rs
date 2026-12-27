@@ -11,6 +11,7 @@ latin = "Montipora capricornis"
 origin = "Western and central Indo-Pacific reef slopes; one of the most common stony corals in aquarium culture"
 plan = "StonyPlating"
 rule = "Montipora"
+scent = { value = [0.4, 0.5, -0.7], unit = "-", source = "author's call, 2026-12-24 (a species' fixed scent, as the animals'; the crab tells corals apart by it)" }
 
 [[dial]]
 name = "ext_lit"

@@ -4,6 +4,7 @@
 pub mod experiment;
 pub mod hatch;
 pub mod migrate;
+pub mod seed_crab;
 pub mod serve;
 
 /// Test support: the tanks the unit tests run on.

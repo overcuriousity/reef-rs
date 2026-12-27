@@ -63,6 +63,13 @@ export function abilitiesOf(names) {
 // while the tab is hidden or the stream is not live (`wake` takes it up again); after a
 // failure the wait doubles up to 30 s (api.js: retryDelayMs). A strain, patch or colony
 // that is gone (404) says so and is not asked for again.
+// What a crab is doing, and what it may choose, in words (animals.js DOING).
+const CRAB_DOING = {
+  shelter: "going to its shelter", graze: "grazing", hunt: "hunting", nip: "nipping at a coral", explore: "exploring",
+  mate: "looking for a mate",
+};
+const CRAB_CHOICE = { shelter: "shelter", graze: "graze", hunt: "hunt", nip: "nip at a coral", explore: "explore", mate: "seek a mate" };
+
 export class Inspector {
   // `helloNow()` gives the tank's hello or null (the coral forms' names and the light's bands).
   constructor(root, api, frameNow, isLive = () => true, helloNow = () => null) {
@@ -226,14 +233,15 @@ export class Inspector {
         ["reserve", pct(a.reserve_share)],
         ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],
         // a forager has a sex and spawns into the water; a swarm animal carries its eggs
-        ...(a.sex ? [["sex", a.sex], ["resting after spawning", (a.resting ?? a.brooding) ? "yes" : "no"]]
+        ...(a.crab ? [["sex", a.sex], ...this.crabFacts(a)]
+          : a.sex ? [["sex", a.sex], ["resting after spawning", (a.resting ?? a.brooding) ? "yes" : "no"]]
           : [["carrying eggs", a.brooding ? "yes" : "no"]]),
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
-        ...(a.rule ? [["rule", String(a.rule)]] : []),
+        ...(a.rule && !a.crab ? [["rule", String(a.rule)]] : []),
         ...(typeof a.blocked_steps === "number" ? [["blocked steps", String(a.blocked_steps)]] : []),
-        ...(a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
+        ...(a.crab ? [] : a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
         ...brain,
       ]),
     ];
@@ -249,6 +257,11 @@ export class Inspector {
       if (senses.length > 0) parts.push(this.el("h3", "Key senses"), this.facts(senses));
       if (outs.length > 0) parts.push(this.el("h3", "Brain outputs (0–1)"), this.facts(outs));
     }
+    if (a.crab) {
+      const share = (v) => `${Math.round(100 * v)} %`;
+      parts.push(this.el("h3", "What it tends to do now"),
+        this.facts(a.crab.choices.map((c) => [CRAB_CHOICE[c.name] ?? c.name, `${share(c.now)} (at first ${share(c.at_first)})`])));
+    }
     parts.push(this.stamp());
     // a forager (it has a brain or sex) can be taken out singly; a swarm animal cannot
     if ((a.brain || a.sex) && this.keyNow() !== null) {
@@ -260,6 +273,21 @@ export class Inspector {
       parts.push(out);
     }
     this.part("body").replaceChildren(...parts);
+  }
+
+  // What a crab does and how it is, in plain words.
+  crabFacts(a) {
+    const c = a.crab;
+    const days = (v) => `${v < 10 ? figure(v) : Math.round(v)} days`;
+    const upkeep = (v) => `${figure(v) ?? "0"} days' upkeep`;
+    return [
+      ["doing", c.hidden ? "hidden in its shelter" : CRAB_DOING[c.doing] ?? c.doing],
+      ["shell", c.soft_h > 0 ? `soft, ${Math.ceil(c.soft_h)} h left` : "hard"],
+      ["next moult", c.next_moult_days > 0 ? `in ${days(c.next_moult_days)}` : "due"],
+      ...(a.sex === "female" ? [["carrying eggs", c.eggs > 0 ? `${Math.round(c.eggs)}, hatching in ${days(c.hatch_days)}` : "no"]] : []),
+      ["gained today", upkeep(c.reward_today)],
+      ["gained yesterday", upkeep(c.reward_yesterday)],
+    ];
   }
 
   async refresh() {

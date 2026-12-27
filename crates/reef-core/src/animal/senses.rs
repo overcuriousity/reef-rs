@@ -428,7 +428,9 @@ pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<
     };
     let (before, behind) = (layer_of(true), layer_of(false));
     // its own place in depth: on the face it is the rock layer's front
-    let all = w.animals.list.iter().chain(w.animals.foragers.iter().map(|f| &f.a));
+    // (a crab in its shelter is out of sight)
+    let out = |f: &&Forager| !f.crab.as_ref().is_some_and(|c| c.hidden);
+    let all = w.animals.list.iter().chain(w.animals.foragers.iter().filter(out).map(|f| &f.a));
     let near = all
         .filter(|a| a.id != g.id && eaters.contains(&a.species))
         .filter_map(|a| {
@@ -525,7 +527,7 @@ pub(crate) fn away_from_coral(coral: [bool; 4], free: [bool; 4]) -> (f32, f32) {
 pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     match def.rule {
-        None | Some(Rule::Trochus | Rule::Aiptasia) => {}
+        None | Some(Rule::Trochus | Rule::Aiptasia | Rule::Crab) => {}
         Some(Rule::Tisbe | Rule::Capitella | Rule::Amphipod) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);

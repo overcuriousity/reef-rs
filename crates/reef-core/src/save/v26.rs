@@ -21,7 +21,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::pool::Pool;
-use crate::animal::{Animal, AnimalDay, EmptyShell, Forager, SpawnWater};
+use crate::animal::{Animal, AnimalDay, EmptyShell};
+use crate::save::v27::SpawnWater;
 use crate::behaviour::DialDef;
 use crate::config::WorldConfig;
 use crate::coral::rule::CoralRule;
@@ -40,6 +41,7 @@ use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
 use super::v13::CoralParams;
+use super::v27::Forager;
 
 pub const NOTE: &str = "format 26 upgraded to 27: Aiptasia joins the tank (the anemone coral species and the polyp animal); one adult polyp is put on lit live rock, paid from the rock's dead material, and none where too little dead material lies; nothing else changes";
 
@@ -126,6 +128,7 @@ impl SpeciesDef {
             anemone: None,
             stock: self.stock,
             sheet: Default::default(),
+            scent: Default::default(),
         }
     }
 
@@ -207,9 +210,9 @@ impl Animals {
     pub(crate) fn upgrade(self) -> crate::animal::Animals {
         crate::animal::Animals {
             list: self.list,
-            foragers: self.foragers,
+            foragers: self.foragers.into_iter().map(Forager::upgrade).collect(),
             next_id: self.next_id,
-            water: self.water,
+            water: self.water.upgrade(),
             pools: self.pools,
             shells: self.shells,
             polyps: Vec::new(),
@@ -224,9 +227,9 @@ impl Animals {
     pub(crate) fn from_current(a: crate::animal::Animals) -> Animals {
         Animals {
             list: a.list,
-            foragers: a.foragers,
+            foragers: Forager::all_from_current(a.foragers),
             next_id: a.next_id,
-            water: a.water,
+            water: SpawnWater::from_current(a.water),
             pools: a.pools,
             shells: a.shells,
             today: a.today,

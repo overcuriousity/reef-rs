@@ -143,6 +143,7 @@ impl Animals {
                     state: crate::animal::rule::RuleState::default(),
                     blocked: f.blocked,
                     shell_mol: 0.0,
+                    crab: None,
                 }
             })
             .collect();
@@ -163,6 +164,7 @@ impl Animals {
                     c_each: c.c_each,
                     age_s: c.age_s,
                     settled: c.settled,
+                    parents: None,
                 })
                 .collect(),
             today: self.water.today,

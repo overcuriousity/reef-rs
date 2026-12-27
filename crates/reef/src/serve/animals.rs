@@ -20,7 +20,8 @@ pub fn picture(world: &World) -> Vec<u8> {
 /// cell, clamped to the u16 range), `species: u8`, `layer: u8` (0 rock, 1 front, 2 back, 3 a
 /// forager on the front glass, 4 an animal on the rock's front face), `stage: u8`, `flags: u8` (bit 0: on a surface; bits 1 to 4: the
 /// heading in 16 steps, `round(heading / 2π · 16) mod 16`), all little-endian, in the order of
-/// the tank's lists.
+/// the tank's lists. Then the crabs: `u32 m`, and per crab, in forager order, `id: u32` and
+/// `state: u8` (`crab_state`).
 pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     let list = &animals.list;
     // over the cap: the lowest ids, kept in list order
@@ -41,7 +42,19 @@ pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     for f in &animals.foragers {
         put(&mut out, &f.a);
     }
+    let crabs: Vec<_> = animals.foragers.iter().filter_map(|f| Some((f.a.id, f.crab.as_deref()?))).collect();
+    out.extend_from_slice(&(crabs.len() as u32).to_le_bytes());
+    for (id, crab) in crabs {
+        out.extend_from_slice(&(id as u32).to_le_bytes());
+        out.push(crab_state(crab));
+    }
     out
+}
+
+/// What a crab does and shows: bits 0 to 2 its choice (`Opt`'s order), bit 3 hidden in its
+/// shelter, bit 4 soft after a moult, bit 5 carrying a brood.
+fn crab_state(c: &reef_core::animal::crab::CrabState) -> u8 {
+    c.opt as u8 | u8::from(c.hidden) << 3 | u8::from(c.soft_s > 0.0) << 4 | u8::from(c.brood.is_some()) << 5
 }
 
 fn put(out: &mut Vec<u8>, a: &Animal) {
@@ -73,8 +86,9 @@ mod tests {
 
     fn read(bytes: &[u8]) -> Vec<(u32, u16, u16, u8, u8, u8, u8)> {
         let n = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-        assert_eq!(bytes.len(), 4 + n * ANIMAL_BYTES);
-        bytes[4..]
+        let end = 4 + n * ANIMAL_BYTES;
+        assert_eq!(bytes.len(), end + 4 + 5 * u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize);
+        bytes[4..end]
             .chunks(ANIMAL_BYTES)
             .map(|b| {
                 let u16_at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
@@ -115,7 +129,43 @@ mod tests {
     fn a_tank_without_animals_sends_a_count_of_none() {
         let mut w = tank();
         w.animals.list.clear();
-        assert_eq!(picture(&w), vec![0, 0, 0, 0]);
+        assert_eq!(picture(&w), vec![0; 8], "no animal, no crab");
+    }
+
+    #[test]
+    fn a_picture_without_crabs_ends_with_a_count_of_none() {
+        let mut w = tank();
+        w.animals.foragers.push(forager(9_999, 10.0, 10.0));
+        assert_eq!(picture(&w)[4 + ANIMAL_BYTES * (w.animals.list.len() + 1)..], [0; 4]);
+    }
+
+    #[test]
+    fn the_picture_tells_what_crabs_do() {
+        use reef_core::animal::crab_net::Opt;
+        let mut w = tank();
+        w.animals.list.clear();
+        let mut f = reef_core::animal::Forager::of(&w.animals.defs[5], 5, 0x1_0000_0007);
+        let c = f.crab.as_mut().unwrap();
+        (c.opt, c.hidden) = (Opt::Shelter, true);
+        w.animals.foragers = vec![forager(3, 1.0, 1.0), f];
+        let state = |w: &World| {
+            let bytes = picture(w);
+            let tail = &bytes[4 + 2 * ANIMAL_BYTES..];
+            assert_eq!(tail[..8], [1, 0, 0, 0, 7, 0, 0, 0], "one crab, its id's low bits");
+            tail[8]
+        };
+        assert_eq!(state(&w), 0b1000);
+        fn crab(w: &mut World) -> &mut reef_core::animal::crab::CrabState {
+            w.animals.foragers[1].crab.as_mut().unwrap()
+        }
+        (crab(&mut w).opt, crab(&mut w).hidden) = (Opt::Mate, false);
+        assert_eq!(state(&w), 5);
+        crab(&mut w).soft_s = 60.0;
+        assert_eq!(state(&w), 0b1_0101);
+        let father = Box::new(crab(&mut w).genome.clone());
+        crab(&mut w).brood = Some(reef_core::animal::crab::Brood { eggs: 9.0, c_each: 1e-7, left_s: 60.0, father });
+        (crab(&mut w).opt, crab(&mut w).soft_s) = (Opt::Hunt, 0.0);
+        assert_eq!(state(&w), 0b10_0010);
     }
 
     /// A trochus at fine cell (x, y) of the rock layer, with starting dials and default state.
@@ -147,6 +197,7 @@ mod tests {
             state: reef_core::animal::rule::RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
+            crab: None,
         }
     }
 

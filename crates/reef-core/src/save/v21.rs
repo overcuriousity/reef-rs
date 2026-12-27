@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::animal::pool::Pool;
 use crate::animal::rule::RuleState;
 use crate::animal::species::{SCENT_LEN, built_in_animals};
-use crate::animal::{AnimalDay, Layer3, SpawnWater, shell_elements};
+use crate::animal::{AnimalDay, Layer3, shell_elements};
+use crate::save::v27::SpawnWater;
 use crate::behaviour::{DialDef, Dials};
 use crate::config::{Layer, WorldConfig};
 use crate::coral::controller::CoralBehaviour;
@@ -459,6 +460,7 @@ impl SpeciesDef {
             anemone: None,
             stock: self.stock,
             sheet: Default::default(),
+            scent: Default::default(),
         }
     }
 
@@ -728,11 +730,12 @@ impl Animals {
                         state: f.state,
                         blocked: f.blocked,
                         shell_mol: 0.0,
+                        crab: None,
                     }
                 })
                 .collect(),
             next_id: self.next_id,
-            water: self.water,
+            water: self.water.upgrade(),
             pools: self.pools,
             shells: Vec::new(),
             polyps: Vec::new(),
@@ -820,11 +823,12 @@ impl Animals {
                     state: f.state,
                     blocked: f.blocked,
                     shell_mol,
+                    crab: None,
                 }
             })
             .collect();
 
-        let mut water = self.water;
+        let mut water = self.water.upgrade();
         for c in &mut water.cohorts {
             if let Some(d) = defs.get(c.species as usize) {
                 strip_doubled_scent(&mut c.signature, &d.scent);
@@ -887,7 +891,7 @@ impl Animals {
                 })
                 .collect(),
             next_id: a.next_id,
-            water: a.water.clone(),
+            water: SpawnWater::from_current(a.water.clone()),
             pools: a.pools.clone(),
             today: a.today.clone(),
             yesterday: a.yesterday.clone(),

@@ -36,6 +36,8 @@ pub struct Intake {
     /// Particulate organic matter taken from the open water (`None`) or a slot's pore water:
     /// (where, [C, N, P] mol).
     pub particles: Vec<(Option<usize>, [f64; 3])>,
+    /// Biomass already in its gut (a crab's prey, `CrabState::gut_c`), mol C.
+    pub gut_c: f64,
 }
 
 /// Where an animal breathes and gives off what it gives off, and what it meets there.
@@ -77,6 +79,8 @@ pub struct AnimalOut {
     pub died: bool,
     /// Carbon that became particles because it died.
     pub dead_c: f64,
+    /// Reserve beyond what the body holds, given off as dissolved organic matter, mol C.
+    pub over_c: f64,
 }
 
 /// One coral step of an animal's body (design section 5): what it ate goes, beyond its
@@ -94,11 +98,12 @@ pub fn body_step(
     draw: f64,
     dt_s: f64,
 ) -> AnimalOut {
-    body_step_with(def, &def.body, g, ate, env, o2_share, draw, dt_s)
+    body_step_with(def, &def.body, g, ate, env, o2_share, f64::INFINITY, draw, dt_s)
 }
 
 /// `body_step` with the body's numbers given: those of the species (`body_step`) or of a
-/// number of its animals together (`AnimalBody::scaled`, a pool).
+/// number of its animals together (`AnimalBody::scaled`, a pool), and with the most structural
+/// carbon it can grow to, `most_c` (a crab between two moults).
 #[allow(clippy::too_many_arguments)]
 pub fn body_step_with(
     def: &AnimalDef,
@@ -107,6 +112,7 @@ pub fn body_step_with(
     ate: &Intake,
     env: &AnimalEnv,
     o2_share: f64,
+    most_c: f64,
     draw: f64,
     dt_s: f64,
 ) -> AnimalOut {
@@ -118,35 +124,8 @@ pub fn body_step_with(
     // what goes into or out of the water where the animal is
     let mut here = [0.0; N_FIELDS];
 
-    // 1. eating: faeces leave as particles; the assimilated part is built into the reserve as
-    // far as its nitrogen and phosphorus allow; what is left over is given off
-    let (mut c_in, mut n_in, mut p_in) = (0.0, 0.0, 0.0);
-    for &(strain, slot, c) in &ate.films {
-        out.d_strains.push((strain, Some(slot), -c));
-        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
-    }
-    for &(strain, c) in &ate.cells {
-        out.d_strains.push((strain, None, -c));
-        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
-    }
-    for &(at, [c, n, p]) in &ate.particles {
-        let mut taken = [0.0; N_FIELDS];
-        taken[Field::PomC as usize] = -c;
-        taken[Field::PomN as usize] = -n;
-        taken[Field::PomP as usize] = -p;
-        add_at(&mut out, at, &taken);
-        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
-    }
-    out.ate_c = c_in;
-    let waste = 1.0 - b.assim;
-    here[Field::PomC as usize] += waste * c_in;
-    here[Field::PomN as usize] += waste * n_in;
-    here[Field::PomP as usize] += waste * p_in;
-    let (a_c, a_n, a_p) = (b.assim * c_in, b.assim * n_in, b.assim * p_in);
-    let built = a_c.min(a_n / RN).min(a_p / RP).max(0.0);
-    here[Field::DomLC as usize] += a_c - built;
-    here[Field::Tan as usize] += a_n - built * RN;
-    here[Field::Po4 as usize] += a_p - built * RP;
+    // 1. eating
+    let built = digest(ate, b.assim, &mut out, &mut here);
     let mut reserve = g.reserve + built;
     let mut c = g.c;
 
@@ -159,7 +138,7 @@ pub fn body_step_with(
         Some(stage) => {
             let target = stage.c_share * b.c_adult;
             let most = target / (stage.days * DAY_S) * temp * dt_s;
-            (target, most)
+            (target.min(most_c), most)
         }
         None => (0.0, 0.0),
     };
@@ -191,6 +170,7 @@ pub fn body_step_with(
     // a reserve beyond what the body holds leaves as dissolved organic matter
     let over = (reserve - b.reserve_max * c).max(0.0);
     reserve -= over;
+    out.over_c = over;
     here[Field::DomLC as usize] += over;
     here[Field::Tan as usize] += over * RN;
     here[Field::Po4 as usize] += over * RP;
@@ -236,6 +216,43 @@ pub fn body_step_with(
     out.d_reserve = reserve - g.reserve;
     add_at(&mut out, env.slot, &here);
     out
+}
+
+/// Eating `ate`, booked in `out` and, what is given off, in `here`: faeces leave as particles; the
+/// share `assim` is built into biomass as far as its nitrogen and phosphorus allow, and what is
+/// left of it over is given off. The biomass built, mol C.
+pub(crate) fn digest(ate: &Intake, assim: f64, out: &mut AnimalOut, here: &mut [f64; N_FIELDS]) -> f64 {
+    use crate::fields::Field;
+    use crate::inventory::{BIOMASS_N_PER_C as RN, BIOMASS_P_PER_C as RP};
+    let (mut c_in, mut n_in, mut p_in) = (0.0, 0.0, 0.0);
+    for &(strain, slot, c) in &ate.films {
+        out.d_strains.push((strain, Some(slot), -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(strain, c) in &ate.cells {
+        out.d_strains.push((strain, None, -c));
+        (c_in, n_in, p_in) = (c_in + c, n_in + c * RN, p_in + c * RP);
+    }
+    for &(at, [c, n, p]) in &ate.particles {
+        let mut taken = [0.0; N_FIELDS];
+        taken[Field::PomC as usize] = -c;
+        taken[Field::PomN as usize] = -n;
+        taken[Field::PomP as usize] = -p;
+        add_at(out, at, &taken);
+        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
+    }
+    (c_in, n_in, p_in) = (c_in + ate.gut_c, n_in + ate.gut_c * RN, p_in + ate.gut_c * RP);
+    out.ate_c = c_in;
+    let waste = 1.0 - assim;
+    here[Field::PomC as usize] += waste * c_in;
+    here[Field::PomN as usize] += waste * n_in;
+    here[Field::PomP as usize] += waste * p_in;
+    let (a_c, a_n, a_p) = (assim * c_in, assim * n_in, assim * p_in);
+    let built = a_c.min(a_n / RN).min(a_p / RP).max(0.0);
+    here[Field::DomLC as usize] += a_c - built;
+    here[Field::Tan as usize] += a_n - built * RN;
+    here[Field::Po4 as usize] += a_p - built * RP;
+    built
 }
 
 /// Adds `d` to the open water (`None`) or to a slot's pore water in `out`.
@@ -629,7 +646,7 @@ mod tests {
     fn meal(def: &AnimalDef) -> Intake {
         let c = def.body.graze_rate * COR_S;
         let n = c * crate::inventory::BIOMASS_N_PER_C;
-        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])] }
+        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], gut_c: 0.0 }
     }
 
     #[test]
@@ -659,6 +676,21 @@ mod tests {
         }
         assert_eq!(dead_at.len(), 100, "every starved copepod died within 12 days");
         assert!(dead_at.iter().all(|s| *s > 60), "none in its first hour");
+    }
+
+    #[test]
+    fn what_a_body_cannot_hold_is_told() {
+        let def = &built_in_animals()[0];
+        let step = |reserve: f64| {
+            let a = Animal { reserve: reserve * def.body.reserve_max * def.body.c_adult, ..animal(3, 1.0, 1.0) };
+            body_step(def, &a, &meal(def), &pool_env(0.2), 1.0, 0.9, COR_S)
+        };
+        let (full, hungry) = (step(1.0), step(0.2));
+        // beside it, only what of the meal had no nitrogen or phosphorus to go with it is dissolved
+        let dissolved = |o: &AnimalOut| o.d_pool[Field::DomLC as usize];
+        assert!(full.over_c > 0.0);
+        assert!((full.over_c - (dissolved(&full) - dissolved(&hungry))).abs() < 1e-18, "{}", full.over_c);
+        assert_eq!(hungry.over_c, 0.0);
     }
 
     #[test]
@@ -835,7 +867,7 @@ mod tests {
         let def = &built_in_animals()[0];
         let a = Animal { c: def.body.c_adult, reserve: 0.2 * def.body.c_adult, ..animal(0, 1.0, 1.0) };
         let by_step = body_step(def, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
-        let by_with = body_step_with(def, &def.body, &a, &meal(def), &pool_env(0.2), 1.0, 0.5, COR_S);
+        let by_with = body_step_with(def, &def.body, &a, &meal(def), &pool_env(0.2), 1.0, f64::INFINITY, 0.5, COR_S);
         assert_eq!(by_step, by_with);
     }
 

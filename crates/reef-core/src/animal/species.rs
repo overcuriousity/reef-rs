@@ -3,6 +3,8 @@
 
 use serde::Deserialize;
 
+use crate::animal::Stage;
+use crate::animal::crab_net::Learning;
 use crate::animal::rule::{DialDef, Rule};
 use crate::coral::sheet::Sheet;
 use crate::params::strip_annotations;
@@ -212,6 +214,15 @@ pub struct AnimalDef {
     pub dials: Vec<DialDef>,
     /// What only a forager species has: `Some` exactly when `plan` is `Forager`.
     pub forager: Option<ForagerDef>,
+    /// What the crab's body can do and the numbers its learning starts with; only with
+    /// `Rule::Crab`.
+    pub crab: Option<CrabDef>,
+    /// The file's `[larva]`: a species whose females carry their eggs and release larvae. Read
+    /// both kinds of larvae through `larva()`.
+    pub larva: Option<LarvaDef>,
+    /// The life stage a prey species is eaten in, for those not eaten at every stage
+    /// (`eats_animals` names them all).
+    pub prey_stage: Vec<(String, Stage)>,
     /// How a swarm species' animals hide in pools on the rock and sand (design
     /// 2026-12-10-copepod-pools-design.md); `None` for a species that does not hide.
     pub pool: Option<PoolDef>,
@@ -316,6 +327,73 @@ impl SpawnDef {
     }
 }
 
+/// How a species' drifting larvae live, whether they live on their yolk or feed: the crab's
+/// file has it as `[larva]`, the trochus's in its `[spawn]` (`AnimalDef::larva`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LarvaDef {
+    /// Days until a larva can settle, and after which one still adrift dies.
+    pub days: f64,
+    pub days_max: f64,
+    /// Hazard of settling for a larva that can settle, and of dying adrift, per day.
+    pub settle_per_day: f64,
+    pub mort_per_day: f64,
+    /// How many times an adult's breathing per carbon a larva's is.
+    pub resp_mult: f64,
+    /// How it feeds; `None`: it lives on its yolk.
+    #[serde(default)]
+    pub feeding: Option<LarvaFeeding>,
+}
+
+/// How a drifting larva feeds.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LarvaFeeding {
+    /// Water a larva clears of food, m³ per s.
+    pub clearance_m3_s: f64,
+    /// The most it eats, share of its own carbon per day.
+    pub ration_per_day: f64,
+    /// The carbon a larva must have to settle, mol.
+    pub settle_c: f64,
+}
+
+/// What the crab can do beyond a forager's body (design 2026-12-19-stage3-patch5-crab-design.md);
+/// units and sources in its file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrabDef {
+    /// The longest it keeps to one choice, s.
+    pub option_max_s: f64,
+    /// How far its claws reach, fine cells.
+    pub strike_reach_fine: f32,
+    /// The hazard of catching prey in reach, per s.
+    pub strike_per_s: f64,
+    /// Hidden animals it takes a day from a well filled pool beside its shelter.
+    pub pool_take_per_day: f64,
+    /// The hazard of cracking a young snail in reach, per s.
+    pub crack_per_s: f64,
+    /// Host carbon a bite takes from fully extended polyps, mol.
+    pub nip_c: f64,
+    /// From the touch to the bite, s: least and most.
+    pub bite_delay_s: (f64, f64),
+    /// How many times its resting breathing it breathes out of its shelter.
+    pub active_resp_mult: f64,
+    /// Days between two moults of a crab of `c_adult`; in proportion to its width for others.
+    pub moult_days_adult: f64,
+    /// The most a body grows from one moult to the next, times.
+    pub moult_growth: f64,
+    /// How long a new shell takes to harden, days.
+    pub soft_days: f64,
+    /// The organic part of a shed shell, share of the structural carbon.
+    pub moult_organic: f64,
+    /// The share of a shed shell's carbonate the crab takes back.
+    pub moult_reclaim: f64,
+    /// How far a male smells a receptive female, fine cells.
+    pub mate_scent_fine: f32,
+    /// The learning numbers of a tank's first crabs.
+    pub seed: Learning,
+}
+
 /// How a swarm species hides in pools on the surfaces of rock and sand and comes out of them
 /// (design 2026-12-10-copepod-pools-design.md): the hidden animals are numbers per surface slot,
 /// those outside single animals.
@@ -356,6 +434,15 @@ struct ForagerFile {
     rock_chance: f64,
 }
 
+/// An animal a species eats, and the only life stage it is eaten in if not at every one.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreyEntry {
+    species: String,
+    #[serde(default)]
+    stage: Option<Stage>,
+}
+
 /// The file's shape once every `{ value, unit, source }` is replaced by its value.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -372,6 +459,12 @@ struct AnimalFile {
     dials: Vec<DialFile>,
     #[serde(default)]
     forager: Option<ForagerFile>,
+    #[serde(default)]
+    crab: Option<CrabDef>,
+    #[serde(default)]
+    larva: Option<LarvaDef>,
+    #[serde(rename = "prey", default)]
+    prey: Vec<PreyEntry>,
     #[serde(default)]
     spawn: Option<SpawnDef>,
     #[serde(default)]
@@ -424,7 +517,41 @@ fn plain_keys(t: &mut toml::Table, keys: &[&str], at: &str) -> Result<(), String
     Ok(())
 }
 
+/// Replaces every annotated entry of `t` but `except` by its value.
+fn plain_all(t: &mut toml::Table, except: &[&str], at: &str) -> Result<(), String> {
+    let keys: Vec<String> = t.keys().filter(|k| !except.contains(&k.as_str())).cloned().collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    plain_keys(t, &keys, at)
+}
+
 impl AnimalDef {
+    /// The one life stage it eats `species` in; `None` when it eats it at every stage, or not
+    /// at all.
+    pub fn crab_prey_stage(&self, species: &str) -> Option<Stage> {
+        self.prey_stage.iter().find(|(n, _)| n == species).map(|(_, s)| *s)
+    }
+
+    /// How its drifting larvae live: the trochus's by `[spawn]`, the crab's by `[larva]`.
+    pub fn larva(&self) -> Option<LarvaDef> {
+        self.larva.or_else(|| {
+            let sp = self.forager.as_ref()?.spawn.as_ref()?;
+            Some(LarvaDef {
+                days: sp.larva_days,
+                days_max: sp.larva_days_max,
+                settle_per_day: sp.settle_per_day,
+                mort_per_day: sp.larva_mort_per_day,
+                resp_mult: sp.larva_resp_mult,
+                feeding: None,
+            })
+        })
+    }
+
+    /// Whether it eats an animal of `species` in life stage `stage`.
+    pub fn eats(&self, species: &str, stage: u8) -> bool {
+        self.eats_animals.iter().any(|n| n == species)
+            && self.crab_prey_stage(species).is_none_or(|s| s as u8 == stage)
+    }
+
     /// Looks up a dial's value by name in `dials`, returning `fallback` if this species has no
     /// dial of that name.
     pub fn dial_value(&self, dials: &crate::behaviour::Dials, name: &str, fallback: f32) -> f32 {
@@ -479,11 +606,21 @@ impl AnimalDef {
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
         }
+        if let Some(toml::Value::Table(t)) = table.get_mut("crab") {
+            if let Some(toml::Value::Table(seed)) = t.get_mut("seed") {
+                plain_all(seed, &[], "crab.seed")?;
+            }
+            plain_all(t, &["seed"], "crab")?;
+        }
+        if let Some(toml::Value::Table(t)) = table.get_mut("larva") {
+            if let Some(toml::Value::Table(feeding)) = t.get_mut("feeding") {
+                plain_all(feeding, &[], "larva.feeding")?;
+            }
+            plain_all(t, &["feeding"], "larva")?;
+        }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
-                let keys: Vec<String> = t.keys().filter(|k| k.as_str() != "reach").cloned().collect();
-                let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                plain_keys(t, &keys, at)?;
+                plain_all(t, &["reach"], at)?;
             }
         }
         for (list, keys) in
@@ -507,6 +644,12 @@ impl AnimalDef {
             (_, Some(b)) => b.per_representative(f.represents),
             (_, None) => return Err(format!("{}: missing [body]", f.name)),
         };
+        if !f.prey.is_empty() && !f.eats_animals.is_empty() {
+            return Err(format!("{}: name the animals it eats in [[prey]] or in eats_animals, not both", f.name));
+        }
+        let mut eats_animals = f.eats_animals;
+        eats_animals.extend(f.prey.iter().map(|p| p.species.clone()));
+        let prey_stage = f.prey.into_iter().filter_map(|p| p.stage.map(|s| (p.species, s))).collect();
         let def = AnimalDef {
             name: f.name,
             latin: f.latin,
@@ -526,9 +669,12 @@ impl AnimalDef {
                 rock_chance: t.rock_chance,
                 spawn: f.spawn,
             }),
+            crab: f.crab,
+            larva: f.larva,
+            prey_stage,
             pool: f.pool,
             represents: f.represents,
-            eats_animals: f.eats_animals,
+            eats_animals,
             deposit: f.deposit,
             swarm_walks_glass: f.walks_glass,
             coral_prey: f.coral_prey,
@@ -687,6 +833,79 @@ impl AnimalDef {
             }
             _ => {}
         }
+        match (&self.crab, self.rule == Some(Rule::Crab)) {
+            (None, true) => return Err("a species on the rule Crab needs its [crab] table".into()),
+            (Some(_), false) => return Err("only a species on the rule Crab has a [crab] table".into()),
+            (Some(c), true) => {
+                if self.plan != AnimalPlan::Forager {
+                    return Err("the rule Crab is a forager's".into());
+                }
+                for (what, v) in [
+                    ("crab.option_max_s", c.option_max_s),
+                    ("crab.strike_reach_fine", f64::from(c.strike_reach_fine)),
+                    ("crab.nip_c", c.nip_c),
+                    ("crab.active_resp_mult", c.active_resp_mult),
+                    ("crab.moult_days_adult", c.moult_days_adult),
+                    ("crab.soft_days", c.soft_days),
+                    ("crab.mate_scent_fine", f64::from(c.mate_scent_fine)),
+                    ("crab.seed.temperature", f64::from(c.seed.temperature)),
+                ] {
+                    above_zero(what, v)?;
+                }
+                for (what, v) in [
+                    ("crab.strike_per_s", c.strike_per_s),
+                    ("crab.pool_take_per_day", c.pool_take_per_day),
+                    ("crab.crack_per_s", c.crack_per_s),
+                    ("crab.bite_delay_s", c.bite_delay_s.0),
+                    ("crab.seed.w_harm", f64::from(c.seed.w_harm)),
+                    ("crab.seed.w_stress", f64::from(c.seed.w_stress)),
+                    ("crab.seed.w_mate", f64::from(c.seed.w_mate)),
+                ] {
+                    number(what, v)?;
+                }
+                for (what, v) in [
+                    ("crab.seed.lr_policy", c.seed.lr_policy),
+                    ("crab.seed.lr_value", c.seed.lr_value),
+                    ("crab.seed.discount_per_day", c.seed.discount_per_day),
+                    ("crab.seed.trace_decay", c.seed.trace_decay),
+                ] {
+                    share(what, f64::from(v))?;
+                }
+                share("crab.moult_organic", c.moult_organic)?;
+                share("crab.moult_reclaim", c.moult_reclaim)?;
+                if !c.moult_growth.is_finite() || c.moult_growth <= 1.0 {
+                    return Err(format!("crab.moult_growth must be above 1, is {}", c.moult_growth));
+                }
+                if self.larva.is_none() {
+                    return Err("a species on the rule Crab needs its [larva] table".into());
+                }
+                if !c.bite_delay_s.1.is_finite() || c.bite_delay_s.1 < c.bite_delay_s.0 {
+                    return Err("crab.bite_delay_s must be the least and the most seconds, in that order".into());
+                }
+            }
+            (None, false) => {}
+        }
+        if let Some(l) = &self.larva {
+            if self.crab.is_none() {
+                return Err("only a species on the rule Crab has a [larva] table".into());
+            }
+            for (what, v) in [("larva.days", l.days), ("larva.settle_per_day", l.settle_per_day), ("larva.resp_mult", l.resp_mult)] {
+                above_zero(what, v)?;
+            }
+            number("larva.mort_per_day", l.mort_per_day)?;
+            if !l.days_max.is_finite() || l.days_max <= l.days {
+                return Err("larva.days_max must be above larva.days".into());
+            }
+            if let Some(f) = &l.feeding {
+                for (what, v) in [
+                    ("larva.feeding.clearance_m3_s", f.clearance_m3_s),
+                    ("larva.feeding.ration_per_day", f.ration_per_day),
+                    ("larva.feeding.settle_c", f.settle_c),
+                ] {
+                    above_zero(what, v)?;
+                }
+            }
+        }
         if let Some(p) = &self.pool {
             if self.plan != AnimalPlan::Swarm {
                 return Err("only a swarm species has a [pool] table".into());
@@ -764,8 +983,8 @@ impl AnimalDef {
 pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
     for d in defs {
         for prey in &d.eats_animals {
-            if prey == &d.name {
-                return Err(format!("{} eats its own kind", d.name));
+            if prey == &d.name && d.crab_prey_stage(prey) != Some(Stage::Young) {
+                return Err(format!("{} eats its own kind, grown ones too", d.name));
             }
             if !defs.iter().any(|o| &o.name == prey) {
                 return Err(format!("{} eats {prey:?}, which is no animal species of the tank", d.name));
@@ -776,17 +995,18 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 }
 
 /// The animal species compiled into the program, with their sheets: the copepod Tisbe, the
-/// trochus snail, the bristle worm Capitella, the amphipod Elasmopus and the glass anemone's
-/// polyp Aiptasia, in that order (the order `Animal::species` and `Polyp::species` count them;
+/// trochus snail, the bristle worm Capitella, the amphipod Elasmopus, the glass anemone's
+/// polyp Aiptasia and the rubble crab, in that order (the order `Animal::species` and `Polyp::species` count them;
 /// a tank file stores those indices, so a new species comes last). A file that does not fit
 /// stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 5] = [
+    let files: [(&str, &str); 6] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
         (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
         (include_str!("../../animals/elasmopus/species.toml"), include_str!("../../animals/elasmopus/sheet.toml")),
         (include_str!("../../animals/aiptasia/species.toml"), include_str!("../../animals/aiptasia/sheet.toml")),
+        (include_str!("../../animals/crab/species.toml"), include_str!("../../animals/crab/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -820,7 +1040,7 @@ mod tests {
 
     #[test]
     fn every_rule_fits_its_dials_in_the_saved_dials() {
-        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod, Rule::Aiptasia] {
+        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod, Rule::Aiptasia, Rule::Crab] {
             assert!(rule.dial_names().len() <= crate::behaviour::N_DIALS, "{rule:?}");
         }
         let mut d = built_in_animals()[0].clone();
@@ -829,9 +1049,9 @@ mod tests {
     }
 
     #[test]
-    fn built_in_animals_are_tisbe_trochus_capitella_elasmopus_aiptasia() {
+    fn the_built_in_animals_keep_their_order() {
         let names: Vec<String> = built_in_animals().into_iter().map(|d| d.name).collect();
-        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia"]);
+        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab"]);
     }
 
     #[test]
@@ -875,9 +1095,9 @@ mod tests {
     }
 
     #[test]
-    fn trochus_and_amphipods_touch_anemones_copepods_and_worms_do_not() {
+    fn larger_animals_touch_anemones_copepods_and_worms_do_not() {
         let touch: Vec<(String, bool)> = built_in_animals().into_iter().map(|d| (d.name, d.touches_anemones)).collect();
-        let want = [("tisbe", false), ("trochus", true), ("capitella", false), ("elasmopus", true), ("aiptasia", false)];
+        let want = [("tisbe", false), ("trochus", true), ("capitella", false), ("elasmopus", true), ("aiptasia", false), ("crab", true)];
         assert_eq!(touch, want.map(|(n, t)| (n.to_string(), t)));
     }
 
@@ -995,7 +1215,7 @@ mod tests {
     #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);
@@ -1028,6 +1248,93 @@ mod tests {
     }
 
     #[test]
+    fn crab_file_reads() {
+        let all = built_in_animals();
+        let c = &all[5];
+        assert_eq!((c.name.as_str(), c.plan, c.rule, c.represents), ("crab", AnimalPlan::Forager, Some(Rule::Crab), 1));
+        assert!(c.touches_anemones && !c.coral_prey && c.dials.is_empty());
+        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab"]);
+        assert!(c.forager.as_ref().unwrap().sold && !c.walks_glass());
+        let k = c.crab.as_ref().unwrap();
+        assert_eq!(k.bite_delay_s, (10.0, 30.0));
+        assert_eq!((k.option_max_s, k.strike_reach_fine), (600.0, 4.0));
+        assert_eq!((k.seed.lr_policy, k.seed.temperature, k.seed.w_harm), (0.01, 1.0, 5.0));
+        assert!(!c.sheet.summary.is_empty());
+        c.validate().unwrap();
+    }
+
+    #[test]
+    fn crab_file_has_a_life_cycle() {
+        let c = built_in_animals().remove(5);
+        let k = c.crab.as_ref().unwrap();
+        assert_eq!((k.moult_days_adult, k.moult_growth, k.soft_days), (60.0, 1.64, 1.5));
+        assert_eq!((k.moult_organic, k.moult_reclaim, k.mate_scent_fine), (0.05, 0.5, 100.0));
+        assert_eq!(c.body.broods_per_mating, 2);
+        let z = c.larva().unwrap();
+        assert_eq!((z.days, z.days_max, z.settle_per_day, z.mort_per_day, z.resp_mult), (15.0, 30.0, 0.5, 0.1, 11.0));
+        assert_eq!(z.feeding, Some(LarvaFeeding { clearance_m3_s: 2.3e-10, ration_per_day: 1.0, settle_c: 1.2e-6 }));
+        // the trochus's larvae live on their yolk, by its [spawn] table
+        let t = built_in_animals().remove(1);
+        let sp = t.forager.as_ref().unwrap().spawn.clone().unwrap();
+        let l = t.larva().unwrap();
+        assert_eq!((l.days, l.days_max, l.settle_per_day, l.mort_per_day, l.resp_mult), (sp.larva_days, sp.larva_days_max, sp.settle_per_day, sp.larva_mort_per_day, sp.larva_resp_mult));
+        assert_eq!(l.feeding, None);
+        assert!(built_in_animals()[0].larva().is_none());
+    }
+
+    #[test]
+    fn a_crab_s_larva_numbers_are_checked() {
+        let bad = |edit: &dyn Fn(&mut LarvaDef)| {
+            let mut d = built_in_animals().remove(5);
+            edit(d.larva.as_mut().unwrap());
+            d.validate().unwrap_err()
+        };
+        assert!(bad(&|l| l.days_max = 15.0).contains("larva.days_max"));
+        assert!(bad(&|l| l.resp_mult = f64::NAN).contains("larva.resp_mult"));
+        assert!(bad(&|l| l.feeding.as_mut().unwrap().settle_c = 0.0).contains("settle_c"));
+        let mut d = built_in_animals().remove(5);
+        d.crab.as_mut().unwrap().moult_growth = 1.0;
+        assert!(d.validate().unwrap_err().contains("moult_growth"));
+    }
+
+    #[test]
+    fn crab_eats_only_young_trochus() {
+        let c = &built_in_animals()[5];
+        assert_eq!(c.crab_prey_stage("trochus"), Some(Stage::Young));
+        assert_eq!(c.crab_prey_stage("tisbe"), None);
+        assert!(c.eats("trochus", Stage::Young as u8) && !c.eats("trochus", Stage::Adult as u8));
+        assert!(c.eats("tisbe", Stage::Adult as u8) && c.eats("tisbe", Stage::Young as u8));
+        assert!(!c.eats("aiptasia", Stage::Young as u8));
+    }
+
+    #[test]
+    fn only_a_crab_has_a_crab_section_and_it_must() {
+        let all = built_in_animals();
+        assert!(all[1].crab.is_none(), "the trochus has none");
+        let mut c = all[5].clone();
+        c.crab = None;
+        assert!(c.validate().unwrap_err().contains("[crab]"));
+        let mut t = all[1].clone();
+        t.crab = all[5].crab.clone();
+        assert!(t.validate().unwrap_err().contains("[crab]"));
+    }
+
+    #[test]
+    fn a_crab_s_numbers_are_checked() {
+        let good = built_in_animals().remove(5);
+        let broken = |edit: &dyn Fn(&mut CrabDef)| {
+            let mut d = good.clone();
+            edit(d.crab.as_mut().unwrap());
+            d.validate().unwrap_err()
+        };
+        assert!(broken(&|c| c.option_max_s = 0.0).contains("option_max_s"));
+        assert!(broken(&|c| c.bite_delay_s = (30.0, 10.0)).contains("bite_delay_s"));
+        assert!(broken(&|c| c.nip_c = f64::NAN).contains("nip_c"));
+        assert!(broken(&|c| c.seed.temperature = 0.0).contains("temperature"));
+        assert!(broken(&|c| c.seed.discount_per_day = 1.5).contains("discount_per_day"));
+    }
+
+    #[test]
     fn plans_refuse_each_others_parts() {
         let troch = include_str!("../../animals/trochus/species.toml");
         let without_rule = troch.replacen("rule = \"Trochus\"\n", "", 1);
@@ -1044,13 +1351,16 @@ mod tests {
     #[test]
     fn a_species_may_name_the_animals_it_eats() {
         let defs = built_in_animals();
-        assert!(defs.iter().all(|d| d.eats_animals.is_empty()), "neither copepods nor trochus eat animals");
+        assert!(defs[..5].iter().all(|d| d.eats_animals.is_empty()), "only the crab eats animals");
         check_eaten(&defs).unwrap();
         let mut more = defs.clone();
         more[1].eats_animals = vec!["tisbe".into()];
         check_eaten(&more).unwrap();
         more[1].eats_animals = vec!["nobody".into()];
         assert!(check_eaten(&more).unwrap_err().contains("nobody"));
+        let mut more = defs.clone();
+        more[5].prey_stage.retain(|(n, _)| n != "crab");
+        assert!(check_eaten(&more).unwrap_err().contains("own kind"), "only its young");
         let text = include_str!("../../animals/trochus/species.toml").replace("plan = \"Forager\"", "plan = \"Forager\"\neats_animals = [\"tisbe\"]");
         assert_eq!(AnimalDef::from_toml(&text).unwrap().eats_animals, ["tisbe"]);
     }

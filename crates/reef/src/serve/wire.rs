@@ -1,8 +1,21 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 13. Fields and routes may be added under the same protocol number; the number
+//! Protocol 14. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 13 (the rubble crab; stage 3, patch 5):
+//! - The animals picture ends with the crabs: `u32 m`, then per crab, in the order of the
+//!   foragers, `id: u32` (its low 32 bits) and `state: u8` (bits 0 to 2 what it is doing: 0
+//!   shelter, 1 graze, 2 hunt, 3 nip, 4 explore, 5 seek a mate; bit 3 hidden in its shelter; bit 4
+//!   soft after a moult; bit 5 carrying a brood). A page of protocol 13 would refuse the picture.
+//! - The living report names a crab species' empty shells `shed_shells` and gives 0 `shells`: most
+//!   are moults, not deaths; its `brooding` counts the females carrying eggs.
+//! - `GET /api/animal/{id}` of a crab gains `"crab"`: `{"doing","hidden","soft_h" (hours its
+//!   shell stays soft),"next_moult_days","reward_today","reward_yesterday" (what the day was
+//!   worth to it, in days of its resting upkeep),"eggs","hatch_days" (null without eggs),
+//!   "choices":[{"name","now","at_first"}]}`: for what it senses now, the chance of each choice
+//!   by its network as it has learned and as it was born with.
 //!
 //! What changed from protocol 12 (Aiptasia; stage 3, patch 4):
 //! - Picture 9 is the polyps: where every settled Aiptasia polyp stands (see the tags below). A
@@ -635,7 +648,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 14;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -881,10 +894,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_13() {
-        assert_eq!(PROTOCOL, 13);
+    fn protocol_is_14() {
+        assert_eq!(PROTOCOL, 14);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 13);
+        assert_eq!(v["protocol"], 14);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");

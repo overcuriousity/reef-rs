@@ -13,7 +13,7 @@ use reef_core::World;
 use reef_core::coral::species::{BodyPlan, built_in, read_stock, write_stock};
 use reef_core::net::Net;
 
-pub use side_world::{Behaviour, Lived, Settings, Site, Tank, disturbances, evaluate, side_world};
+pub use side_world::{Behaviour, Lived, Settings, Site, Tank, evaluate, side_world};
 
 /// A stock has left a seeded behaviour when it differs from the seeded network's by more
 /// than this share of the seeded network's own value (a stalk's patches below the crown do
@@ -175,8 +175,7 @@ pub fn hatch(
         "seed": s.seed,
         "keep": s.keep,
         "stock": s.stock,
-        "disturb_per_day": s.disturb_per_day,
-        "disturb_radius_cells": side_world::DISTURB_RADIUS,
+        "crab": s.crab,
         "water": water_from,
         "conc": s.water.conc.to_vec(),
         "drift_c": s.water.drift_c,
@@ -268,7 +267,7 @@ pub fn stopped_at(s: &Settings, out: &Path) -> Result<(u32, Vec<Net>), String> {
     let first = rows.first().ok_or_else(|| format!("{}: no settings line", log_path.display()))?;
     let ours = serde_json::json!({
         "species": s.species, "population": s.population, "steps": s.frag_steps(), "seed": s.seed,
-        "keep": s.keep, "stock": s.stock, "disturb_per_day": s.disturb_per_day,
+        "keep": s.keep, "stock": s.stock, "crab": s.crab,
         "conc": s.water.conc.to_vec(), "drift_c": s.water.drift_c, "temp_c": s.water.temp_c,
         "pom_c_course": s.course.as_ref().map(|c| c.pom.iter().map(|p| p[0]).collect::<Vec<_>>()),
         "drift_course": s.course.as_ref().map(|c| c.drift.clone()),
@@ -397,7 +396,7 @@ mod tests {
         assert_eq!(rows[0]["species"], "pocillopora_damicornis");
         assert_eq!(rows[0]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(rows[0]["water"], "the water of a new small tank");
-        for key in ["generations", "population", "days", "steps", "seed", "keep", "stock", "disturb_per_day", "conc"] {
+        for key in ["generations", "population", "days", "steps", "seed", "keep", "stock", "crab", "conc"] {
             assert!(!rows[0][key].is_null(), "{key}");
         }
         assert_eq!(rows[0].get("threads"), None, "the result does not depend on the threads");
@@ -460,7 +459,7 @@ mod tests {
     fn the_defaults_follow_the_population() {
         let (_, s) = base();
         let d = Settings::new("pulsing_xenia".into(), 50, 32, 10, 1, 4, s.water.clone());
-        assert_eq!((d.keep, d.stock, d.disturb_per_day, d.steps), (8, 16, 3, None));
+        assert_eq!((d.keep, d.stock, d.crab, d.steps), (8, 16, true, None));
         let small = Settings::new("pulsing_xenia".into(), 1, 2, 10, 1, 4, s.water);
         assert_eq!((small.keep, small.stock), (1, 2));
     }

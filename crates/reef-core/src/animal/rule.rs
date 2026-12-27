@@ -65,6 +65,8 @@ pub enum Rule {
     Amphipod,
     /// The glass anemone's polyp (`animal::polyp`): its dials are here, its rule there.
     Aiptasia,
+    /// The rubble crab: its network chooses (`animal::crab_net`), so it has no dials here.
+    Crab,
 }
 
 impl Rule {
@@ -78,6 +80,7 @@ impl Rule {
                 &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]
             }
             Rule::Aiptasia => &["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"],
+            Rule::Crab => &[],
         }
     }
 
@@ -89,14 +92,13 @@ impl Rule {
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
             Rule::Amphipod => amphipod(x, d, body),
-            Rule::Aiptasia => still(),
+            Rule::Aiptasia | Rule::Crab => still(),
         }
     }
 }
 
-/// What a polyp would answer as a swarm animal: hold on, no move, no meal, no brood. A polyp is
-/// never stepped as a swarm animal or forager (`animal::polyp` runs it); this only keeps
-/// `decide` total.
+/// What a polyp or a crab would answer as a rule: hold on, no move, no meal, no brood. Neither is
+/// run by `decide` (`animal::polyp` and the crab's network do that); this only keeps it total.
 fn still() -> [f32; S_OUT] {
     let mut o = [0.5f32; S_OUT];
     o[SOUT_SPEED] = 0.0;

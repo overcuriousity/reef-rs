@@ -35,6 +35,7 @@ import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
+import { CRAB_REFLECTANCE, crabSprite } from "./crab.js";
 import { aiptasiaSprite } from "./aiptasia.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
@@ -77,6 +78,17 @@ const KNOWN_AT = 33;
 const LIVING_AT = 34;
 const SYM_AT = 35;
 const PIGMENT_AT = 36;
+// The palettes of the animals drawn as sprites, by species.
+const SPRITE_COLOURS = {
+  trochus: TROCHUS_REFLECTANCE, capitella: CAPITELLA_REFLECTANCE, elasmopus: ELASMOPUS_REFLECTANCE, crab: CRAB_REFLECTANCE,
+};
+
+// The sprite of the crab at index `i` of the animals picture.
+function crabOf(animals, i, headingRad) {
+  return crabSprite({ ...animals.crab?.get(animals.id[i]), headingRad, young: animals.stage[i] === 0,
+    view: animals.layer[i] === A_FACE ? "above" : "side" });
+}
+
 // A soft stalk is this many fine cells across (the species' stalk width when hello has none).
 // A crown shows at most this many polyps, however many it has: at 1.5 mm a pixel more of them
 // merge into one mass and none reads as a polyp.
@@ -546,13 +558,14 @@ export class CoralScene {
       const name = names[animals.species[i]];
       if (name === "capitella") return capitellaSprite(headingOf(i));
       if (name === "elasmopus") return elasmopusSprite(headingOf(i));
+      if (name === "crab") return crabOf(animals, i, headingOf(i));
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
       return trochusSprite(view, headingOf(i), foot);
     };
-    return animalAt(animals, this.animalPlaceAt(tank, animals), px, py, spriteOf);
+    return animalAt(animals, this.animalPlaceAt(tank, animals), px, py, spriteOf, tank.hiddenShown === true);
   }
 
   // The animals of one pass (animals.js drawAnimals: "rock" behind the front layer, "front"
@@ -563,7 +576,8 @@ export class CoralScene {
   // (trochus.js): from the side on rock, sand and the side panes, its foot turned to what it
   // stands on; its foot on the glass; its shell on the rock's face; its palette lit by the
   // light of its cell. A bristle worm is its sprite (capitella.js), an amphipod its own
-  // (elasmopus.js), lit the same way. One on the glass is drawn in the front pass.
+  // (elasmopus.js), a crab its own (crab.js), lit the same way; one hidden in its shelter only
+  // while `tank.hiddenShown` (the animals layer). One on the glass is drawn in the front pass.
   drawAnimals(tank, pass) {
     const animals = tank.animals;
     if (!animals || animals.n === 0 || !tank.light) return;
@@ -593,13 +607,11 @@ export class CoralScene {
     const headingOf = this.animalHeadingAt(animals);
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
-      if (name !== "trochus" && name !== "capitella" && name !== "elasmopus") return null;
+      if (!SPRITE_COLOURS[name]) return null;
       const cx = Math.min(W - 1, Math.max(0, Math.floor(animals.x[i] / 2)));
       const cy = Math.min(H - 1, Math.max(0, Math.floor(animals.y[i] / 2)));
       const cell = cy * W + cx;
-      const palette =
-        name === "capitella" ? CAPITELLA_REFLECTANCE : name === "elasmopus" ? ELASMOPUS_REFLECTANCE : TROCHUS_REFLECTANCE;
-      const colours = palette.map((r, k) => {
+      const colours = SPRITE_COLOURS[name].map((r, k) => {
         if (!r) return null;
         const key = `${name}:${cell}:${k}`;
         let rgb = this.animalColours.get(key);
@@ -613,6 +625,7 @@ export class CoralScene {
       });
       if (name === "capitella") return { sprite: capitellaSprite(headingOf(i)), colours };
       if (name === "elasmopus") return { sprite: elasmopusSprite(headingOf(i)), colours };
+      if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i)), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
@@ -629,7 +642,8 @@ export class CoralScene {
     };
     const placeAt = this.animalPlaceAt(tank, animals);
     const alphaOf = (i) => (names[animals.species[i]] === "tisbe" ? COPEPOD_ALPHA : 1);
-    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf);
+    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf,
+      tank.hiddenShown === true);
   }
 
   // The colony and stalk at a picture pixel. The front layer wins; a soft pixel names its stalk.

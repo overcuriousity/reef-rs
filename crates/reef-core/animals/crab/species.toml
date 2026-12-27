@@ -1,0 +1,159 @@
+# The rubble crab: the predator of the stage 3 cast and its first animal that learns in life.
+#
+# Every number is { value, unit, source }. `source` is a citation, the word "assumption", or
+# "author's call". Frozen on 2026-12-24 before any simulation outcome was seen
+# (docs/params-changelog.md, "2026-12-24: the crab (stage 3, patch 5a)"). Every later change is
+# recorded there.
+#
+# Sources: docs/tasks/2026-12-19-crab-sources.md ("the note", all read 2026-12-19), which gives
+# each citation in full and says whether its text, its abstract or only a search snippet was
+# read. The name is accepted on WoRMS (AphiaID 209136, Xanthidae, Chlorodiellinae). Where
+# Chlorodiella has no number, Leptodius exaratus, a xanthid of similar size, stands in.
+#
+# The numbers per head are for a crab of 12 mm carapace width (author's call within the 10 to
+# 15 mm of a live-rock hitchhiker; C. nigra: "carapace 5x8mm, but known to 20mm wide", the note
+# 2.1) of 0.5 g wet weight: Leptodius females weigh 0.41 g at 10.4 mm and 4.64 g at 24 mm
+# (PeerJ 12:e16916, the note 2.2), 0.34 to 1.13 g at 10 to 15 mm by the cube of the width.
+
+name = "crab"
+latin = "Chlorodiella nigra (stands for the Chlorodiella and Pilodius rubble crabs)"
+origin = "Indo-Pacific and Red Sea reefs, in coral rubble and under stones; comes into aquaria hidden in live rock"
+plan = "Forager"
+represents = { value = 1, unit = "real animals per simulated animal", source = "author's call, as the trochus: one simulated crab is one real crab" }
+scent = { value = [0.7, -0.5, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent, framework design section 2)" }
+rule = "Crab"
+coral_prey = false
+touches_anemones = { value = true, unit = "flag", source = "the design 2026-12-13-stage3-patch4-aiptasia-design.md, section 4 (larger animals close an anemone they walk past), and 2026-12-19-stage3-patch5-crab-design.md, section 5" }
+
+# The animals it eats. Xanthids are omnivores taking algae, sponges, molluscs and other bottom
+# animals (Toxins 17:228, the note 2.5); Leptodius prefers benthic fauna to algae. That
+# Chlorodiella takes these four is an author's call: nothing was found on its diet. It cracks
+# young trochus only: an adult's shell is wider than the crab.
+[[prey]]
+species = "tisbe"
+
+[[prey]]
+species = "elasmopus"
+
+[[prey]]
+species = "capitella"
+
+[[prey]]
+species = "trochus"
+stage = "Young"
+
+# Grown crabs take young ones they meet outside (design 2026-12-19-stage3-patch5-crab-design.md,
+# section 5, author's call); a young crab eats none.
+[[prey]]
+species = "crab"
+stage = "Young"
+
+[body]
+c_adult = { value = 4.0e-3, unit = "mol C per head (structure)", source = "derived: 0.5 g wet (above), 33 % dry (whole Carcinus maenas, MEPS 667:99), 65 % of that organic (its energy content per dry and ash-free dry weight), the note 2.2; 45 % carbon of organic matter is an assumption: 48 mg C" }
+c_egg = { value = 2.5e-7, unit = "mol C per egg", source = "derived: Leptodius eggs of 0.36 mm (PeerJ 12:e16916, the note 2.7), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions): 3 ug C." }
+reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the trochus: no reserve share of a small crab was found" }
+resp_25 = { value = 0.029, unit = "mol O2 per mol C per day at 25 degrees C", source = "derived from Katsanevakis et al. 2007, Mar. Biol. 151:343 (Pachygrapsus marmoratus, a grapsid; abstract only; body mass taken to be in g), the note 2.3: 10 umol O2 per g wet per h at 26 C for 0.5 g, 120 umol a day against 4.0e-3 mol C, over q10 for one degree" }
+q10 = { value = 1.48, unit = "-", source = "derived from the same model's activation energy of 0.298 eV, the note 2.3" }
+assim = { value = 0.7, unit = "share", source = "assumption: no xanthid value was found; Birgus latro digests 72 to 81 % of the carbon of artificial diets and plant eaters less (snippet, the note 2.3)" }
+clearance = { value = 1.0e-12, unit = "m3 water per head per s", source = "assumption: it takes next to nothing from the open water, as the trochus (the value only has to be above 0)" }
+graze_rate = { value = 6.9e-9, unit = "mol C per head per s at full eating", source = "assumption: 0.15 of the body's carbon a day, about five times its resting burning; no intake of a xanthid was found (a laboratory ration of 7 % of wet weight a day for Carcinus, snippet, the note 2.3)" }
+speed_swim = { value = 0.0, unit = "m per s", source = "a xanthid does not swim; one that lets go sinks" }
+speed_crawl = { value = 3.0e-3, unit = "m per s", source = "assumption: the mean over a foraging walk with its pauses; no speed of a small crab was found (an adult Carcinus runs 0.1 m per s on a treadmill, snippet, the note 2.4)" }
+tan_tol = { value = 1.8, unit = "mol total ammonia N per m3 at full stress", source = "derived from Callinectes sapidus, 96-h LC50 1.87 mg NH3 per L when moulting (snippet, the note 2.8), 6 % of the total free at pH 8.2 and 25 C (assumption); no xanthid value was found" }
+no2_tol = { value = 1.8, unit = "mol nitrite N per m3 at full stress", source = "Scylla serrata zoea I, 96-h LC50 about 25 mg nitrite N per L (Aquac. Res. 38:1495, snippet, the note 2.8); no adult xanthid value was found" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, as the trochus" }
+o2_min = { value = 0.077, unit = "mol O2 per m3", source = "Vaquer-Sunyer and Duarte 2008, PNAS 105:15452, the note 2.8: crustaceans' mean lethal oxygen 2.45 mg per L" }
+temp_min = { value = 17.0, unit = "degrees C", source = "assumption: the coolest water in which larvae of Xantho poressa were reared (J. Exp. Mar. Biol. Ecol. 541:151567, abstract, the note 2.7)" }
+temp_max = { value = 37.0, unit = "degrees C", source = "the lowest critical maximum of the tropical crab Thalamita crenata, 37.1 C (snippet, the note 2.8)" }
+lifespan_days = { value = 730.0, unit = "days", source = "Xantho poressa lives 1 to 2 years (Vogt 2019, Nauplius 27:e2019011, the note 2.7); 2 taken" }
+starve_days = { value = 30.0, unit = "days", source = "assumption: no starvation time of a xanthid was found" }
+anoxia_hours = { value = 6.0, unit = "h, mean time to death without oxygen", source = "assumption: half the trochus's, a crab cannot close itself in" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
+feed_share = { value = 0.03, unit = "share of the kind's living carbon per day", source = "author's call: about a day's resting burning" }
+brood_size = { value = 1300.0, unit = "young per adult head and brood", source = "derived: Leptodius carries a mean of 4,529 eggs at 18 mm (PeerJ 12:e16916, the note 2.7), by the cube of the width at 12 mm." }
+brood_reserve = { value = 0.12, unit = "share of structural carbon", source = "author's call: a brood is 0.08 of c_adult; the rest keeps a brooding female from starving at once." }
+brood_days = { value = 9.0, unit = "days", source = "Xantho poressa eggs hatch after about 9 days at 25 C (abstract, the note 2.7)." }
+jump_mm = { value = 0.0, unit = "mm", source = "a crab does not jump" }
+sink_speed = { value = 0.12, unit = "m per s", source = "derived: a body 8 mm thick, a tenth to a fifth denser than sea water (assumption), falling with a drag coefficient of 1 (assumption)" }
+shell_mol_per_c = { value = 0.14, unit = "mol CaCO3 per mol structural C", source = "assumption: all of a crab's ash (35 % of dry weight) taken as calcium carbonate against 45 % carbon in the rest, the note 2.2" }
+female_share = { value = 0.5, unit = "share of newborns that are female", source = "assumption" }
+broods_per_mating = { value = 2, unit = "broods", source = "assumption: one carried and one from stored sperm; Menippe stores sperm and spawns several times from one mating (snippet, the note 2.7)" }
+
+[forager]
+walks_glass = false
+sold = true
+stocking_l_per_head = { value = 100.0, unit = "litres of tank per real crab", source = "assumption: no keeper's number was found; well above a trochus's 30 L because it hunts and nips corals" }
+rock_chance = { value = 0.0, unit = "chance per new tank", source = "live rock always brings a pair (owner, 2026-12-20), which is not this chance (patch 5c)" }
+
+# What the crab's body can do, and the numbers its learning starts with. All are the author's
+# calls of 2026-12-24, taken before any outcome was seen; the [crab.seed] numbers are inherited
+# with mutation (design 2026-12-19-stage3-patch5-crab-design.md, section 4).
+[crab]
+option_max_s = { value = 600.0, unit = "s", source = "author's call: it chooses anew at least every ten minutes" }
+strike_reach_fine = { value = 4.0, unit = "fine cells of 3 mm", source = "author's call: its own width" }
+strike_per_s = { value = 0.05, unit = "hazard per s of catching prey in reach", source = "author's call: about 20 s of trying; no capture rate was found" }
+pool_take_per_day = { value = 2.0, unit = "hidden animals per day, species and pool well filled", source = "author's call: no rate was found" }
+crack_per_s = { value = 0.005, unit = "hazard per s of cracking a young snail in reach", source = "author's call: about 200 s of handling; no rate was found" }
+nip_c = { value = 3.4e-6, unit = "mol host C per bite of fully extended polyps", source = "author's call: a claw tip 1.5 mm across takes 1.5 mm square of tissue at the stony corals' 1.5 mol C per m2" }
+bite_delay_s = { value = [10.0, 30.0], unit = "s from the touch to the bite, least and most", source = "framework design 2026-12-07, section 8 (owner: touch first, bite a moment later; the span is the author's call)" }
+active_resp_mult = { value = 2.0, unit = "times its resting breathing while out of its shelter", source = "assumption: active crabs breathe a few times faster than resting ones; no xanthid value was found" }
+moult_days_adult = { value = 60.0, unit = "days between moults at 12 mm; in proportion to the width", source = "assumption: no moult interval of an adult small xanthid was found (the note 2.7)" }
+moult_growth = { value = 1.64, unit = "times the structural carbon a moult", source = "Menippe mercenaria juveniles widen by 18 % a moult (TW93, snippet, the note 2.7), cubed" }
+soft_days = { value = 1.5, unit = "days", source = "assumption: 1 to 2 days until a small crab's shell is hard" }
+moult_organic = { value = 0.05, unit = "share of the structural carbon", source = "assumption: the organic part of the shed shell" }
+moult_reclaim = { value = 0.5, unit = "share of the shell's carbonate", source = "assumption: crabs eat part of their moult" }
+mate_scent_fine = { value = 100.0, unit = "fine cells of 3 mm", source = "author's call: 30 cm; at the usual scent reach of 12 mm a tank's one pair would almost never meet" }
+
+[crab.seed]
+lr_policy = { value = 0.01, unit = "-", source = "author's call: crabs change after a few to some tens of trials (the note 2.6); no rate was found" }
+lr_value = { value = 0.05, unit = "-", source = "author's call: the estimate moves faster than the behaviour" }
+discount_per_day = { value = 0.37, unit = "weight of a reward one day away", source = "author's call: a horizon of a day" }
+trace_decay = { value = 0.9, unit = "per choice", source = "author's call: credit reaches back some ten choices" }
+temperature = { value = 1.0, unit = "-", source = "author's call: it follows its preferences as they were fitted" }
+w_harm = { value = 5.0, unit = "days of upkeep per unit of harm", source = "author's call" }
+w_stress = { value = 1.0, unit = "days of upkeep per day at full stress", source = "author's call" }
+w_mate = { value = 2.0, unit = "days of upkeep per mating", source = "author's call" }
+
+# Its larvae: a prezoea, four zoeae that feed, and a megalopa that settles.
+[larva]
+days = { value = 15.0, unit = "days until it can settle", source = "Xantho poressa reaches the megalopa in about 15 days at 25 C (NO21, abstract, the note 2.7)" }
+days_max = { value = 30.0, unit = "days", source = "assumption: twice that" }
+settle_per_day = { value = 0.5, unit = "hazard per day once able", source = "author's call" }
+mort_per_day = { value = 0.1, unit = "hazard per day adrift", source = "assumption: zoeal mortality of Eurytium limosum was negligible in culture (KU81, snippet, the note 2.7); a tank is rougher" }
+resp_mult = { value = 11.0, unit = "times the adult's breathing per carbon", source = "derived from the Pachygrapsus model's mass exponent of 0.754 (the note 2.3): an egg's carbon against an adult's, 16,000 to the power 0.246" }
+
+[larva.feeding]
+clearance_m3_s = { value = 2.3e-10, unit = "m3 water per s of a larva of an egg's carbon; a larger one more by its carbon", source = "assumption: 20 mL a day; in proportion to carbon, as its breathing (author's call, 2026-12-24)" }
+ration_per_day = { value = 1.0, unit = "share of its own carbon per day, at most", source = "assumption" }
+settle_c = { value = 1.2e-6, unit = "mol C per larva able to settle", source = "assumption: about five times an egg" }
+
+[[stage]]
+name = "young"
+days = { value = 300.0, unit = "days", source = "Menippe mercenaria juveniles reach 16 mm in 298 days (snippet, the note 2.7)" }
+c_share = { value = 0.51, unit = "share of c_adult", source = "derived: Leptodius females mature at 9.6 mm (snippet, the note 2.7), by the cube of the width against 12 mm" }
+breeds = false
+
+[[stage]]
+name = "adult"
+days = { value = 430.0, unit = "days", source = "lifespan_days less the young stage" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+# What it picks from the ground. No shares of a xanthid's diet were found (the note 2.5); every
+# weight is the author's call.
+[[food]]
+food = { Strains = { ability = "Photo" } }
+weight = { value = 0.7, unit = "preference 0 to 1", source = "author's call: xanthids eat algae (Toxins 17:228) but prefer animals" }
+
+[[food]]
+food = { Strains = { ability = "Shell" } }
+weight = { value = 0.7, unit = "preference 0 to 1", source = "author's call, as the algae" }
+
+[[food]]
+food = "Particles"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call: detritus and remains" }
+
+[[food]]
+food = "KeeperFood"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call" }

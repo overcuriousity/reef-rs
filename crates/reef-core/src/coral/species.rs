@@ -61,6 +61,21 @@ pub struct SpeciesDef {
     /// get the program's sheet when the tank is read (`World::from_bytes`).
     #[serde(skip)]
     pub sheet: Sheet,
+    /// What the species smells of to an animal that can tell corals apart (the crab). In the
+    /// species file, but not saved with a tank: refilled by name when one is read
+    /// (`Corals::refresh_scents`).
+    #[serde(skip)]
+    pub scent: [f32; CORAL_SCENT_LEN],
+}
+
+/// The length of a coral species' scent.
+pub const CORAL_SCENT_LEN: usize = 3;
+
+/// The scent of the program's coral species `name`; none (zeros) for a name it does not know.
+pub fn built_in_scent(name: &str) -> [f32; CORAL_SCENT_LEN] {
+    static SCENTS: std::sync::OnceLock<Vec<(String, [f32; CORAL_SCENT_LEN])>> = std::sync::OnceLock::new();
+    let all = SCENTS.get_or_init(|| built_in().into_iter().map(|d| (d.name, d.scent)).collect());
+    all.iter().find(|(n, _)| n == name).map_or([0.0; CORAL_SCENT_LEN], |(_, s)| *s)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -293,7 +308,13 @@ impl SpeciesDef {
                 }
             }
         }
-        let def = toml::Value::Table(table).try_into::<SpeciesDef>().map_err(|e| e.to_string())?;
+        // (not a field serde reads: a tank's file does not hold it)
+        let scent = match table.remove("scent") {
+            Some(v) => strip_annotations(&v, "scent")?.try_into().map_err(|e: toml::de::Error| format!("scent: {e}"))?,
+            None => [0.0; CORAL_SCENT_LEN],
+        };
+        let mut def = toml::Value::Table(table).try_into::<SpeciesDef>().map_err(|e| e.to_string())?;
+        def.scent = scent;
         def.validate().map_err(|e| format!("{}: {e}", def.name))?;
         Ok(def)
     }
@@ -305,6 +326,9 @@ impl SpeciesDef {
         if self.name.is_empty() || !self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         {
             return Err("the name must be lower-case letters, digits and underscores".into());
+        }
+        if !self.scent.iter().all(|v| v.is_finite()) {
+            return Err("scent holds a value that is no number".into());
         }
         if self.forms.is_empty() {
             return Err("a species needs at least one colour form".into());
@@ -590,6 +614,25 @@ mod tests {
     use super::*;
 
     const POCILLOPORA: &str = include_str!("../../species/pocillopora_damicornis/species.toml");
+
+    #[test]
+    fn every_coral_species_has_a_scent_of_its_own() {
+        let all = built_in();
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.scent.iter().any(|v| *v != 0.0) && a.scent.iter().all(|v| v.abs() <= 1.0), "{}", a.name);
+            assert!(all[..i].iter().all(|b| b.scent != a.scent), "{}", a.name);
+        }
+    }
+
+    #[test]
+    fn the_scents_are_refilled_after_load() {
+        let mut w = crate::testutil::small_world(7);
+        w.corals.species = built_in();
+        w.corals.species[1].name = "unknown_coral".into();
+        let back = crate::world::World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.corals.species[0].scent, built_in()[0].scent);
+        assert_eq!(back.corals.species[1].scent, [0.0; CORAL_SCENT_LEN]);
+    }
 
     #[test]
     fn the_built_in_species_load_and_validate() {

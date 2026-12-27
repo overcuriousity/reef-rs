@@ -3344,3 +3344,97 @@ orientation (`anemone::depth_m`), so `depth_min_m` is a lower bound that does no
 ## 2026-12-19: only adult Aiptasia tear (stage 3, patch 4)
 
 - The owner decided that only adult polyps tear pieces off their foot; pieces and young polyps never tear, because Bedgood et al. 2020's 1.63 lacerates a week were measured on adults, and so that pieces do not split into ever smaller pieces. No number changes.
+
+## 2026-12-24: the crab (stage 3, patch 5a)
+
+New species file `crates/reef-core/animals/crab/species.toml` (*Chlorodiella nigra*, design
+`2026-12-19-stage3-patch5-crab-design.md`, sources `docs/tasks/2026-12-19-crab-sources.md`),
+frozen before any simulation with a crab was run.
+
+- **From sources (some only an abstract or a search snippet; the note says which):** `resp_25`
+  and `q10` (*Pachygrapsus*), `o2_min`, `tan_tol`, `no2_tol`, `temp_max`, `lifespan_days`, both
+  stages, `brood_size`, `brood_days`, the wet, dry and ash shares behind `c_adult`.
+- **Assumptions:** the 45 % carbon of organic matter, `reserve_max`, `assim`, `clearance`,
+  `graze_rate`, `speed_crawl`, `stress_floor`, `temp_min`, `starve_days`, `anoxia_hours`,
+  `harm_per_day`, `heal_per_day`, `shell_mol_per_c`, `female_share`, `stocking_l_per_head`,
+  `active_resp_mult`.
+- **Author's calls:** the 12 mm width, the four prey species (trochus only while young), the food
+  weights, `feed_share`, `brood_reserve`, `option_max_s` 600 s, `strike_reach_fine` 4,
+  `strike_per_s` 0.05, `pool_take_per_day` 2, `crack_per_s` 0.005, `nip_c` 3.4e-6 mol C,
+  `bite_delay_s` 10 to 30 s (span of the framework design), and the learning numbers of
+  `[crab.seed]`: `lr_policy` 0.01, `lr_value` 0.05, `discount_per_day` 0.37, `trace_decay` 0.9,
+  `temperature` 1, `w_harm` 5, `w_stress` 1, `w_mate` 2.
+- **New `scent`** (three numbers) in each coral species' file, author's calls: only the crab
+  reads it, to tell corals apart. No coral's behaviour changes.
+- **The written behaviour the first network is fitted to** (`crab::seed_rule`), author's calls:
+  day above 0.05 of the light sense (about 5 µmol photons per m² per s), starving at a fifth of the reserve, home in
+  the hour before the lamp (8 h), hunting above 0.3 of the prey sense, nipping only after half a
+  day without a meal and below 0.4 of the reserve, food worth grazing above 0.2. The fit leaves
+  5 % of the chances to the other choices, so that a crab can find out what pays.
+- **The crab's hunger clock** (`crab::unfed_s`): the time since its last meal runs up to a day and
+  runs back by as long as its body lives on what it took in. Before, any nibble set it to zero.
+  Changed before any run that judges the crab; other animals keep theirs.
+
+## 2026-12-24: the crab's life cycle (stage 3, patch 5b)
+
+Entered before any simulation that uses it. In `animals/crab/species.toml`:
+
+- **Moults** (`[crab]`): `moult_days_adult` 60 days at 12 mm, in proportion to the width
+  (assumption); `moult_growth` 1.64 times the carbon a moult (*Menippe* juveniles, 18 % in width,
+  a snippet, cubed); `soft_days` 1.5, `moult_organic` 0.05, `moult_reclaim` 0.5 (assumptions).
+- **Mating**: `mate_scent_fine` 100 fine cells, 30 cm (author's call: the usual scent reach of
+  12 mm would let a tank's one pair almost never meet); `broods_per_mating` 2 in `[body]`
+  (assumption: one carried, one stored).
+- **Larvae** (new `[larva]`): able to settle after 15 days (*Xantho poressa*), dead after 30
+  (assumption), settling 0.5 a day (author's call), deaths 0.1 a day (assumption), breathing 11
+  times an adult's per carbon (derived from the exponent 0.754 of the breathing model already in
+  the file); they feed: clearance 2.3e-10 m³ per s, at most 1.0 of their carbon a day, able to
+  settle from 1.2e-6 mol C (assumptions). The trochus's larvae keep their numbers.
+- **Sexes**: `female_share` 0.5 is now read; until now every crab was female.
+- **Tastes**: the weights of `[[food]]` are now each crab's own, inherited with mutation as its
+  learning numbers are; the first crabs have the file's.
+- **Crabs among crabs**: young crabs are prey of grown ones (`[[prey]]`, caught at `crack_per_s`);
+  the crab with more structural carbon wins a shelter, its holder at a tie (design, section 5).
+- **A small crab does small things** (author's call, no new number): `strike_reach_fine` is a
+  12 mm crab's own width and shrinks with the width, `nip_c` with the claw's area, the take from
+  the pools with the body as any animal's intake; no crab takes an animal heavier than itself.
+  Grown crabs are as before.
+
+## 2026-12-24: the crab arrives (stage 3, patch 5c)
+
+- **Live rock always brings one female and one male crab** (owner, 2026-12-20): adults at
+  `c_adult`, half the greatest reserve, start of the adult stage, a drawn time of the moult cycle
+  (author's calls). Their bodies are paid from the pores' dead material, at most half of it; the
+  rest, and the shells, are booked as imported.
+- **Young crabs hide more** (author's call, frozen with plan 5c): in the written behaviour a crab that
+  is not grown and has more than `SEED_YOUNG_FED` = 0.4 of its fullest reserve stays in its shelter by
+  night too. The first network (`stock.bin`, `samples.bin`) is fitted again with every fourth crab
+  watched young; a young crab's night counts as a hard case. The gate stays at 90 and 80 %.
+- **Larvae clear more water as they grow** (author's call, frozen with plan 5c before the food was
+  known): a zoea clears `clearance_m3_s × c_each / c_egg`, the old value at an egg's carbon. The rule
+  was to change it if the mean food F of days 11 to 20 of a tank kept as in patch 4's check was below
+  2.75e-2 mol C per m³; F was 1.83e-2 (`docs/gates-stage3.md`). F is above the 6.7e-3 at which larvae
+  are expected to settle within 30 days with the change. Nothing else is tuned.
+- **The crab in the corals' hatchery** (author's call): one grown male in the shelter nearest the frag,
+  put back before every step to half its fullest reserve and to no harm.
+- **`APPETITE_FROM` 0.8 of the fullest reserve** (author's call, plan 5d, 2026-12-24): above it all
+  a crab eats (strikes, pools at its shelter, bites, grazing) falls evenly, to nothing when full.
+  Before, a full crab went on catching and gave off what it could not hold (`docs/gates-stage3.md`).
+  No satiation curve of a xanthid was looked for.
+- **A crab above `APPETITE_FROM` strikes only at prey it has room for** (author's call, plan 5d, 2026-12-24,
+  before any run of tank days): `assim` × the prey's carbon must fit into what its reserve lacks. The
+  falling appetite alone did not do: a hunt goes on for up to ten minutes, so a nearly full crab
+  still caught, and gave off half of it (`docs/gates-stage3.md`). No new number.
+
+## 2026-12-27: crabs find their way (stage 3, patch 5)
+
+Entered before the third 30-day check. A fault put right, no number of the species changed.
+
+- **A crab goes to its shelter, and a male to a female, over the surfaces** (`animal/route.rs`),
+  not in a straight line. A crawler that heads straight cannot turn round the edge of a step of one
+  cell in sand or rock, so it stayed before it.
+- `SHELTER_WITHIN` (12 cm) and `HOME_FAR` (30 cm) keep their values. `HOME_FAR` is now the length of
+  the way, also to a new shelter; a shelter no way leads to is not chosen.
+- **`MATE_WAY` 200 fine cells** (author's call): the longest way a male goes to a female, twice as far
+  as he smells her.
+- A crab that has nothing to hold on to takes hold of the rock behind it, or sinks.

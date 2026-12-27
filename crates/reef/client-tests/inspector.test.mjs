@@ -470,3 +470,50 @@ test("a_polyp_shows_its_stage_tissue_and_extension_and_can_be_removed", async ()
   inspector.renderAnimal({ ...polyp, adrift: true });
   assert.match(root.querySelector('[data-i="body"]').textContent, /adrift/);
 });
+
+const CRAB = {
+  id: 21, species: "crab", latin: "Leptodius sp.", stage: "adult", layer: "face", on_surface: true,
+  c: 2e-3, reserve_c: 3e-4, reserve_share: 0.5, age_days: 90, since_meal_h: 1, brooding: false, resting: false,
+  harm: 0, represents: 1, sex: "female", rule: "Crab", blocked_steps: 0, dials: [{ name: "night_light", value: 0.05 }],
+  crab: {
+    doing: "hunt", hidden: false, soft_h: 0, next_moult_days: 12.4, reward_today: 0.31, reward_yesterday: 1.24,
+    eggs: 650, hatch_days: 3.2,
+    choices: [["shelter", 0.2, 0.3], ["graze", 0.412, 0.349], ["hunt", 0.2, 0.2], ["nip", 0.1, 0.1], ["explore", 0.05, 0.03],
+      ["mate", 0.038, 0.021]].map(([name, now, at_first]) => ({ name, now, at_first })),
+  },
+};
+
+function crabCard(get = () => new Promise(() => {})) {
+  const doc = new FakeDocument();
+  const root = build(doc, ["section", { hidden: "" },
+    ["button", { "data-i": "close" }], ["h2", { "data-i": "title" }], ["p", { "data-i": "note" }],
+    ["div", { "data-i": "body" }]]);
+  doc.body.append(root);
+  const inspector = new Inspector(root, { get }, () => null);
+  return { inspector, body: () => root.querySelector('[data-i="body"]').textContent,
+    note: () => root.querySelector('[data-i="note"]').textContent };
+}
+
+test("a_crabs_card_reads_plainly", () => {
+  const { inspector, body } = crabCard();
+  inspector.showAnimal(21);
+  inspector.renderAnimal(CRAB);
+  const text = body();
+  for (const said of [/doinghunting/, /shellhard/, /next moultin 12 days/, /carrying eggs650, hatching in 3\.20 days/,
+    /graze41 % \(at first 35 %\)/, /sexfemale/]) assert.match(text, said);
+  assert.doesNotMatch(text, /resting after spawning|night_light|rule|NaN|undefined/);
+  inspector.renderAnimal({ ...CRAB, sex: "male", crab: { ...CRAB.crab, doing: "shelter", hidden: true, soft_h: 20, next_moult_days: 0,
+    eggs: 0, hatch_days: null } });
+  assert.match(body(), /doinghidden in its shelter/);
+  assert.match(body(), /shellsoft, 20 h left/);
+  assert.match(body(), /next moultdue/);
+  assert.doesNotMatch(body(), /carrying eggs/, "a male carries none");
+});
+
+test("a_crab_that_died_is_gone", async () => {
+  const { inspector, note } = crabCard(() => Promise.reject(Object.assign(new Error("no animal 21"), { status: 404 })));
+  inspector.isLive = () => true;
+  inspector.showAnimal(21);
+  await settle();
+  assert.equal(note(), "animal 21: gone");
+});

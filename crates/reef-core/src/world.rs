@@ -494,11 +494,12 @@ impl World {
         w.seed_rock_trochus();
         let brings = w.corals.species.iter().find_map(|s| s.anemone.as_ref()).map_or(0.0, |an| an.rock_brings);
         w.seed_rock_polyps(brings as usize, false);
+        w.seed_rock_crabs();
         Ok(w)
     }
 
     /// A new tank as `create` makes it, but its live rock brings no forager
-    /// (`seed_rock_trochus`) and no polyp (`seed_rock_polyps`), and the dead material that would
+    /// (`seed_rock_trochus`, `seed_rock_crabs`) and no polyp (`seed_rock_polyps`), and the dead material that would
     /// have paid for a forager stays in the rock: for the corals' hatchery side worlds, which hold no animal until the corals'
     /// re-hatch with the cast.
     pub fn create_without_rock_foragers(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
@@ -509,7 +510,7 @@ impl World {
     }
 
     /// A new tank as `create` makes it, but its live rock brings no polyp
-    /// (`seed_rock_polyps`): the small worlds of the unit tests (`testutil::small_world` and the
+    /// (`seed_rock_polyps`) and no crab (`seed_rock_crabs`): the small worlds of the unit tests (`testutil::small_world` and the
     /// `reef` crate's), which look at one thing at a time, as their parameters bring no
     /// copepods (`testutil::no_copepods`). Not for a keeper's tank.
     pub fn create_without_rock_polyps(cfg: WorldConfig, params: Params, start_unix_s: i64) -> Result<World, ConfigError> {
@@ -1356,6 +1357,7 @@ impl World {
                 films: all.films.iter().map(|&(s, slot, c)| (s, slot, c * q)).collect(),
                 cells: all.cells.iter().map(|&(s, c)| (s, c * q)).collect(),
                 particles: all.particles.iter().map(|&(at, e)| (at, e.map(|v| v * q))).collect(),
+                gut_c: 0.0,
             };
             let qy = if eff > 0.0 { eff_y / eff } else { 0.0 };
             let (young, adult) = (part(qy), part(1.0 - qy));
@@ -1576,6 +1578,68 @@ impl World {
             self.animals.next_id += 1;
             self.animals.foragers.push(f);
         }
+    }
+
+    /// The pair of crabs live rock always brings (owner, 2026-12-20): of the first crab species, one
+    /// grown female and one grown male, each hidden in its own shelter (`crab::is_rock`) drawn by
+    /// the seed (`SALT_ROCK_CRABS`), with half its greatest reserve, at the start of its adult
+    /// stage and at a drawn time of its moult cycle. Their bodies are taken from the pores' dead
+    /// material at the biomass ratios, from each slot in proportion to what it can give, at most
+    /// half of it; the rest and their shells are booked as imported, so that every tank gets its
+    /// pair and its books close. Puts both, or neither where fewer than two shelters or places for
+    /// foragers (`animal.max_foragers`) are free; returns whether they came.
+    pub(crate) fn seed_rock_crabs(&mut self) -> bool {
+        use crate::animal::{Forager, crab, crab_life};
+        use crate::inventory::{BIOMASS_N_PER_C, BIOMASS_P_PER_C};
+        let Some(sp) = self.animals.defs.iter().position(|d| d.crab.is_some()) else { return false };
+        let def = self.animals.defs[sp].clone();
+        let Some(cd) = &def.crab else { return false };
+        let held: Vec<u32> = self.animals.foragers.iter().filter_map(crab_life::shelter_of).collect();
+        let (all, _, _) = self.pool_sites();
+        let mut sites: Vec<_> =
+            all.into_iter().filter(|s| crab::is_rock(self, s.slot) && !s.cells.is_empty() && !held.contains(&s.slot)).collect();
+        if sites.len() < 2 || self.animals.foragers.len() + 2 > self.params.animal.max_foragers {
+            return false;
+        }
+        let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_ROCK_CRABS, 0, 0);
+        let sigma = self.params.animal.scent_individual as f32;
+        let mut wanted = 0.0;
+        for female in [true, false] {
+            let site = sites.swap_remove((rng.next_u64() % sites.len() as u64) as usize);
+            let mut f = Forager::of(&def, sp as u16, self.animals.next_id);
+            self.animals.next_id += 1;
+            f.a.female = female;
+            (f.a.layer, f.a.on_face) = (site.layer, site.face);
+            (f.a.x, f.a.y) = (f32::from(site.cells[0].0) + 0.5, f32::from(site.cells[0].1) + 0.5);
+            f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
+            f.a.reserve = 0.5 * def.body.reserve_max * f.a.c;
+            f.a.age_s = def.stages.iter().rev().skip(1).map(|s| s.days).sum::<f64>() * 86_400.0;
+            f.a.signature = std::array::from_fn(|_| sigma * rng.gauss() as f32);
+            if let Some(c) = &mut f.crab {
+                (c.home, c.hidden) = (Some(site.slot), true);
+                c.moult_s = rng.unit() * crab_life::moult_due_s(&def, cd, c.size_c);
+            }
+            self.ledger.imported.add(crate::animal::shell_elements(f.shell_mol));
+            wanted += f.a.carbon();
+            self.animals.foragers.push(f);
+        }
+        let [pom, pn, pp] = [Field::PomC, Field::PomN, Field::PomP].map(|f| f as usize);
+        let can: Vec<f64> = (0..self.pore.f[pom].len())
+            .map(|s| {
+                let f = &self.pore.f;
+                f[pom][s].min(f[pn][s] / BIOMASS_N_PER_C).min(f[pp][s] / BIOMASS_P_PER_C).max(0.0)
+            })
+            .collect();
+        let dead: f64 = can.iter().sum();
+        let paid = wanted.min(0.5 * dead);
+        for (slot, here) in can.iter().enumerate().filter(|(_, here)| **here > 0.0) {
+            let take = paid * here / dead;
+            self.pore.f[pom][slot] -= take;
+            self.pore.f[pn][slot] -= take * BIOMASS_N_PER_C;
+            self.pore.f[pp][slot] -= take * BIOMASS_P_PER_C;
+        }
+        self.ledger.imported.add(crate::inventory::biomass_elements().scaled(wanted - paid));
+        true
     }
 
     /// Puts up to `count` adult Aiptasia polyps on lit live rock (design 2026-12-13, section 6):
@@ -2151,7 +2215,7 @@ impl World {
                     return Err(CommandError::Refused(why));
                 };
                 let f = self.animals.foragers.remove(k);
-                self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+                self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.carbon()));
                 self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
@@ -2186,9 +2250,12 @@ impl World {
             return Err(format!("there is no animal species {species:?}"));
         };
         let def = self.animals.defs[sp].clone();
-        let Some(_) = def.forager.as_ref().filter(|fd| fd.sold) else {
+        let Some(fd) = def.forager.as_ref().filter(|fd| fd.sold) else {
             return Err(format!("{species} is not sold in the shop"));
         };
+        if glass && !fd.walks_glass {
+            return Err(format!("a {species} cannot stand on the glass"));
+        }
         if glass && layer != Layer3::Front {
             return Err("only an animal in the front layer can be set on the glass".into());
         }
@@ -2363,6 +2430,7 @@ impl World {
         for sp in &mut world.corals.species {
             sp.sheet = crate::coral::sheet::built_in(&sp.name).unwrap_or_default();
         }
+        world.corals.refresh_scents();
         world.animals.defs = crate::animal::species::built_in_animals();
         let surface_par = world.params.equipment.surface_par;
         world.equip.gain_warm_channel(surface_par);
@@ -2879,7 +2947,8 @@ impl World {
             .iter()
             .filter_map(|f| {
                 let (r, t) = temp_for(f.a.species)?;
-                Some(r * t * f.a.carbon() * dt_d)
+                let mult = crate::animal::crab::resp_mult(self.animals.defs.get(f.a.species as usize)?, f);
+                Some(r * mult * t * f.a.carbon() * dt_d)
             })
             .sum();
         let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
@@ -3413,12 +3482,13 @@ impl World {
         self.shape_changed(layer, &cells);
     }
 
-    /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`):
+    /// One coral step of the open water's gametes and larvae (`animal::larvae::step_water`), the
+    /// feeding ones' meals first (`larvae_feed`):
     /// what eggs and larvae burnt is booked as the body's burning is, the dead become particles,
     /// and the settlers become young foragers (`place_settler`). Settled larvae that find no
     /// place, or meet a full tank (`animal.max_foragers`), go back adrift.
     fn water_turn(&mut self, pool_m3: f64, o2_share: f64) {
-        use crate::animal::larvae::{drop_empty, step_water_with_o2};
+        use crate::animal::larvae::{drop_empty, larvae_feed, step_water_with_o2};
         let dt_s = COR_EVERY as f64 * DT_S;
         // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
         if !self.animals.shells.is_empty() && pool_m3 > 0.0 {
@@ -3451,6 +3521,7 @@ impl World {
         if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
             return;
         }
+        larvae_feed(self, pool_m3, dt_s);
         let out = step_water_with_o2(&mut self.animals.water, &self.animals.defs, pool_m3, self.temp_c, dt_s, o2_share);
         let b = out.burnt_c;
         self.pool[Field::O2 as usize] -= b;
@@ -3481,8 +3552,9 @@ impl World {
     /// One young forager from `represents` settled larvae of cohort `i`, on a surface of the
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
     /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
-    /// by draw and the mother's signature with `animal.scent_individual` noise. Returns false, and changes
-    /// nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
+    /// by draw and the mother's signature with `animal.scent_individual` noise. A crab settles at
+    /// one of the rock's shelters (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
+    /// hard skin of its size without a shell yet. Returns false, and changes nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};
         use crate::animal::{Forager, Layer3};
@@ -3490,17 +3562,24 @@ impl World {
             return false;
         }
         let (fw, fh) = (self.grid.w * FINE, self.grid.h * FINE);
+        let is_crab = self.animals.water.cohorts[i].parents.is_some();
         let mut spot = None;
-        for _ in 0..64 {
+        if is_crab {
+            let sites = crate::animal::crab::shelters(self);
+            let k = (rng.unit() * sites.len() as f64) as usize;
+            spot = sites.get(k).map(|&(layer, face, x, y)| (layer, face, x as usize, y as usize));
+        }
+        let draws = if is_crab { 0 } else { 64 };
+        for _ in 0..draws {
             let layer = if rng.unit() < 0.5 { Layer3::Rock } else { Layer3::Front };
             let fx = ((rng.unit() * fw as f64) as usize).min(fw - 1);
             let fy = ((rng.unit() * fh as f64) as usize).min(fh - 1);
             if matches!(where_is(self, layer, fx, fy), Spot::Surface { .. }) {
-                spot = Some((layer, fx, fy));
+                spot = Some((layer, false, fx, fy));
                 break;
             }
         }
-        let Some((layer, fx, fy)) = spot else { return false };
+        let Some((layer, face, fx, fy)) = spot else { return false };
         let c = &self.animals.water.cohorts[i];
         let def = self.animals.defs[c.species as usize].clone();
         let represents = f64::from(def.represents);
@@ -3513,10 +3592,16 @@ impl World {
         f.a.c = represents * c.c_each;
         f.a.reserve = 0.0;
         f.shell_mol = 0.0;
-        (f.a.layer, f.a.x, f.a.y) = (layer, fx as f32 + 0.5, fy as f32 + 0.5);
+        (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, face, fx as f32 + 0.5, fy as f32 + 0.5);
         f.a.heading = (rng.unit() * std::f64::consts::TAU) as f32;
         f.a.signature = std::array::from_fn(|k| c.signature[k] + noise * rng.gauss() as f32);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
+        if let (Some(p), Some(crab)) = (&c.parents, &mut f.crab) {
+            const SALT_GENES: u64 = 0xC4AB_0005;
+            let mut draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_GENES, self.step, id);
+            let genome = crate::animal::crab_net::crossover(&p.0, &p.1, &mut draw, self.params.animal.mutation_sigma as f32);
+            **crab = crate::animal::crab::CrabState::new(genome, f.a.c);
+        }
         let settled_sp = c.species;
         self.animals.water.cohorts[i].settled -= represents;
         self.animals.water.today.settled += represents;
@@ -3675,8 +3760,10 @@ impl World {
     }
 
     /// The foragers' turn of a step, after the swarm's. Every step each forager senses only its
-    /// rule's fields, decides by its statically dispatched species rule and moves (`move_forager`),
-    /// side by side; one that reaches the overflow leaves the tank, booked as exported. On the body
+    /// rule's fields, decides by its statically dispatched species rule, a crab by its network
+    /// (`crab_decide`), and moves (`move_forager`),
+    /// side by side; one that reaches the overflow leaves the tank, booked as exported. Then the
+    /// crabs strike (`crabs_hunt`) and bite corals (`crabs_nip`). On the body
     /// steps, in forager order, each eats (on the glass the film of its tile, `graze_slot`; elsewhere
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
@@ -3690,12 +3777,14 @@ impl World {
         if self.animals.foragers.is_empty() {
             return;
         }
-        let mut foragers = std::mem::take(&mut self.animals.foragers);
+        // (moved on a copy: a crab looks for the others where they were)
+        let mut foragers = self.animals.foragers.clone();
         let world = &*self;
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
             .par_iter_mut()
             .map(|f| {
                 let out = match world.animals.defs.get(f.a.species as usize) {
+                    Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
                         def.rule.expect("forager rule").decide(
                             &sense_forager(world, cache, def, f),
@@ -3716,11 +3805,14 @@ impl World {
                 (out, m)
             })
             .collect();
+        let held: Vec<(u64, u32)> =
+            self.animals.foragers.iter().filter_map(|f| Some((f.a.id, crate::animal::crab_life::shelter_of(f)?))).collect();
+        self.animals.foragers.clear();
         let mut outs = Vec::with_capacity(foragers.len());
         let mut kept = Vec::with_capacity(foragers.len());
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
-                self.ledger.exported.add(biomass_elements().scaled(f.a.carbon()));
+                self.ledger.exported.add(biomass_elements().scaled(f.carbon()));
                 if f.shell_mol > 0.0 {
                     self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 }
@@ -3732,6 +3824,10 @@ impl World {
                 outs.push(out);
             }
         }
+        crate::animal::crab_life::crabs_contest(&mut kept, &held);
+        crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
+        crate::animal::crab::crabs_nip(self, &mut kept);
+        crate::animal::crab_life::crabs_mate(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3743,6 +3839,39 @@ impl World {
             kept = alive;
         }
         self.animals.foragers = kept;
+    }
+
+    /// The empty shell of the dead forager `f` sinks from its place to the first surface below.
+    pub(crate) fn leave_shell(&mut self, f: &crate::animal::Forager) {
+        self.leave_shell_of(f, f.shell_mol);
+    }
+
+    /// An empty shell of `shell_mol` sinks from the place of the forager `f` to the first
+    /// surface below: its own when it died, what is left of the old one after a crab's moult.
+    pub(crate) fn leave_shell_of(&mut self, f: &crate::animal::Forager, shell_mol: f64) {
+        use crate::animal::senses::{Spot, where_is};
+        if shell_mol <= 0.0 {
+            return;
+        }
+        let mut sy = f.a.y as f64;
+        let max_y = (self.grid.h * FINE).saturating_sub(1) as f64;
+        while sy + 1.0 <= max_y {
+            match where_is(self, f.a.layer, f.a.x as usize, (sy + 1.0) as usize) {
+                Spot::Water => sy += 1.0,
+                Spot::Surface { .. } => {
+                    sy += 1.0;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        self.animals.shells.push(crate::animal::EmptyShell {
+            species: f.a.species,
+            layer: f.a.layer,
+            x: f.a.x,
+            y: sy as f32,
+            shell_mol,
+        });
     }
 
     /// One body step of forager `f` (`foragers_turn`) by its eating output `eat` and its
@@ -3761,25 +3890,39 @@ impl World {
         o2_share: f64,
         dt_s: f64,
     ) -> bool {
-        use crate::animal::body::{AnimalEnv, Intake, body_step, graze_slot_scaled, intake, intake_scale};
+        use crate::animal::body::{AnimalEnv, Intake, body_step_with, graze_slot_scaled, intake, intake_scale, o2_stress, tan_stress};
         use crate::animal::senses::{fine_cell, glass_slot, water_conc};
         const SALT_FORAGER_BODY: u64 = 0xA41B_0003;
         let Some(def) = self.animals.defs.get(f.a.species as usize) else { return true };
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
-        let ate = if f.a.on_glass {
+        let taste = crate::animal::crab::with_own_taste(def, f);
+        let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
+        let mut ate = if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
-                Some(slot) => graze_slot_scaled(self, cache, def, slot, eat, dt_s, scale),
+                Some(slot) => graze_slot_scaled(self, cache, &taste, slot, eat, dt_s, scale),
                 None => Intake::default(),
             }
         } else {
-            intake(self, cache, def, &f.a, eat, dt_s)
+            intake(self, cache, &taste, &f.a, eat, dt_s)
         };
         // on the glass or the rock's face it breathes the front layer's water
         let layer = if f.a.on_glass || f.a.on_face { crate::animal::Layer3::Front } else { f.a.layer };
         let env = AnimalEnv { temp_c: self.temp_c, conc: water_conc(self, cache, layer, fx / FINE, fy / FINE), slot: None };
         let draw = crate::rng::Rng::new(self.cfg.seed ^ SALT_FORAGER_BODY, self.step, f.a.id).unit();
-        let r = body_step(def, &f.a, &ate, &env, o2_share, draw, dt_s);
+        // a crab digests what it caught, and breathes more while it is out
+        ate.gut_c = f.crab.as_mut().map_or(0.0, |c| std::mem::take(&mut c.gut_c));
+        let mut body = def.body.clone();
+        body.resp_25 *= crate::animal::crab::resp_mult(def, f);
+        let most_c = crate::animal::crab_life::growth_limit(def, f);
+        let r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, most_c, draw, dt_s);
+        if let Some(c) = f.crab.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            let gained = r.d_c + r.d_reserve;
+            let reward = crate::animal::crab::crab_reward(def, &c.genome.learn, gained, r.d_harm, stress as f32, dt_s);
+            c.mind.reward += reward;
+            c.reward_today += f64::from(reward);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -3787,66 +3930,33 @@ impl World {
             let sd = self.animals.species_today_mut(f.a.species);
             sd.eaten_c += r.ate_c;
             sd.burnt_c += r.d_h2o;
+            sd.over_c += r.over_c;
         }
         if r.died {
             self.animals.today.died += real;
             self.animals.species_today_mut(f.a.species).died += real;
-            if f.shell_mol > 0.0 {
-                let mut sy = f.a.y as f64;
-                let max_y = (self.grid.h * FINE).saturating_sub(1) as f64;
-                while sy + 1.0 <= max_y {
-                    match crate::animal::senses::where_is(self, f.a.layer, f.a.x as usize, (sy + 1.0) as usize) {
-                        crate::animal::senses::Spot::Water => sy += 1.0,
-                        crate::animal::senses::Spot::Surface { .. } => {
-                            sy += 1.0;
-                            break;
-                        }
-                        _ => break,
-                    }
-                }
-                self.animals.shells.push(crate::animal::EmptyShell {
-                    species: f.a.species,
-                    layer: f.a.layer,
-                    x: f.a.x,
-                    y: sy as f32,
-                    shell_mol: f.shell_mol,
-                });
-            }
+            self.leave_shell(f);
+            // a brooding crab's eggs die with her
+            let eggs = f.crab.as_mut().and_then(|c| c.brood.take()).map_or(0.0, |b| b.carbon());
+            self.pool[Field::PomC as usize] += eggs;
+            self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
+            self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
             return false;
         }
         f.a.c += r.d_c;
         f.a.reserve = (f.a.reserve + r.d_reserve).max(0.0);
         f.a.harm = (f.a.harm + r.d_harm).clamp(0.0, 1.0);
         let shell_per_c = self.animals.defs[f.a.species as usize].body.shell_mol_per_c;
-        if r.grew_c > 0.0 && shell_per_c > 0.0 && cache.vol.pool_m3 > 0.0 {
-            let ph = &self.params.physics;
-            let pm3 = cache.vol.pool_m3;
-            let omega = crate::carbonate::solve(
-                self.pool[Field::Dic as usize] / pm3,
-                self.pool[Field::Alk as usize] / pm3,
-                self.pool[Field::Ca as usize] / pm3,
-                self.temp_c,
-                ph.salinity,
-                ph.rho_sw,
-            )
-            .omega_arag;
-            if omega > 1.0 {
-                let want = r.grew_c * shell_per_c;
-                let avail = self.pool[Field::Ca as usize]
-                    .max(0.0)
-                    .min(self.pool[Field::Dic as usize].max(0.0))
-                    .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
-                let d_shell = want.min(0.25 * avail).max(0.0);
-                if d_shell > 0.0 {
-                    self.pool[Field::Ca as usize] -= d_shell;
-                    self.pool[Field::Dic as usize] -= d_shell;
-                    self.pool[Field::Alk as usize] -= 2.0 * d_shell;
-                    self.ledger.water_o -= d_shell;
-                    f.shell_mol += d_shell;
-                }
-            }
+        if f.crab.is_none() {
+            f.shell_mol += self.build_shell(cache.vol.pool_m3, r.grew_c * shell_per_c);
         }
-        if r.ate_c > 0.0 {
+        if f.crab.is_some() {
+            // a crab's shell grows only at its moults
+            self.crab_moult(f, cache.vol.pool_m3, dt_s);
+            self.crab_brood(f, dt_s);
+            let def = &self.animals.defs[f.a.species as usize];
+            f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
+        } else if r.ate_c > 0.0 {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];
@@ -3872,9 +3982,41 @@ impl World {
         true
     }
 
+    /// Takes the calcium, carbonate and alkalinity of up to `want` mol of shell out of an open
+    /// water of `pool_m3`, at most a quarter of what is there and none where aragonite would
+    /// dissolve; the shell built, mol.
+    pub(crate) fn build_shell(&mut self, pool_m3: f64, want: f64) -> f64 {
+        if want <= 0.0 || pool_m3 <= 0.0 {
+            return 0.0;
+        }
+        let ph = &self.params.physics;
+        let omega = crate::carbonate::solve(
+            self.pool[Field::Dic as usize] / pool_m3,
+            self.pool[Field::Alk as usize] / pool_m3,
+            self.pool[Field::Ca as usize] / pool_m3,
+            self.temp_c,
+            ph.salinity,
+            ph.rho_sw,
+        )
+        .omega_arag;
+        if omega.is_nan() || omega <= 1.0 {
+            return 0.0;
+        }
+        let avail = self.pool[Field::Ca as usize]
+            .max(0.0)
+            .min(self.pool[Field::Dic as usize].max(0.0))
+            .min(0.5 * self.pool[Field::Alk as usize].max(0.0));
+        let d_shell = want.min(0.25 * avail).max(0.0);
+        self.pool[Field::Ca as usize] -= d_shell;
+        self.pool[Field::Dic as usize] -= d_shell;
+        self.pool[Field::Alk as usize] -= 2.0 * d_shell;
+        self.ledger.water_o -= d_shell;
+        d_shell
+    }
+
     /// Books what an animal's body step moved: the open water, the pores, the strains and the
     /// water formed by burning.
-    fn book_animal_out(&mut self, r: &crate::animal::body::AnimalOut) {
+    pub(crate) fn book_animal_out(&mut self, r: &crate::animal::body::AnimalOut) {
         for f in 0..N_FIELDS {
             self.pool[f] += r.d_pool[f];
         }
@@ -4447,6 +4589,9 @@ impl World {
             self.corals.yesterday = std::mem::take(&mut self.corals.today);
             self.corals.yesterday_by_species = std::mem::take(&mut self.corals.today_by_species);
             self.animals.yesterday = std::mem::take(&mut self.animals.today);
+            for c in self.animals.foragers.iter_mut().filter_map(|f| f.crab.as_mut()) {
+                c.reward_yesterday = std::mem::take(&mut c.reward_today);
+            }
             self.animals.yesterday_by_species = std::mem::take(&mut self.animals.today_by_species);
             self.animals.water.yesterday = std::mem::take(&mut self.animals.water.today);
             return self.end_plume_day();
@@ -5429,6 +5574,7 @@ const SALT_POLYP_REGROW: u64 = 0xA43A_0004;
 const SALT_POLYP_REGROW_DIALS: u64 = 0xA43A_0005;
 /// The draws of where live rock puts its polyps (`World::seed_rock_polyps`).
 const SALT_ROCK_POLYP: u64 = 0xA43A_0006;
+const SALT_ROCK_CRABS: u64 = 0xA43A_0007;
 
 /// The slots a new tank's copepods are seeded into: the rock layer's rock outline slots, or
 /// where it has none its sand outline slots, or none.
@@ -6960,6 +7106,76 @@ mod tests {
         w
     }
 
+    /// The small tank of `seed` with the pair of crabs its rock brings.
+    fn with_a_pair(seed: u64) -> World {
+        let mut w = crate::testutil::small_world(seed);
+        w.animals.foragers.clear();
+        assert!(w.seed_rock_crabs());
+        w
+    }
+
+    #[test]
+    fn live_rock_brings_a_pair() {
+        for seed in 1..=5 {
+            let w = with_a_pair(seed);
+            let [a, b] = &w.animals.foragers[..] else { panic!("two crabs") };
+            assert_eq!((a.a.female, b.a.female), (true, false));
+            let (ca, cb) = (a.crab.as_ref().unwrap(), b.crab.as_ref().unwrap());
+            assert!(ca.hidden && cb.hidden && ca.home.is_some() && ca.home != cb.home, "seed {seed}");
+            assert!(ca.moult_s != cb.moult_s && a.a.id != b.a.id);
+            for f in [a, b] {
+                assert!(crate::animal::crab_life::is_adult(&w.animals.defs[5], &f.a));
+                assert!(f.crab.as_ref().unwrap().check(w.animals.defs[5].diet.foods.len()).is_ok());
+            }
+        }
+        // as `create` makes a tank, whose rock may also bring a trochus
+        let w = crate::testutil::small_world_with_copepods(3);
+        assert_eq!(w.animals.foragers.iter().filter(|f| f.crab.is_some()).count(), 2);
+        assert!(crate::testutil::small_world(3).animals.foragers.iter().all(|f| f.crab.is_none()));
+    }
+
+    #[test]
+    fn the_pair_is_paid_or_imported() {
+        for dead in [0.0, 1.0e-3, 10.0] {
+            let mut w = crate::testutil::small_world(3);
+            w.animals.foragers.clear();
+            let slots = w.pore.f[Field::PomC as usize].len();
+            for (f, ratio) in [
+                (Field::PomC, 1.0),
+                (Field::PomN, crate::inventory::BIOMASS_N_PER_C),
+                (Field::PomP, crate::inventory::BIOMASS_P_PER_C),
+            ] {
+                w.pore.f[f as usize].fill(dead * ratio / slots as f64);
+            }
+            let (before, imported) = (w.inventory(), w.ledger.imported.c);
+            assert!(w.seed_rock_crabs());
+            assert!(w.drift_since(before) < 1e-12, "{dead}: {}", w.drift_since(before));
+            let left: f64 = w.pore.f[Field::PomC as usize].iter().sum();
+            let crabs: f64 = w.animals.foragers.iter().map(|f| f.a.carbon()).sum();
+            let shells: f64 = w.animals.foragers.iter().map(|f| f.shell_mol).sum();
+            let (paid, bought) = (dead - left, w.ledger.imported.c - imported - shells);
+            assert!((paid + bought - crabs).abs() < 1e-12, "{dead}: {paid} {bought} {crabs}");
+            assert!(paid <= 0.5 * dead + 1e-12);
+            assert!((bought > 1e-9) == (dead < 1.0), "{dead}: {bought}");
+        }
+    }
+
+    #[test]
+    fn no_room_no_crabs() {
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        w.params.animal.max_foragers = 1;
+        let before = w.clone();
+        assert!(!w.seed_rock_crabs());
+        assert!(w.to_bytes() == before.to_bytes(), "nothing changed");
+    }
+
+    #[test]
+    fn the_same_seed_brings_the_same_pair() {
+        assert!(with_a_pair(3).animals == with_a_pair(3).animals);
+        assert!(with_a_pair(3).animals.foragers[0].crab != with_a_pair(4).animals.foragers[0].crab);
+    }
+
     /// The trochus's species index and its rock chance.
     fn trochus_chance() -> (usize, f64) {
         let defs = crate::animal::species::built_in_animals();
@@ -7929,7 +8145,10 @@ mod tests {
         use crate::animal::senses::{Spot, where_is};
         let seed = 6;
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
-        let w = World::create(cfg.clone(), crate::testutil::no_copepods(), 0).unwrap();
+        // (with no room for the rock's crabs, which are paid from its dead material)
+        let mut params = crate::testutil::no_copepods();
+        params.animal.max_foragers = 1;
+        let w = World::create(cfg.clone(), params.clone(), 0).unwrap();
         let an = anemone_numbers(&w);
         // the same tank before its live rock's polyps were put in (the unit tests' small world)
         let before = crate::testutil::small_world(seed);
@@ -7959,7 +8178,7 @@ mod tests {
         }
         assert!(w.ledger == before.ledger);
         w.check_shape().unwrap();
-        let again = World::create(cfg, crate::testutil::no_copepods(), 0).unwrap();
+        let again = World::create(cfg, params, 0).unwrap();
         assert_eq!(again.animals.polyps, w.animals.polyps, "same seed, same rock");
     }
 
@@ -8009,7 +8228,8 @@ mod tests {
         // the same dead material, and the animals on top of it (owner, 2026-12-13)
         assert!(with.pore.f == without.pore.f);
         let organic = |w: &World| w.pore.f[Field::PomC as usize].iter().sum::<f64>() + w.animals.elements().c;
-        let animals = with.animals.elements().c;
+        // (both hold the rock's crabs)
+        let animals = with.animals.elements().c - without.animals.elements().c;
         assert!(animals > 0.0);
         assert!((organic(&with) - organic(&without) - animals).abs() <= 1e-12 * organic(&with));
         // every copepod hides, as an adult, in a pool of a rock slot of the rock layer
@@ -8289,6 +8509,7 @@ mod tests {
             c_each: 1e-7,
             age_s: 3600.0,
             settled: 0.0,
+            parents: None,
         });
         let start = w.inventory();
         let before_n = w.animals.water.cohorts[0].larvae;
@@ -12820,6 +13041,33 @@ mod keeper_animals {
         }
         let females = w.animals.foragers.iter().filter(|f| f.a.female).count();
         assert!(females > 0 && females < 12, "{females} of 12 female");
+    }
+
+    #[test]
+    fn a_crab_is_bought_and_seeks_shelter() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        let start = w.inventory();
+        for _ in 0..40 {
+            w.apply(add("crab", Layer3::Rock, false, fx, fy)).unwrap();
+        }
+        assert!(w.drift_since(start) < 1e-12, "what was bought is imported");
+        let females = w.animals.foragers.iter().filter(|f| f.a.female).count();
+        assert!((1..40).contains(&females), "{females} of 40 female");
+        let c = w.animals.foragers[0].crab.as_ref().unwrap();
+        assert_eq!((c.opt, c.hidden, c.home), (crate::animal::crab_net::Opt::Shelter, false, None));
+        w.animals.foragers.truncate(1);
+        w.step();
+        assert!(w.animals.foragers[0].crab.as_ref().unwrap().home.is_some(), "it is on its way to one");
+    }
+
+    #[test]
+    fn no_crab_on_the_glass() {
+        let mut w = world();
+        let (fx, fy) = crate::animal::senses::tests::open_front_cell(&w);
+        let e = w.apply(add("crab", Layer3::Front, true, fx, fy)).unwrap_err();
+        assert!(e.to_string().contains("a crab cannot stand on the glass"), "{e}");
+        assert!(w.animals.foragers.is_empty());
     }
 
     #[test]

@@ -186,6 +186,10 @@ test("the_polyps_events_are_told_short", () => {
   assert.equal(eventText({ PolypDied: { id: 4, step: 10 } }), "aiptasia #4 died");
 });
 
+test("a_crabs_bite_is_told", () => {
+  assert.equal(eventText({ CoralNipped: { crab: 7, colony: 2, step: 10, lost_c: 1e-6 } }), "crab #7 nipped coral #2");
+});
+
 test("a_polyps_colony_is_named_as_its_aiptasia", () => {
   const polypOf = new Map([[21, 4]]);
   assert.equal(eventText({ CoralAttacked: { attacker: 21, victim: 2, step: 10 } }, polypOf), "aiptasia #4 attacked coral #2");
