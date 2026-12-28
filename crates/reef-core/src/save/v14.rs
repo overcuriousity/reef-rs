@@ -368,6 +368,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         let turbines = world.equip.pumps.iter().filter(|p| p.kind == crate::flow::PumpKind::Turbine).count();

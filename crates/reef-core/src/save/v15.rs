@@ -91,6 +91,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         (world, vec![NOTE.to_string()])

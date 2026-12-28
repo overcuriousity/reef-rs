@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{DT_S, FINE, HEIGHT_FINE, Layer, WorldConfig};
 use crate::fields::{Field, N_FIELDS, Volumes};
 use crate::flow::{Pump, default_pumps};
+use crate::food::Food;
 use crate::grid::Grid;
 use crate::inventory::{Ledger, biomass_elements, field_elements};
 use crate::light::{Lamp, Moonlight, N_BANDS, Schedule, TankClock, default_schedule, moon_lit};
@@ -455,17 +456,32 @@ const ORGANIC_DISSOLVED: [Field; 6] =
     [Field::DomLC, Field::DomLN, Field::DomLP, Field::DomRC, Field::DomRN, Field::DomRP];
 const PARTICULATE: [Field; 4] = [Field::PomC, Field::PomN, Field::PomP, Field::Opal];
 
-/// Drops dry food into the open water: four fifths as particles, one fifth dissolving.
-pub fn feed(grams: f64, pool: &mut [f64; N_FIELDS], ledger: &mut Ledger, p: &Params) {
+/// Drops dry food into the tank: one fifth dissolves in the open water, four fifths fall as morsels
+/// from the feeding ring (`crate::food`), by the draws of `seed` and `step`.
+#[allow(clippy::too_many_arguments)]
+pub fn feed(
+    grams: f64,
+    pool: &mut [f64; N_FIELDS],
+    food: &mut Food,
+    seed: u64,
+    step: u64,
+    ledger: &mut Ledger,
+    p: &Params,
+) {
     let e = &p.equipment;
+    let mut whole = [0.0; 3];
+    let mut k = 0;
     for (per_gram, particles, dissolved) in [
         (e.food_c, Field::PomC, Field::DomLC),
         (e.food_n, Field::PomN, Field::DomLN),
         (e.food_p, Field::PomP, Field::DomLP),
     ] {
-        import(pool, particles, 0.8 * grams * per_gram, ledger);
+        whole[k] = 0.8 * grams * per_gram;
+        ledger.imported.add(field_elements(particles).scaled(whole[k]));
         import(pool, dissolved, 0.2 * grams * per_gram, ledger);
+        k += 1;
     }
+    food.drop_in(grams, whole, seed, step);
 }
 
 /// Replaces `fraction` of the open water, and the microbes drifting in it, with `fresh` water.
@@ -497,6 +513,8 @@ pub fn run_devices(
     clock: &TankClock,
     equip: &Equipment,
     pool: &mut [f64; N_FIELDS],
+    food: &mut Food,
+    seed: u64,
     reg: &mut Registry,
     temp_c: &mut f64,
     volume_factor: &mut f64,
@@ -511,7 +529,7 @@ pub fn run_devices(
     for time in &equip.feeder.times_s {
         let since = (*time as f64 - now).rem_euclid(DAY_S);
         if since < DT_S && equip.feeder.grams > 0.0 {
-            feed(equip.feeder.grams, pool, ledger, p);
+            feed(equip.feeder.grams, pool, food, seed, step, ledger, p);
         }
     }
 
@@ -778,6 +796,7 @@ mod tests {
     struct Rig {
         equip: Equipment,
         pool: [f64; N_FIELDS],
+        food: Food,
         reg: Registry,
         temp_c: f64,
         level: f64,
@@ -796,6 +815,7 @@ mod tests {
         Rig {
             equip,
             pool,
+            food: Food::default(),
             reg,
             temp_c: 25.0,
             level: 1.0,
@@ -812,6 +832,8 @@ mod tests {
             &r.clock,
             &r.equip,
             &mut r.pool,
+            &mut r.food,
+            1,
             &mut r.reg,
             &mut r.temp_c,
             &mut r.level,
@@ -824,6 +846,7 @@ mod tests {
     /// Elements in the pool water plus the strains drifting in it.
     fn in_tank(r: &Rig) -> Elements {
         let mut e = amounts_elements(&r.pool);
+        e.add(r.food.elements());
         for s in &r.reg.strains {
             e.add(biomass_elements().scaled(s.pool_c));
             if s.pool_si > 0.0 {
@@ -928,12 +951,14 @@ mod tests {
     fn feeding_imports_exactly_what_it_adds() {
         let mut r = rig();
         let before = in_tank(&r);
-        feed(1.0, &mut r.pool, &mut r.ledger, &r.p);
+        feed(1.0, &mut r.pool, &mut r.food, 1, 0, &mut r.ledger, &r.p);
         let added = |f: Field| r.pool[f as usize] - initial_pool(&r.vol, &r.p)[f as usize];
-        assert!((added(Field::PomC) + added(Field::DomLC) - 0.0375).abs() < 1e-15);
-        assert!((added(Field::PomN) + added(Field::DomLN) - 0.0057).abs() < 1e-15);
-        assert!((added(Field::PomP) + added(Field::DomLP) - 0.00032).abs() < 1e-15);
-        assert!((added(Field::PomC) - 0.8 * 0.0375).abs() < 1e-15, "four fifths arrive as particles");
+        let whole = r.food.elements();
+        assert!((whole.c + added(Field::DomLC) - 0.0375).abs() < 1e-15);
+        assert!((whole.n + added(Field::DomLN) - 0.0057).abs() < 1e-15);
+        assert!((whole.p + added(Field::DomLP) - 0.00032).abs() < 1e-15);
+        assert!((whole.c - 0.8 * 0.0375).abs() < 1e-15, "four fifths fall as morsels");
+        assert_eq!(added(Field::PomC), 0.0);
         assert!((r.ledger.imported.c - 0.0375).abs() < 1e-15);
         books_close(before, &r);
     }

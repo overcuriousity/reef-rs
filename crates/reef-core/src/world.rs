@@ -157,9 +157,10 @@ pub struct World {
     /// out at the end of every tank day in which a living colony stands (`crate::plume`), and
     /// held for the next day; nothing before the first such day.
     pub plume: Plume,
-    /// What every colony exchanged with the water so far today, for the plumes. The last
-    /// saved field.
+    /// What every colony exchanged with the water so far today, for the plumes.
     pub(crate) plume_day: PlumeDay,
+    /// The feeding ring and the food in the water. The last saved field. Format 29.
+    pub food: crate::food::Food,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -575,7 +576,7 @@ impl World {
         let faces = FaceShares::compute(&grid, &cfg, params.light.scatter);
         let n = reg.strains.len();
         let corals = Corals::new(&cfg);
-        Ok(World {
+        let mut world = World {
             temp_c: params.equipment.temp_target,
             cfg,
             step: 0,
@@ -607,8 +608,11 @@ impl World {
             plumes: true,
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
+            food: Default::default(),
             cache: None,
-        })
+        };
+        world.food.ring = crate::food::ring_place(&world);
+        Ok(world)
     }
 
     /// The volume of rock in the rock layer, litres: its rock cells times their area times the
@@ -1912,6 +1916,7 @@ impl World {
         e.add(field_elements(Field::Opal).scaled(bio_si));
         e.add(self.corals.elements());
         e.add(self.animals.elements());
+        e.add(self.food.elements());
         e.add(self.ledger.exported);
         e.add(self.ledger.imported.scaled(-1.0));
         e.o += self.ledger.water_o;
@@ -1933,6 +1938,7 @@ impl World {
         gross.add(field_elements(Field::Opal).scaled(bio_si));
         gross.add(self.corals.elements());
         gross.add(self.animals.elements());
+        gross.add(self.food.elements());
         gross.add(self.ledger.exported);
         gross.add(self.ledger.imported);
         gross.o += self.ledger.water_o.abs();
@@ -1961,6 +1967,7 @@ impl World {
                 return Err(format!("pore water {} in slot {slot} is {v}", f.name()));
             }
         }
+        self.food.check()?;
         for s in &self.reg.strains {
             if bad(s.pool_c, false) {
                 return Err(format!("strain {} in open water is {}", s.id, s.pool_c));
@@ -2115,7 +2122,7 @@ impl World {
                 | Command::SetMoonlight { .. }
         );
         match cmd {
-            Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.ledger, &self.params),
+            Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.food, self.cfg.seed, self.step, &mut self.ledger, &self.params),
             Command::SetLampLevelCap { channel, cap } => self.equip.lamp_caps[channel] = cap,
             Command::SetLampStrength { surface_par } => self.equip.lamp.set_strength(surface_par),
             Command::SetSchedule(schedule) => self.equip.schedule = schedule,
@@ -5374,6 +5381,8 @@ impl World {
             &self.clock,
             &self.equip,
             &mut self.pool,
+            &mut self.food,
+            self.cfg.seed,
             &mut self.reg,
             &mut self.temp_c,
             &mut self.volume_factor,
@@ -5381,6 +5390,7 @@ impl World {
             &mut self.ledger,
             &self.params,
         );
+        self.food_turn();
         if !self.animals.water.cohorts.is_empty() {
             let share = self.drifting_share_taken();
             if share > 0.0 {
@@ -5723,6 +5733,7 @@ mod tests {
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
     /// Re-pinned on 2026-12-11 (format 24, stage 3 patch 3a): the grazers' stand-in death is removed everywhere (`microbe.graze_crowding` gone, 8 bytes less), so grazer strains in rock insides, deep sand and on the glass no longer die of their own crowding. The worms' parameter and pools did not move the pin: the animals' parameters are cut out, and the small world seeds no worms.
+    /// Re-pinned on 2026-12-28 (format 29): the meal at step 20 sinks from the feeding ring and crumbles over minutes (`food`), where it was mixed into the open water at once; the night's pin above, without a meal, is unchanged.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -5735,7 +5746,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_602, 3_590_333_851));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_602, 4_257_787_401));
     }
 
     #[test]
@@ -6134,8 +6145,8 @@ mod tests {
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
         tail.extend(postcard::to_allocvec(&w.animals).unwrap());
-        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day)).unwrap());
-        assert!(bytes.ends_with(&tail), "the corals, the animals and the plumes are the last saved fields");
+        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food)).unwrap());
+        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes and the food are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
         // the corals' and the plumes' parameters, then the water's (kept), then the animals'
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();

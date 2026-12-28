@@ -15,6 +15,7 @@ pub mod equipment;
 pub mod faces;
 pub mod fields;
 pub mod flow;
+pub mod food;
 pub mod glass;
 pub mod grid;
 pub mod hydro;

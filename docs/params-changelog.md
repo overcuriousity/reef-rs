@@ -3438,3 +3438,15 @@ Entered before the third 30-day check. A fault put right, no number of the speci
 - **`MATE_WAY` 200 fine cells** (author's call): the longest way a male goes to a female, twice as far
   as he smells her.
 - A crab that has nothing to hold on to takes hold of the rock behind it, or sinks.
+
+## 2026-12-28: food falls at a place (stage 4, part 1)
+
+Entered before any tank ran with it. No parameter of the file changed; these are constants of `food.rs`.
+
+- **A meal floats in a feeding ring, sinks and crumbles**: one morsel a milligram of dry food, 1 to 200
+  (design); afloat for an exponential time of mean 120 s, at most 600 s (assumption: food soaks first);
+  sinking at 1 cm/s (assumption, small soaked pellets); half crumbled in 600 s (design). One fifth of a meal
+  still dissolves at once.
+- **The ring** (author's call): 6 cm wide, over the calmest front surface water, 10 cm from both walls and a
+  fifth of the tank's length from the overflow. Without it the current carries loose food round a half
+  tank in about 20 s, and no place would be a feeding place.

@@ -79,12 +79,15 @@ Stage 4 keeps the two proofs of the master spec (section 13):
 ### 1. Food falls at a place
 
 - A meal, by the feeder or by hand, enters at the surface at the tank's **feeding spot**, one place
-  along the tank, set when the tank is made (default: where the current carries food past the rock
-  and not straight to the overflow; the builder measures it once).
+  along the tank, set when the tank is made. Measured (2026-12-28): the current carries loose food
+  round a half tank in about 20 seconds, so a bare spot would be no place to wait at. The spot is
+  therefore a floating **feeding ring** (author's call), over the calmest surface water of the front
+  layer and away from the overflow: morsels float in it for about two minutes, ten at most, then sink.
 - The fifth that dissolves goes into the open water as now. The rest falls as **morsels**: at most
   200 a meal, sharing its carbon, nitrogen and phosphorus. They drift with the current and sink.
 - A morsel crumbles into the open water's particles with a half-life of 10 minutes; one that comes
-  to rest gives what is left to the detritus there; one that reaches the overflow is exported.
+  to rest gives what is left to the detritus there; they stay in the
+  front layer, and the overflow, in the back one, does not take them (author's call).
   Corals and small animals therefore eat as now, a few minutes later.
 - The same in every tank, with or without a fish. The page draws morsels as falling food.
 
