@@ -29,8 +29,9 @@ fn learning_test() {
     let mut out = std::fs::File::create(std::env::var("OUT").expect("OUT")).expect("a file to write");
     let full = WorldConfig::reference(seed);
     let cfg = WorldConfig { length_cells: full.length_cells / 2, ..full };
-    let mut w = World::create(cfg, Params::default_params(), 0).expect("a tank");
-    w.animals.foragers.retain(|f| f.crab.is_none());
+    let mut w = World::create_without_rock_polyps(cfg, Params::default_params(), 0).expect("a tank");
+    w.animals.foragers.clear(); // a young snail the rock may bring
+    assert!(w.animals.polyps.is_empty());
     let (ring, half) = (f32::from(w.food.ring), w.grid.h as f32);
     let far = |c: gramma::Cell| (2.0 * f32::from(c.1) + 1.0 - ring).hypot(2.0 * f32::from(c.2) + 1.0);
     let holes = gramma::holes(&w).into_iter().filter(|h| (2.0 * f32::from(h.1.1) + 1.0 - ring).abs() >= HOLE_FINE);
@@ -80,7 +81,7 @@ fn learning_test() {
         let ring_place = |c: &gramma::FishState| c.memory.place_of(ring, 0.0);
         let line = json!({
             "seed": seed, "memory": remembers, "day": day, "wall_s": begun.elapsed().as_secs_f64(), "drift": w.drift_since(start),
-            "ring_fine": ring, "door": [door.1, door.2], "door_fine": far(door), "grams": grams, "tan": w.conc_pool()[Field::Tan as usize],
+            "home_kept": fish.and_then(|f| f.fish.as_ref()).map(|c| c.home == Some(slot)), "ring_fine": ring, "door": [door.1, door.2], "door_fine": far(door), "grams": grams, "tan": w.conc_pool()[Field::Tan as usize],
             "alive": fish.is_some(), "carbon": fish.map(carbon), "start_c": start_c, "reserve": fish.map(|f| f.a.reserve / f.a.c), "harm": fish.map(|f| f.a.harm),
             "before": before, "other": other, "spot_by_half_hour": spot.to_vec(), "hidden_by_half_hour": hidden.to_vec(), "doing_by_half_hour": doing.to_vec(),
             "expects_at_ring": fish.and_then(|f| f.fish.as_ref()).map(|c| (0..24).map(|h| c.memory.expects(ring_place(c), f64::from(h))).collect::<Vec<_>>()),

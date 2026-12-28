@@ -459,14 +459,16 @@ pub(crate) fn fish_turn(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forag
     if hurt || over || c.done || (dark && c.doing != Doing::Hide) || c.doing_s >= gd.option_max_s || c.doing_s == 0.0 {
         let days = c.doing_s / 86_400.0;
         crab_net::learn(&c.genome, &mut c.mind, &x, days, c.learning);
-        c.doing = if dark {
-            Doing::Hide
+        // (the option drawn is the one that is credited, the sixth too)
+        let opt = if dark {
+            Opt::ALL[Doing::Hide as usize]
         } else if c.written {
-            seed_rule(&x)
+            seed_rule(&x).opt()
         } else {
-            Doing::of(crab_net::choose(&c.genome, &c.mind, &x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, f.a.id).unit()))
+            crab_net::choose(&c.genome, &c.mind, &x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, f.a.id).unit())
         };
-        crab_net::note_choice(&c.genome, &mut c.mind, &x, c.doing.opt(), days);
+        c.doing = Doing::of(opt);
+        crab_net::note_choice(&c.genome, &mut c.mind, &x, opt, days);
         (c.doing_s, c.lack_s, c.done) = (0.0, 0.0, false);
         if c.home.is_none() {
             c.home = nearest_hole(w, cache, at, f.a.id);
@@ -510,7 +512,15 @@ fn swim(w: &World, def: &AnimalDef, f: &mut Forager, c: &mut FishState, at: Cell
     if let Some(to) = c.to.filter(|to| *to != at) {
         c.hidden = false;
         let mut left = def.body.speed_swim * speed_scale(f.a.c, def.body.c_adult) * dt_s / CELL_M;
-        for next in way(w, at, |k| k == to).unwrap_or_default() {
+        let found = way(w, at, |k| k == to);
+        if found.is_none() {
+            // no way leads there any more: it stays, and one shut out of its hole looks for another
+            c.to = None;
+            if c.doing == Doing::Hide {
+                (c.home, c.done) = (None, true);
+            }
+        }
+        for next in found.unwrap_or_default() {
             left -= f64::from(next.1.abs_diff(now.1)).hypot(f64::from(next.2.abs_diff(now.2)));
             if left < 0.0 {
                 break;
@@ -722,6 +732,27 @@ pub(crate) mod tests {
         let def = w.animals.defs[f.a.species as usize].clone();
         fish_turn(&w, &cache, &def, &mut f, DT_S);
         assert!(!f.fish.unwrap().hidden && f.a.x.is_finite());
+    }
+
+    #[test]
+    fn a_hole_no_way_leads_to_is_given_up() {
+        let mut w = with_fish(12);
+        steps(&mut w, 3);
+        let mut f = w.animals.foragers.last().unwrap().clone();
+        let mut c = f.fish.take().unwrap();
+        let rock = (0..w.grid.w * w.grid.h).map(|i| (i % w.grid.w, i / w.grid.w)).find(|&(x, y)| w.grid.kind(x, y) == crate::grid::CellKind::Rock).unwrap();
+        (c.doing, c.done, c.to) = (Doing::Hide, false, Some((Layer3::Rock, rock.0 as u16, rock.1 as u16)));
+        let (def, at) = (w.animals.defs[f.a.species as usize].clone(), cell_of(&w, &f));
+        swim(&w, &def, &mut f, &mut c, at, &Around::default(), DT_S);
+        assert!(c.home.is_none() && c.done && !c.hidden && cell_of(&w, &f) == at);
+    }
+
+    #[test]
+    fn a_crab_leaves_a_fish_its_hole() {
+        let mut w = with_fish(12);
+        let home = fish(&mut w).home.unwrap();
+        let crab = Forager::of(&w.animals.defs[5].clone(), 5, 77);
+        assert!(crate::animal::crab_life::held_against(&w, &crab.a).contains(&home));
     }
 
     #[test]
