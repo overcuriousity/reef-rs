@@ -51,3 +51,9 @@ Before the run a first start of it was stopped with no data written, to put righ
 sight (`params-changelog.md`). Everything is as in the first test, but for the tanks: **seeds 13, 14 and 15**, which no
 fish has been in. Reported beside it, not a condition: in how many of the 14 half hours before meals of days
 15 to 21 the fish was at the spot for most of the time.
+
+**A tank exchanged, written 2026-12-28 23:45 UTC, before the verdict on seeds 13 and 14 was computed (single days of
+theirs had been looked at to follow the run) and before any run of the new tank.** Seed 15 could not be
+started: the test puts the fish into a hole at least 25 cm to the side of the feeding ring, and that tank's farthest is 22.5 cm
+away. No step of it was simulated. The distance stays; the third tank is the next seed that has such a hole, **seed 16**
+(32.1 cm). Nothing else changes.
