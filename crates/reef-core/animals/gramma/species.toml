@@ -14,6 +14,16 @@ scent = { value = [-0.4, 0.6, 0.5, -0.3], unit = "-", source = "author's call (a
 rule = "Gramma"
 coral_prey = false
 
+# Small animals outside the rock, at every stage; the chance of a strike is `catch` below.
+[[prey]]
+species = "tisbe"
+
+[[prey]]
+species = "elasmopus"
+
+[[prey]]
+species = "capitella"
+
 [body]
 c_adult = { value = 5.9e-2, unit = "mol C per head (structure)", source = "derived: 6.3 g wet at 8 cm (FishBase's length-weight figures for Gramma loreto, read 2026-12-27), a quarter of it dry and 45 % of that carbon (assumptions)" }
 c_egg = { value = 1.0e-6, unit = "mol C per egg", source = "assumption; it does not breed here" }
@@ -44,7 +54,7 @@ jump_mm = { value = 0.0, unit = "mm", source = "a fish does not jump" }
 
 [forager]
 walks_glass = false
-sold = false # until the whole fish is built (part 3)
+sold = true
 stocking_l_per_head = { value = 100.0, unit = "litres of tank per real fish", source = "assumption: keepers name about 110 L for one" }
 rock_chance = { value = 0.0, unit = "chance per new tank", source = "a fish does not come with live rock" }
 
@@ -53,6 +63,10 @@ c_bought = { value = 1.4e-2, unit = "mol C (structure)", source = "derived: 1.5 
 option_max_s = { value = 600.0, unit = "s", source = "design: at most ten minutes at one choice" }
 sight_fine = { value = 167.0, unit = "fine cells of 3 mm", source = "design: it sees falling food from 50 cm (assumption)" }
 strike_reach_fine = { value = 20.0, unit = "fine cells of 3 mm", source = "design: 6 cm (mean strike distances of four plankton eaters 1.7 to 5.9 cm, 10.3389/fmars.2023.1327581)" }
+prey_sight_fine = { value = 67.0, unit = "fine cells of 3 mm", source = "assumption: 20 cm; a copepod is far smaller than a morsel" }
+catch = { value = [0.5, 0.5, 0.9], unit = "chance that a strike succeeds, in the order of [[prey]]", source = "assumption: clownfish larvae of 14 days catch 30 % of the adult copepods and 90 % of the nauplii they strike at (Sci. Rep. 6:33585); a grown fish does better, and a worm does not flee" }
+startled_s = { value = 180.0, unit = "s", source = "design: a few minutes; no measurement was found" }
+dart = { value = 5.0, unit = "times its cruising speed", source = "design: several times (assumption)" }
 bites_per_s = { value = 0.2, unit = "morsels per s in reach", source = "assumption: one in five seconds" }
 gut_share = { value = 0.02, unit = "share of its structural carbon", source = "design: half a day's need: 1.9 % of its body at the breathing above" }
 gut_hours = { value = 3.0, unit = "h, mean time in the gut", source = "assumption: small fish in warm water digest a meal within some hours" }

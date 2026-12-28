@@ -76,6 +76,16 @@ impl FoodMemory {
         weights(hour).iter().zip(&self.expected[place * HOURS..]).map(|(w, v)| w * f64::from(*v)).sum::<f64>() as f32
     }
 
+    /// The strongest expectation of each hour in each column of places along the tank, heights together.
+    pub fn map(&self) -> Vec<[f32; HOURS]> {
+        let mut map = vec![[0.0f32; HOURS]; self.columns()];
+        for (i, v) in self.expected.iter().enumerate() {
+            let cell = &mut map[i / HOURS % self.columns()][i % HOURS];
+            *cell = cell.max(*v);
+        }
+        map
+    }
+
     /// It looks at `place` for `dt_s` seconds at `hour` and sees `amount` of food, 0 to 1: what it
     /// expects there at this hour moves toward it, up or down.
     pub fn see(&mut self, place: usize, hour: f64, amount: f32, dt_s: f64) {

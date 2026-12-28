@@ -206,9 +206,11 @@ fn sold_animal_index(world: &World, name: &str) -> Option<usize> {
     world.animals.defs.iter().position(|d| d.name == name && d.forager.as_ref().is_some_and(|f| f.sold))
 }
 
-fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
+pub(crate) fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
     let f = def.forager.as_ref().filter(|f| f.sold)?;
-    Some((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32)
+    // (grammas are territorial: one a tank)
+    let most = if def.gramma.is_some() { 1 } else { u32::MAX };
+    Some(((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32).min(most))
 }
 
 fn species_list(world: &World) -> Value {
@@ -266,6 +268,9 @@ fn animal_feeds_on(def: &reef_core::animal::species::AnimalDef) -> Vec<&'static 
             Food::KeeperFood => push("added food"),
             Food::Species(_) => push("small animals"),
         }
+    }
+    if def.gramma.is_some() {
+        push("small animals");
     }
     if def.crab.is_some() {
         push("small animals");
@@ -349,6 +354,7 @@ fn animal_species(world: &World, idx: usize) -> Value {
         "current_heads": current_heads,
         "suggested_heads": suggested_heads,
         "walks_glass": f.walks_glass,
+        "swims": def.gramma.is_some(),
         "needs": {
             "temp_min_c": def.body.temp_min,
             "temp_max_c": def.body.temp_max,
@@ -789,6 +795,16 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         v["shell_mol"] = json!(f.shell_mol);
         if let (Some(cd), Some(c)) = (&def.crab, &f.crab) {
             v["crab"] = crab(world, def, cd, f, c);
+        }
+        if let (Some(gd), Some(c)) = (&def.gramma, &f.fish) {
+            v["fish"] = json!({
+                "doing": format!("{:?}", c.doing).to_lowercase(),
+                "hidden": c.hidden,
+                "startled": c.startled_s > 0.0,
+                "gut": c.gut[0] / (gd.gut_share * f.a.c),
+                "length_mm": reef_core::animal::gramma::length_mm(def, f.a.c),
+                "expects": c.memory.map(),
+            });
         }
     }
     Ok(v)
@@ -2630,6 +2646,23 @@ mod tests {
         assert_eq!((v["kind"].as_str(), v["walks_glass"].as_bool()), (Some("animal"), Some(false)));
         let eats: Vec<&str> = v["needs"]["feeds_on"].as_array().unwrap().iter().filter_map(|s| s.as_str()).collect();
         assert!(eats.contains(&"small animals") && eats.contains(&"coral polyps"), "{eats:?}");
+    }
+
+    #[test]
+    fn a_gramma_answers_what_it_does_and_expects() {
+        let mut w = crate::test_world::small(3, 0);
+        let card = answer(&w, &Question::Species { name: "gramma".into() }, false).unwrap();
+        assert_eq!((card["swims"].as_bool(), card["walks_glass"].as_bool()), (Some(true), Some(false)));
+        assert!(card["suggested"].as_u64().unwrap() <= 1, "one a tank");
+        let hole = reef_core::animal::gramma::holes(&w)[0].0;
+        let id = reef_core::animal::gramma::add(&mut w, hole).unwrap() as u32;
+        w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap().memory.see(0, 10.0, 1.0, 600.0);
+        let v = answer(&w, &Question::Animal { id }, false).unwrap()["fish"].clone();
+        assert_eq!((v["doing"].as_str(), v["hidden"].as_bool(), v["startled"].as_bool()), (Some("hide"), Some(true), Some(false)));
+        assert!((v["length_mm"].as_f64().unwrap() - 50.0).abs() < 1.0 && v["gut"].as_f64() == Some(0.0));
+        let map = v["expects"].as_array().unwrap();
+        assert!(map.iter().all(|c| c.as_array().unwrap().len() == 24));
+        assert!(map[0][10].as_f64().unwrap() > 0.1 && map[0][20].as_f64().unwrap() < 1e-3);
     }
 
     #[test]

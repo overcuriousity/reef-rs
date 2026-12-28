@@ -21,7 +21,8 @@ pub fn picture(world: &World) -> Vec<u8> {
 /// forager on the front glass, 4 an animal on the rock's front face), `stage: u8`, `flags: u8` (bit 0: on a surface; bits 1 to 4: the
 /// heading in 16 steps, `round(heading / 2π · 16) mod 16`), all little-endian, in the order of
 /// the tank's lists. Then the crabs: `u32 m`, and per crab, in forager order, `id: u32` and
-/// `state: u8` (`crab_state`).
+/// `state: u8` (`crab_state`). Then the fish the same way: `u32 k`, and per fish `id: u32`, `state: u8`
+/// (`fish_state`) and `length: u8`, mm.
 pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     let list = &animals.list;
     // over the cap: the lowest ids, kept in list order
@@ -48,6 +49,13 @@ pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
         out.extend_from_slice(&(id as u32).to_le_bytes());
         out.push(crab_state(crab));
     }
+    let fish: Vec<_> = animals.foragers.iter().filter_map(|f| Some((&f.a, f.fish.as_deref()?))).collect();
+    out.extend_from_slice(&(fish.len() as u32).to_le_bytes());
+    for (a, state) in fish {
+        let mm = animals.defs.get(usize::from(a.species)).map_or(0.0, |d| reef_core::animal::gramma::length_mm(d, a.c));
+        out.extend_from_slice(&(a.id as u32).to_le_bytes());
+        out.extend_from_slice(&[fish_state(state), mm.round().clamp(0.0, 255.0) as u8]);
+    }
     out
 }
 
@@ -57,8 +65,30 @@ fn crab_state(c: &reef_core::animal::crab::CrabState) -> u8 {
     c.opt as u8 | u8::from(c.hidden) << 3 | u8::from(c.soft_s > 0.0) << 4 | u8::from(c.brood.is_some()) << 5
 }
 
+/// What a fish does: bits 0 to 2 its choice (`gramma::Doing`'s order), bit 3 hidden in its hole, bit 4
+/// startled.
+fn fish_state(c: &reef_core::animal::gramma::FishState) -> u8 {
+    c.doing as u8 | u8::from(c.hidden) << 3 | u8::from(c.startled_s > 0.0) << 4
+}
+
+/// The food picture (tag 10): `ring: u16` (tenths of a fine cell from the left), `u32 n`, then per morsel,
+/// `x: u16`, `y: u16` (tenths of a fine cell), little-endian, the oldest first.
+pub fn food_picture(world: &World) -> Vec<u8> {
+    let mut out = Vec::with_capacity(6 + 4 * world.food.morsels.len());
+    out.extend_from_slice(&tenths(f32::from(world.food.ring)).to_le_bytes());
+    out.extend_from_slice(&(world.food.morsels.len() as u32).to_le_bytes());
+    for m in &world.food.morsels {
+        out.extend_from_slice(&tenths(m.x).to_le_bytes());
+        out.extend_from_slice(&tenths(m.y).to_le_bytes());
+    }
+    out
+}
+
+fn tenths(v: f32) -> u16 {
+    (v * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
+}
+
 fn put(out: &mut Vec<u8>, a: &Animal) {
-    let tenths = |v: f32| (v * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16;
     out.extend_from_slice(&(a.id as u32).to_le_bytes());
     out.extend_from_slice(&tenths(a.x).to_le_bytes());
     out.extend_from_slice(&tenths(a.y).to_le_bytes());
@@ -87,7 +117,9 @@ mod tests {
     fn read(bytes: &[u8]) -> Vec<(u32, u16, u16, u8, u8, u8, u8)> {
         let n = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
         let end = 4 + n * ANIMAL_BYTES;
-        assert_eq!(bytes.len(), end + 4 + 5 * u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap()) as usize);
+        let count = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let fish = end + 4 + 5 * count(end);
+        assert_eq!(bytes.len(), fish + 4 + 6 * count(fish));
         bytes[4..end]
             .chunks(ANIMAL_BYTES)
             .map(|b| {
@@ -129,14 +161,33 @@ mod tests {
     fn a_tank_without_animals_sends_a_count_of_none() {
         let mut w = tank();
         w.animals.list.clear();
-        assert_eq!(picture(&w), vec![0; 8], "no animal, no crab");
+        assert_eq!(picture(&w), vec![0; 12], "no animal, no crab, no fish");
     }
 
     #[test]
     fn a_picture_without_crabs_ends_with_a_count_of_none() {
         let mut w = tank();
         w.animals.foragers.push(forager(9_999, 10.0, 10.0));
-        assert_eq!(picture(&w)[4 + ANIMAL_BYTES * (w.animals.list.len() + 1)..], [0; 4]);
+        assert_eq!(picture(&w)[4 + ANIMAL_BYTES * (w.animals.list.len() + 1)..], [0; 8]);
+    }
+
+    #[test]
+    fn the_picture_tells_what_a_fish_does_and_the_food_where_it_is() {
+        use reef_core::animal::gramma::{self, Doing};
+        let mut w = tank();
+        let hole = gramma::holes(&w)[0].0;
+        let id = gramma::add(&mut w, hole).unwrap() as u32;
+        let tail = |w: &World| picture(w)[picture(w).len() - 10..].to_vec();
+        let mut want = vec![1, 0, 0, 0];
+        want.extend_from_slice(&id.to_le_bytes());
+        assert_eq!(tail(&w), [want.clone(), vec![8, 50]].concat(), "in its hole, 5 cm long");
+        let c = w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap();
+        (c.doing, c.hidden, c.startled_s) = (Doing::Wait, false, 10.0);
+        assert_eq!(tail(&w), [want, vec![3 | 16, 50]].concat());
+        assert_eq!(food_picture(&w)[2..], [0; 4]);
+        w.food.ring = 40;
+        w.food.morsels.push(reef_core::food::Morsel { x: 1.5, y: 30.0, afloat_s: 0.0, left: [1e-6; 3] });
+        assert_eq!(food_picture(&w), [144, 1, 1, 0, 0, 0, 15, 0, 44, 1]);
     }
 
     #[test]

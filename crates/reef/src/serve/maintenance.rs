@@ -10,8 +10,15 @@ use reef_core::equipment::{Feeder, WaterChanger};
 use reef_core::{Command, World};
 use serde::Deserialize;
 
-/// Fast forward gives its one meal of the day at noon.
+/// Fast forward gives its one meal of the day at noon, and a tank with a fish two (design
+/// 2026-12-27-stage4-royal-gramma-design.md, section 7: a gramma holds half a day's food at once).
 const MEAL_AT_S: u32 = 12 * 3600;
+const FISH_MEALS_AT_S: [u32; 2] = [10 * 3600, 16 * 3600];
+
+/// When the day's food is given by itself.
+fn meal_times(world: &World) -> Vec<u32> {
+    if world.animals.foragers.iter().any(|f| f.fish.is_some()) { FISH_MEALS_AT_S.to_vec() } else { vec![MEAL_AT_S] }
+}
 
 /// The key holder's water changer and feeder, kept while fast forward runs.
 #[derive(Clone, Debug, PartialEq)]
@@ -219,12 +226,12 @@ pub fn suggested_feed_g(world: &World) -> f64 {
     if sum.is_finite() && sum > 0.0 && cap > 0.0 { sum.min(cap) } else { 0.0 }
 }
 
-/// Sets the feeder to one meal of `suggested_feed_g` grams at noon, or to no meal when that is
-/// nothing. Set directly, not through a command: the key holder took no action.
+/// Sets the feeder to `suggested_feed_g` grams a day, in one meal at noon or, for a fish, two; or to no
+/// meal when that is nothing. Set directly, not through a command: the key holder took no action.
 pub fn feed_for_the_day(world: &mut World) {
     let grams = suggested_feed_g(world);
-    let times_s = if grams > 0.0 { vec![MEAL_AT_S] } else { Vec::new() };
-    world.equip.feeder = Feeder { times_s, grams };
+    let times_s = if grams > 0.0 { meal_times(world) } else { Vec::new() };
+    world.equip.feeder = Feeder { grams: grams / times_s.len().max(1) as f64, times_s };
 }
 
 /// What fast forward (and a run-in, with the default plan) does before every step: at the
@@ -277,8 +284,9 @@ pub fn evaluation_line(world: &World) -> String {
                 })
                 .collect();
             format!(
-                "feeding: {:.2} mg today at noon, by the living ({} of their carbon a day)",
+                "feeding: {:.2} mg today {}, by the living ({} of their carbon a day)",
                 grams * 1e3,
+                if meal_times(world).len() == 2 { "in two meals" } else { "at noon" },
                 shares.join(", ")
             )
         }
@@ -487,6 +495,18 @@ mod tests {
         }
         assert!(feeding_groups(&w)[0].suggested_g_day > feed_cap_g(&w), "the group's own share is not capped");
         assert_eq!(suggested_feed_g(&w), feed_cap_g(&w));
+    }
+
+    #[test]
+    fn a_tank_with_a_fish_is_fed_twice() {
+        let mut w = crate::test_world::small(3, 0);
+        let hole = reef_core::animal::gramma::holes(&w)[0].0;
+        let before = suggested_feed_g(&w);
+        reef_core::animal::gramma::add(&mut w, hole).unwrap();
+        let grams = suggested_feed_g(&w);
+        assert!(grams > before, "it has its share");
+        feed_for_the_day(&mut w);
+        assert_eq!(w.equip.feeder, Feeder { times_s: vec![10 * 3600, 16 * 3600], grams: grams / 2.0 });
     }
 
     #[test]

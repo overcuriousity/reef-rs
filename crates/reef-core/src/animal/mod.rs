@@ -266,6 +266,9 @@ pub struct AnimalSpeciesDay {
     /// anemones).
     pub by_crabs: u64,
     pub by_crabs_c: f64,
+    /// The same for what fish took.
+    pub by_fish: u64,
+    pub by_fish_c: f64,
     /// Reserve its foragers gave off as more than they hold, mol C.
     pub over_c: f64,
 }
@@ -276,6 +279,13 @@ impl AnimalSpeciesDay {
         self.caught += heads;
         self.by_crabs += heads;
         self.by_crabs_c += c;
+    }
+
+    /// Counts `heads` of `c` mol C all together that a fish took.
+    pub(crate) fn fish_took(&mut self, heads: u64, c: f64) {
+        self.caught += heads;
+        self.by_fish += heads;
+        self.by_fish_c += c;
     }
 }
 

@@ -408,13 +408,20 @@ pub struct GrammaDef {
     /// How far it sees falling food, and how far it strikes, fine cells.
     pub sight_fine: f32,
     pub strike_reach_fine: f32,
-    /// Morsels it takes a second with some in reach.
+    /// How far it sees the small animals it eats, fine cells, and the chance that a strike at one
+    /// succeeds, for each species of `[[prey]]` in that order.
+    pub prey_sight_fine: f32,
+    pub catch: Vec<f64>,
+    /// Morsels it takes, or strikes, a second with some in reach.
     pub bites_per_s: f64,
     /// The food its gut holds, share of its structural carbon, and how long it stays there, h.
     pub gut_share: f64,
     pub gut_hours: f64,
     /// How far from its hole it hovers, fine cells.
     pub hover_fine: f32,
+    /// How long it hides when startled, s, and how many times its cruising speed it darts there.
+    pub startled_s: f64,
+    pub dart: f64,
     /// How many times its resting breathing it breathes out of its hole.
     pub active_resp_mult: f64,
     /// The learning numbers it starts with.
@@ -929,6 +936,9 @@ impl AnimalDef {
                     ("gramma.option_max_s", g.option_max_s),
                     ("gramma.sight_fine", f64::from(g.sight_fine)),
                     ("gramma.strike_reach_fine", f64::from(g.strike_reach_fine)),
+                    ("gramma.prey_sight_fine", f64::from(g.prey_sight_fine)),
+                    ("gramma.startled_s", g.startled_s),
+                    ("gramma.dart", g.dart),
                     ("gramma.bites_per_s", g.bites_per_s),
                     ("gramma.gut_share", g.gut_share),
                     ("gramma.gut_hours", g.gut_hours),
@@ -937,6 +947,12 @@ impl AnimalDef {
                     ("gramma.seed.temperature", f64::from(g.seed.temperature)),
                 ] {
                     above_zero(what, v)?;
+                }
+                if g.catch.len() != self.eats_animals.len() {
+                    return Err("gramma.catch needs one chance for each [[prey]]".into());
+                }
+                for v in &g.catch {
+                    share("gramma.catch", *v)?;
                 }
                 for (what, v) in [
                     ("gramma.seed.lr_policy", g.seed.lr_policy),

@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::corals::{self, ColonyRow, FLOW_FULL_M_S, SpeciesRow};
 use super::pictures::{
-    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_LIGHT, TAG_POLYPS, TAG_SHAPES,
+    Pictures, TAG_ANIMALS, TAG_CORAL_STATE, TAG_CURRENT, TAG_FILMS, TAG_GLASS, TAG_KINDS, TAG_FOOD, TAG_LIGHT, TAG_POLYPS, TAG_SHAPES,
     WIRE_ORDER,
 };
 use super::wire::PROTOCOL;
@@ -307,6 +307,11 @@ impl Frame {
         if differs(TAG_POLYPS, &polyps) {
             pictures.set(TAG_POLYPS, Arc::new(polyps));
         }
+        // and the falling food
+        let food = super::animals::food_picture(world);
+        if differs(TAG_FOOD, &food) {
+            pictures.set(TAG_FOOD, Arc::new(food));
+        }
         // The current changes once a tank day, when the day's solve of the water takes effect
         // (`World::pending_flow`). It is compared with what viewers hold on every frame that may
         // carry pictures and sent only if it differs: after that step, or when viewers hold
@@ -564,9 +569,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
                 sold: d.forager.as_ref().is_some_and(|f| f.sold),
                 stock: 0,
                 represents: d.represents,
-                suggested: d.forager.as_ref().filter(|f| f.sold).map(|f| {
-                    (world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(d.represents))).round() as u32
-                }),
+                suggested: crate::serve::inspect::suggested_sim_animals(world, d),
             })
             .collect(),
         flow_full_m_s: FLOW_FULL_M_S,

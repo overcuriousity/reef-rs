@@ -33,7 +33,8 @@ once the second learning test has passed (`docs/gates-stage4.md`). Execution: na
 | sees prey from | 20 cm | assumption: they are far smaller than a morsel is bright |
 | dart | 5 times its cruising speed | spec: "several times" |
 | startled for | 180 s in its hole | spec: "a few minutes" |
-| a jump in light | twice or half the light of a step before | author's call; the lamp's own ramps are far slower |
+| a jump in light | the lamp's light at the surface changes by a fifth of its scale in a step | author's call; the lamp's own ramps are far slower |
+| prey worth going for | one copepod in sight; five count as much | author's call |
 | Disturb startles from | its sight, 50 cm | author's call |
 | a better hole | a crevice for one that has only a place on the rock's face | author's call: were nearness to the food better, it would move to the ring and the waiting could not be measured |
 

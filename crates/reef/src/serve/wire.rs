@@ -1,8 +1,19 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 14. Fields and routes may be added under the same protocol number; the number
+//! Protocol 15. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 14 (the royal gramma; stage 4):
+//! - The animals picture ends with the fish, after the crabs: `u32 k`, then per fish, in the order of the
+//!   foragers, `id: u32` (its low 32 bits), `state: u8` (bits 0 to 2 what it is doing: 0 hide, 1 hover, 2
+//!   forage, 3 wait for food, 4 explore; bit 3 hidden in its hole; bit 4 startled) and `length: u8`, mm. A page of
+//!   protocol 14 would refuse the picture.
+//! - Picture 10 is the falling food (see the tags below).
+//! - `GET /api/animal/{id}` of a fish gains `"fish"`: `{"doing","hidden","startled","gut" (how full its gut
+//!   is, 0 to 1),"length_mm","expects":[[...]]}`: the food it expects to see, 0 to 1, for each stretch of the tank
+//!   from the left in each hour of the day from midnight.
+//! - `GET /api/species/{name}` of an animal gains `"swims"`: it is let into open water, not set on a surface.
 //!
 //! What changed from protocol 13 (the rubble crab; stage 3, patch 5):
 //! - The animals picture ends with the crabs: `u32 m`, then per crab, in the order of the
@@ -206,9 +217,12 @@
 //!   symbionts' carbon over the species' full density on its whole tissue area, capped at 255),
 //!   `cells` (u8, the fine cells its body covers), `flags` (u8, bit 0 creeping, bit 1 stinging)
 //!   and one byte of padding.
+//! - 10 food: `ring: u16`, the middle of the floating feeding ring at the surface of the front layer, tenths of a
+//!   fine cell from the left; `u32 n`, then per morsel of falling food `x`, `y` (u16, tenths of a fine cell; it is in the
+//!   front layer), the oldest first. Little-endian.
 //!
 //! Order: a frame's pictures come straight after its text, in the order kinds, films, light,
-//! shapes, coral state, current, animals, glass, polyps (those it carries), and never before the text that announces
+//! shapes, coral state, current, animals, glass, polyps, food (those it carries), and never before the text that announces
 //! them; nothing else comes between. The step in a picture's
 //! header is the step of some earlier or equal frame (where the picture was made, not
 //! necessarily the frame it comes with); clients must not interpret it. A
@@ -648,7 +662,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 14;
+pub const PROTOCOL: u32 = 15;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -894,10 +908,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_14() {
-        assert_eq!(PROTOCOL, 14);
+    fn protocol_is_15() {
+        assert_eq!(PROTOCOL, 15);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 14);
+        assert_eq!(v["protocol"], 15);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");

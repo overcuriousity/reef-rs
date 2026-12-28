@@ -3478,3 +3478,16 @@ Entered after the first learning test passed with a weak sense of place, and bef
 - **Only new food is remembered** (author's calls): food is new after ten minutes without any in sight; its
   first 30 s count as ten minutes of looking; then the memory rests until there has been none for ten minutes. No other
   number is changed, and the first network is the same.
+
+## 2026-12-28: the gramma hunts and startles (stage 4, part 3)
+
+Entered before any simulation with them; the numbers and their sources stand in `animals/gramma/species.toml` and
+in the plan `superpowers/plans/2026-12-28-stage4-part3-whole-fish.md`.
+
+- **Prey**: copepods, amphipods and worms outside the rock, seen from 20 cm, struck at from 6 cm, one strike in five
+  seconds; chances 0.5, 0.5 and 0.9 (assumptions). One copepod in sight is worth going for, five count as much (author's calls).
+- **Startling**: by a change of the lamp's light by a fifth of its scale in a step, sharp new harm, or the keeper's hand
+  within its sight; it darts at five times its cruising speed and hides for 180 s (assumptions).
+- **A better hole**: one that has only a place on the rock's face takes a free crevice after exploring (author's call).
+- **Its first network is fitted again**, to the written behaviour with prey in it, under the same gate: it agrees in
+  97.6 % of 3,988 samples of another tank and in 97.6 % of the 3,160 hard ones (90 and 80 % needed).

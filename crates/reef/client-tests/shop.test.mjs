@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { DragFit, Shop, addAnimalOf, addCoralOf, animalCardsOf, animalSurfaceNearby, brainOf, cardsOf, filterCards, placeUnder, verdictWords } from "../client/js/shop.js";
+import { DragFit, Shop, addAnimalOf, addCoralOf, animalCardsOf, animalSurfaceNearby, brainOf, cardsOf, filterCards, placeUnder, verdictWords, waterUnder } from "../client/js/shop.js";
 import { Scene } from "../client/js/scene.js";
 import { DEPTH, project, unproject } from "../client/js/projection.js";
 import { FakeDocument, build, settle } from "./fakedom.mjs";
@@ -205,7 +205,7 @@ test("over_the_middle_of_a_rock_face_a_frag_goes_in_front_of_the_rock", () => {
     kinds[y * W + x] = y >= H - 10 ? 2 : x >= 10 && x < 30 && y >= 50 && y < 80 ? 1 : 0;
   }
   const hello = {
-    protocol: 14, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
+    protocol: 15, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.54, seed: 7 }, width: W, height: H,
     band_centres_nm: Array.from({ length: B }, (_, b) => 390 + 20 * b), band_full_umol: new Array(B).fill(20),
     scatter: 0.3, scatter_reach: 3,
   };
@@ -797,4 +797,12 @@ test("the_shop_offers_the_crab_and_not_on_the_glass", () => {
   const scene = { width: 400, height: 360, faceAt: () => "water", bedY: () => 320 };
   Object.assign(shop, { layer: "front", drag: { card }, tankNow: () => ({ scene, artAt: () => ({ x: 50, y: 100 }) }) });
   assert.equal(shop.animalPlaceAt(50, 100).layer, "rock");
+});
+
+test("a_fish_is_let_into_open_water_not_set_on_a_surface", () => {
+  const scene = { width: 40, height: 40, cellsWide: 10, cellsHigh: 10, kinds: new Uint8Array(100), frontKinds: new Uint8Array(100) };
+  const at = waterUnder(scene, 40, 20, 20, "front");
+  assert.deepEqual([at.layer, at.open], ["front", true]);
+  assert.equal(waterUnder({ ...scene, kinds: new Uint8Array(100).fill(1) }, 40, 20, 20, "rock").open, false);
+  assert.equal(cardsOf([{ kind: "animal", name: "gramma", latin: "Gramma loreto", swims: true }])[0].swims, true);
 });

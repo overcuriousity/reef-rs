@@ -2205,6 +2205,7 @@ impl World {
             }
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
+                crate::animal::gramma::startle(self, x as f32, y as f32);
             }
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
@@ -2273,6 +2274,9 @@ impl World {
         let max = self.params.animal.max_foragers;
         if self.animals.foragers.len() >= max {
             return Err(format!("the tank holds {max} foragers, the most it takes"));
+        }
+        if def.gramma.is_some() {
+            return crate::animal::gramma::buy(self, sp, layer, x, y);
         }
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {

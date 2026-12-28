@@ -517,3 +517,21 @@ test("a_crab_that_died_is_gone", async () => {
   await settle();
   assert.equal(note(), "animal 21: gone");
 });
+
+test("a_fishs_card_reads_plainly_and_shows_what_it_expects", () => {
+  const { inspector, body } = crabCard();
+  inspector.showAnimal(21);
+  const { crab: _, ...plain } = CRAB;
+  const nothing = Array.from({ length: 4 }, () => new Array(24).fill(0));
+  const fish = { doing: "wait", hidden: false, startled: false, gut: 0.42, length_mm: 51.2, expects: nothing };
+  const a = { ...plain, species: "gramma", latin: "Gramma loreto", rule: "Gramma", dials: [], fish };
+  inspector.renderAnimal(a);
+  for (const said of [/doingwaiting where it expects food/, /length5\.1 cm/, /full42 %/, /so farnothing/]) assert.match(body(), said);
+  assert.doesNotMatch(body(), /rule|sex|blocked|NaN|undefined/);
+  const expects = nothing.map((r) => [...r]);
+  expects[2][10] = 0.3;
+  inspector.renderAnimal({ ...a, fish: { ...fish, hidden: true, startled: true, expects } });
+  assert.match(body(), /hidden, startled/);
+  assert.match(body(), /most at10:00/);
+  assert.match(body(), /place from the left3 of 4/);
+});
