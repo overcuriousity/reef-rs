@@ -1,6 +1,7 @@
 # Stage 4: the royal gramma (design)
 
-Date: 2026-12-27. **Status: waiting for the owner's approval.** Decisions of the owner are marked
+Date: 2026-12-27. **Status: approved by the owner on 2026-12-28, without the keeper at the glass**
+(section 6, moved to a later patch). Decisions of the owner are marked
 **(owner)**; everything else is the author's call and the owner may overturn it.
 
 ## Intent
@@ -151,9 +152,9 @@ strike, so escape is part of the chance that a strike succeeds (an assumption fo
   because corals catch copepods too, and the proof shows nothing. Crowded hiding places run short
   of food, which should be a cost. This is measured in a small run before the long one.
 
-### 6. The keeper at the glass
+### 6. The keeper at the glass (a later patch: owner, 2026-12-28)
 
-The owner's idea (master spec 6.6), built last. While someone with the key has the pointer or a finger over the
+The owner's idea (master spec 6.6), not built in this stage. While someone with the key has the pointer or a finger over the
 tank, the fish can see that something stands there. It gets a second small memory: how often food
 follows that sight. The place is sent as a control and recorded like a command, so runs repeat.
 Visitors without the key are not seen, and evaluation runs have no keeper.
@@ -181,7 +182,6 @@ Each part is usable without the next. No release before part 4.
    and wait; no hunting, no page. If it fails its condition, building stops and the owner decides.
 3. The whole fish: body, hunting, fitted network, page, shop.
 4. Copepods that can evolve, and both proofs.
-5. The keeper at the glass.
 
 ## Checks
 

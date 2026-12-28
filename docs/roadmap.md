@@ -342,7 +342,7 @@ As listed in the spec, section 12, in this order:
 - **Stage 4:** the royal gramma (owner, 2026-12-27, in place of the ocellaris clownfish; design
   `docs/superpowers/specs/2026-12-27-stage4-royal-gramma-design.md`), learning during life; its two proofs (copepods that
   evolved alongside the fish survive it better than naive ones; the fish comes to the feeding spot
-  before the food). The keeper at the glass (spec section 6.6).
+  before the food). The keeper at the glass (spec section 6.6) is left to a later patch (owner, 2026-12-28).
 - **Montipora capricornis (plating), added 2026-12-12** ahead of this order at the owner's
   request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock
   is the hatch of 2026-12-13, bred in a fresh seed-7 tank's water, not the live tank's; the
