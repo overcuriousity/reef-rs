@@ -19,13 +19,13 @@ const SPOT_FINE: f32 = 100.0 / 3.0;
 const HOLE_FINE: f32 = 250.0 / 3.0;
 const MEALS_H: [f64; 2] = [10.0, 16.0];
 
-/// One fish of `SEED` (10) for `DAYS` (21), one JSON line a day into `OUT`; with `MEMORY=0` its
+/// One fish of `SEED` (13) for `DAYS` (21), one JSON line a day into `OUT`; with `MEMORY=0` its
 /// memory stays empty. The last day is without food.
 #[test]
 #[ignore = "the learning test: runs whole tank days"]
 fn learning_test() {
     use std::io::Write;
-    let (seed, days, remembers) = (number("SEED", 10), number("DAYS", 21), number("MEMORY", 1) == 1);
+    let (seed, days, remembers) = (number("SEED", 13), number("DAYS", 21), number("MEMORY", 1) == 1);
     let mut out = std::fs::File::create(std::env::var("OUT").expect("OUT")).expect("a file to write");
     let full = WorldConfig::reference(seed);
     let cfg = WorldConfig { length_cells: full.length_cells / 2, ..full };

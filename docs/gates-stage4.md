@@ -44,3 +44,10 @@ the ring's own place even stands behind its neighbours. In seed 10 the fish wait
 is within 10 cm of it. Nothing was changed after the run.
 
 Before the run a first start of it was stopped with no data written, to put right what the code's review had found.
+
+## The early learning test, second time
+
+**Conditions, written 2026-12-28 before any run of it.** The fish now remembers only where food was when it came into
+sight (`params-changelog.md`). Everything is as in the first test, but for the tanks: **seeds 13, 14 and 15**, which no
+fish has been in. Reported beside it, not a condition: in how many of the 14 half hours before meals of days
+15 to 21 the fish was at the spot for most of the time.

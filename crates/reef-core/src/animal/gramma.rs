@@ -64,6 +64,9 @@ pub struct FishState {
     pub done: bool,
     /// Where that takes it.
     pub to: Option<Cell>,
+    /// How long it has seen no food, and how long since food came into its sight, s (`look`).
+    pub unseen_s: f64,
+    pub seen_s: f64,
     /// Its harm a step ago.
     pub harm_before: f32,
     /// The slot of its hole, and whether it is in it, out of sight and seeing nothing.
@@ -93,6 +96,8 @@ impl FishState {
             lack_s: 0.0,
             done: false,
             to: None,
+            unseen_s: 0.0,
+            seen_s: 0.0,
             harm_before: 0.0,
             home: None,
             hidden: false,
@@ -106,7 +111,7 @@ impl FishState {
     /// Checks its numbers, a fish of a species with `foods` foods; names the first fault.
     pub fn check(&self, foods: usize) -> Result<(), String> {
         crab_net::check(&self.genome, &self.mind, foods)?;
-        let amounts = [self.doing_s, self.lack_s, self.gut[0], self.gut[1], self.gut[2]];
+        let amounts = [self.doing_s, self.lack_s, self.unseen_s, self.seen_s, self.gut[0], self.gut[1], self.gut[2]];
         if !amounts.iter().all(|v| v.is_finite() && *v >= 0.0) || !self.harm_before.is_finite() {
             return Err("a fish's times, gut or harm hold a number that is no quantity".into());
         }
@@ -167,6 +172,12 @@ const LACK_S: f64 = 60.0;
 const LOOK_AGAIN_S: f64 = 20.0;
 /// Harm that rises by more than this in a step makes it choose anew (the crab's).
 const HARM_JUMP: f32 = 0.05;
+/// Food is new to it after so long without any in sight, and it remembers where it was in the first
+/// moments, s (author's calls, 2026-12-28: the current spreads a meal within some minutes, and what drifts
+/// about later says nothing of where it came from). Those moments count as ten minutes of looking.
+const QUIET_S: f64 = 600.0;
+const NEW_S: f64 = 30.0;
+const NEW_COUNTS_S: f64 = 600.0;
 const SALT_CHOOSE: u64 = 0xF154_0001;
 const SALT_PLACE: u64 = 0xF154_0002;
 
@@ -292,10 +303,12 @@ fn light_before(w: &World, at: Cell) -> f32 {
     l / (1.0 + l)
 }
 
-/// Looks about from `at`: every place of the memory in sight is seen with its food or without, and
-/// remembered for `dt_s` where the fish remembers.
+/// Looks about from `at`. Where the fish remembers, every place of the memory in its sight is
+/// remembered: with its food in the first moments after food came into sight (`NEW_S`), and as empty
+/// while there has been none for a while (`QUIET_S`). What drifts about in between is not.
 fn look(w: &World, gd: &GrammaDef, c: &mut FishState, at: Cell, dt_s: f64) -> Around {
     let mut around = Around::default();
+    c.unseen_s += dt_s;
     if !c.hidden && light_before(w, at) > SEED_DAY_LIGHT {
         let mut in_place = vec![0.0f64; c.memory.places()];
         for m in &w.food.morsels {
@@ -308,13 +321,24 @@ fn look(w: &World, gd: &GrammaDef, c: &mut FishState, at: Cell, dt_s: f64) -> Ar
                 }
             }
         }
-        if c.remembers {
+        if much(around.food_c) > SEED_FOOD {
+            c.seen_s = if c.unseen_s > QUIET_S { 0.0 } else { c.seen_s } + dt_s;
+            c.unseen_s = 0.0;
+        }
+        let counts_s = if c.unseen_s > QUIET_S {
+            dt_s
+        } else if c.unseen_s == 0.0 && c.seen_s <= NEW_S {
+            dt_s * NEW_COUNTS_S / NEW_S
+        } else {
+            0.0
+        };
+        if c.remembers && counts_s > 0.0 {
             let (long, high) = c.memory.size();
             for (place, food) in in_place.iter().enumerate() {
                 let (x, y) = c.memory.middle(place);
                 let points = [(0.0, 0.0), (-0.25, 0.0), (0.25, 0.0), (0.0, -0.25), (0.0, 0.25)];
                 if *food > 0.0 || points.iter().any(|(px, py)| sees(w, at, x + px * long, y + py * high, gd.sight_fine)) {
-                    c.memory.see(place, hour(w), much(*food), dt_s);
+                    c.memory.see(place, hour(w), much(*food), counts_s);
                 }
             }
         }
@@ -687,7 +711,22 @@ pub(crate) mod tests {
         let gut = f.fish.as_ref().unwrap().gut[0];
         assert!(gut > 0.8 * most && gut <= most * (1.0 + 1e-9), "{gut} of {most}");
         assert!(w.drift_since(before) < 1e-9, "{}", w.drift_since(before));
-        assert!(fish(&mut w).memory.best(12.0).is_some(), "it remembers the meal");
+    }
+
+    #[test]
+    fn it_remembers_where_food_came_from_and_not_where_it_drifts() {
+        let mut w = with_fish(12);
+        steps(&mut w, 65);
+        w.apply(Command::Feed { grams: 0.03 }).unwrap();
+        steps(&mut w, 4);
+        let ring = f32::from(w.food.ring);
+        let place = fish(&mut w).memory.place_of(ring, 0.0);
+        let memory = fish(&mut w).memory.clone();
+        assert_eq!(memory.best(12.2).unwrap().0, place);
+        steps(&mut w, 30);
+        let away = w.food.morsels.iter().filter(|m| (m.x - ring).abs() > 15.0 || m.y > 20.0).count();
+        assert!(away > w.food.morsels.len() / 2, "most of it has drifted off");
+        assert_eq!(fish(&mut w).memory, memory, "what drifts about is not remembered");
     }
 
     #[test]

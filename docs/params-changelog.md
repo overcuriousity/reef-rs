@@ -3466,3 +3466,15 @@ Entered before any tank ran with it. The body's numbers and their sources are in
 - **It grows only from more than half of its fullest reserve** (author's call), so that growing does not starve it.
 - **Dark** is the crab's `SEED_DAY_LIGHT`, read in the front layer before its place, not in its hole.
 - It holds its place against the current, and swims the shortest open way (author's calls).
+
+## 2026-12-28: the gramma remembers where food came from (stage 4, part 2)
+
+Entered after the first learning test passed with a weak sense of place, and before any run with the change (owner:
+"Sharpen its sense of place first").
+
+- **Cause, measured** on five half tanks: a meal lies at the ring for about two minutes, then drifts for more
+  than half an hour. Averaged over all that time the ring's place held 12 to 23 % of the food in sight, three or four
+  other places at the surface as much.
+- **Only new food is remembered** (author's calls): food is new after ten minutes without any in sight; its
+  first 30 s count as ten minutes of looking; then the memory rests until there has been none for ten minutes. No other
+  number is changed, and the first network is the same.

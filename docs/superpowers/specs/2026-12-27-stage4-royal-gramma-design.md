@@ -136,6 +136,8 @@ strike, so escape is part of the chance that a strike succeeds (an assumption fo
   into 24 hours that overlap. For each place and hour the fish holds one number: how much food it
   expects to see. Whenever a place is in its sight, the number for that hour moves toward what it
   sees there, up or down. It starts empty.
+  Changed after the first learning test (2026-12-28, chosen by the owner): only the first half minute after food
+  comes into sight counts, because the current then spreads it over half the tank.
 - **From memory to action.** The network is given the strongest expectation for the next half hour,
   how far away that place is, and the way there. Its starting weights make a fish with a strong expectation
   and an appetite likely to choose "wait".
