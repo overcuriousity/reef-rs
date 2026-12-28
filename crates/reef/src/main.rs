@@ -189,6 +189,19 @@ enum Cmd {
         #[arg(long)]
         resume: bool,
     },
+    /// Fit the first royal grammas' network to the written behaviour, watched in two small tanks, offline
+    SeedGramma {
+        /// Directory for stock.bin and samples.bin
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days the fish are watched
+        #[arg(long, default_value_t = 3.0)]
+        days: f64,
+        #[arg(long, default_value_t = 6)]
+        fish: usize,
+        #[arg(long, default_value_t = 1000)]
+        epochs: usize,
+    },
     /// Fit the first crabs' network to the written behaviour, watched in two small tanks, offline
     SeedCrab {
         /// Directory for stock.bin and samples.bin
@@ -376,6 +389,10 @@ fn run(cli: Cli) -> Result<(), String> {
         Cmd::SeedCrab { out, days, run_in_days, crabs, epochs } => {
             let s = reef::seed_crab::Settings { run_in_days, days, crabs, epochs };
             println!("{}", reef::seed_crab::run(&out, &s)?);
+            Ok(())
+        }
+        Cmd::SeedGramma { out, days, fish, epochs } => {
+            println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs })?);
             Ok(())
         }
         Cmd::Hatch {

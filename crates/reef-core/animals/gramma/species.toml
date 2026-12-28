@@ -1,0 +1,80 @@
+# The royal gramma: the tank's first fish (stage 4, design
+# 2026-12-27-stage4-royal-gramma-design.md).
+#
+# Every number is { value, unit, source }. `source` is a citation, the word "assumption", or
+# "author's call". Frozen on 2026-12-28 before any simulation outcome was seen
+# (docs/params-changelog.md). Hardly anything was measured on this species.
+
+name = "gramma"
+latin = "Gramma loreto"
+origin = "Caribbean reefs, under ledges and in caves"
+plan = "Forager"
+represents = { value = 1, unit = "real animals per simulated animal", source = "design: one simulated fish is one real fish" }
+scent = { value = [-0.4, 0.6, 0.5, -0.3], unit = "-", source = "author's call (a species' fixed scent)" }
+rule = "Gramma"
+coral_prey = false
+
+[body]
+c_adult = { value = 5.9e-2, unit = "mol C per head (structure)", source = "derived: 6.3 g wet at 8 cm (FishBase's length-weight figures for Gramma loreto, read 2026-12-27), a quarter of it dry and 45 % of that carbon (assumptions)" }
+c_egg = { value = 1.0e-6, unit = "mol C per egg", source = "assumption; it does not breed here" }
+reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the crab" }
+resp_25 = { value = 0.0155, unit = "mol O2 per mol C per day at 25 degrees C, at rest", source = "derived: 8 to 17 g reef fish at 28.5 C, 143 to 258 mg O2 per kg per h (Rummer et al. 2016, PMC4922262), scaled to 1.5 g and 25 C (assumption), against its carbon with some reserve" }
+q10 = { value = 2.0, unit = "-", source = "assumption, common for fish" }
+assim = { value = 0.8, unit = "share", source = "assumption, common for fish that eat animals" }
+clearance = { value = 1.0e-12, unit = "m3 water per head per s", source = "it eats pieces, not the open water's particles (the value only has to be above 0)" }
+graze_rate = { value = 1.0e-12, unit = "mol C per head per s at full eating", source = "it does not graze (the value only has to be above 0)" }
+speed_swim = { value = 0.08, unit = "m per s", source = "assumption: cruising at one body length a second (design), at 8 cm; in proportion to its length" }
+speed_crawl = { value = 1.0e-3, unit = "m per s", source = "a fish does not crawl (the value only has to be above 0)" }
+tan_tol = { value = 1.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption: about 1 mg of free ammonia N per L at pH 8.2 and 25 C kills marine fish in days; no value for a gramma was found" }
+no2_tol = { value = 5.0, unit = "mol nitrite N per m3 at full stress", source = "assumption: marine fish bear nitrite better than ammonia; no value for a gramma was found" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, as the trochus" }
+o2_min = { value = 0.08, unit = "mol O2 per m3", source = "assumption: about 2.5 mg per L" }
+temp_min = { value = 20.0, unit = "degrees C", source = "assumption" }
+temp_max = { value = 32.0, unit = "degrees C", source = "assumption" }
+lifespan_days = { value = 1825.0, unit = "days", source = "assumption: five years, as keepers report" }
+starve_days = { value = 30.0, unit = "days", source = "assumption" }
+anoxia_hours = { value = 0.5, unit = "h, mean time to death without oxygen", source = "assumption: a fish suffocates within the hour" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
+heal_per_day = { value = 0.5, unit = "share of the harm per day without stress", source = "assumption (as the copepod)" }
+feed_share = { value = 0.1, unit = "share of the kind's living carbon per day", source = "author's call (design): it burns about 3 to 4 % a day, a fifth of a meal dissolves and some is missed" }
+brood_size = { value = 1.0, unit = "young per adult head and brood", source = "it does not breed here (the value only has to be above 0)" }
+brood_reserve = { value = 0.3, unit = "share of structural carbon", source = "it does not breed here" }
+brood_days = { value = 10.0, unit = "days", source = "it does not breed here (the value only has to be above 0)" }
+jump_mm = { value = 0.0, unit = "mm", source = "a fish does not jump" }
+
+[forager]
+walks_glass = false
+sold = false # until the whole fish is built (part 3)
+stocking_l_per_head = { value = 100.0, unit = "litres of tank per real fish", source = "assumption: keepers name about 110 L for one" }
+rock_chance = { value = 0.0, unit = "chance per new tank", source = "a fish does not come with live rock" }
+
+[gramma]
+c_bought = { value = 1.4e-2, unit = "mol C (structure)", source = "derived: 1.5 g wet at 5 cm (FishBase, as c_adult)" }
+option_max_s = { value = 600.0, unit = "s", source = "design: at most ten minutes at one choice" }
+sight_fine = { value = 167.0, unit = "fine cells of 3 mm", source = "design: it sees falling food from 50 cm (assumption)" }
+strike_reach_fine = { value = 20.0, unit = "fine cells of 3 mm", source = "design: 6 cm (mean strike distances of four plankton eaters 1.7 to 5.9 cm, 10.3389/fmars.2023.1327581)" }
+bites_per_s = { value = 0.2, unit = "morsels per s in reach", source = "assumption: one in five seconds" }
+gut_share = { value = 0.02, unit = "share of its structural carbon", source = "design: half a day's need: 1.9 % of its body at the breathing above" }
+gut_hours = { value = 3.0, unit = "h, mean time in the gut", source = "assumption: small fish in warm water digest a meal within some hours" }
+hover_fine = { value = 67.0, unit = "fine cells of 3 mm", source = "design: within about 20 cm of its hole" }
+active_resp_mult = { value = 2.5, unit = "times its resting breathing while out of its hole", source = "derived: 1.75 over the whole day (assumption of the design), 11 of 24 hours out" }
+
+[gramma.seed]
+lr_policy = { value = 0.01, unit = "-", source = "author's call, as the crab" }
+lr_value = { value = 0.05, unit = "-", source = "author's call, as the crab" }
+discount_per_day = { value = 0.37, unit = "-", source = "author's call, as the crab" }
+trace_decay = { value = 0.9, unit = "-", source = "author's call, as the crab" }
+temperature = { value = 1.0, unit = "-", source = "author's call, as the crab" }
+w_harm = { value = 5.0, unit = "-", source = "author's call, as the crab" }
+w_stress = { value = 1.0, unit = "-", source = "author's call, as the crab" }
+w_mate = { value = 0.0, unit = "-", source = "it does not mate here" }
+
+[[stage]]
+name = "fish"
+days = { value = 500.0, unit = "days", source = "assumption: from nothing to 8 cm when well fed" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+[[food]]
+food = "KeeperFood"
+weight = { value = 1.0, unit = "preference 0 to 1", source = "author's call" }

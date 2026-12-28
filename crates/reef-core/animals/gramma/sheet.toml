@@ -1,0 +1,10 @@
+# The sheet of the royal gramma: what a keeper reads about it. Written for the parts built so far;
+# the shop does not sell it yet.
+
+summary = "A small violet and yellow fish that keeps a hole in the rock. By day it hovers near it, at night it hides in it. It learns where and at what time food comes."
+
+origin = "Caribbean reefs, under ledges and in caves."
+
+[[care]]
+text = "It eats the food that falls into the tank, as long as it sees it."
+source = "The design 2026-12-27; an assumption of this simulation"

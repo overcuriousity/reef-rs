@@ -115,7 +115,8 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
 /// A network that chooses as `samples` do, by `epochs` steps down the slope of the mean
 /// cross-entropy over all of them (Adam, Kingma and Ba 2015), with the learning numbers `learn`.
 /// The same samples give the same network on any number of threads. It expects nothing yet.
-pub fn fit(samples: &[Sample], learn: Learning, epochs: usize) -> Genome {
+/// Samples that `hard` takes count `HARD_WEIGHT` times.
+pub fn fit(samples: &[Sample], learn: Learning, epochs: usize, hard: Kind) -> Genome {
     const RATE: f32 = 0.02;
     const PART: usize = 512;
     let mut g = Genome::random(learn, &mut Rng::new(0xC4AB, 0, 0), 0.1);
@@ -187,7 +188,7 @@ mod tests {
                 .collect()
         };
         let (seen, new) = (draw(400), draw(400));
-        let g = fit(&seen, learn_numbers(), 500);
+        let g = fit(&seen, learn_numbers(), 500, hard);
         assert!(agreement(&g, &new) > 0.98, "{}", agreement(&g, &new));
         assert_eq!(crab_net::forward(&g.start, &new[0].0, 1.0).2, 0.0, "it expects nothing yet");
         // the other options keep a small chance

@@ -2040,6 +2040,9 @@ impl World {
                 g.w, g.h, self.cfg.length_cells
             ));
         }
+        for c in self.animals.foragers.iter().filter_map(|f| f.fish.as_ref()) {
+            c.memory.check(g.w * FINE, g.h * FINE)?;
+        }
         g.check()?;
         self.front.check().map_err(|e| format!("front layer: {e}"))?;
         // the front layer holds the sand bed the slice's sand gives, and rock only where
@@ -2224,6 +2227,7 @@ impl World {
                 let f = self.animals.foragers.remove(k);
                 self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.carbon()));
                 self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
+                self.ledger.exported.add(f.gut_elements());
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
         }
@@ -3790,6 +3794,13 @@ impl World {
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
             .par_iter_mut()
             .map(|f| {
+                if let Some(def) = world.animals.defs.get(f.a.species as usize).filter(|d| d.gramma.is_some()) {
+                    // a fish swims its own way, not as a crawler
+                    crate::animal::gramma::fish_turn(world, cache, def, f, DT_S);
+                    f.a.age_s += DT_S;
+                    f.a.since_meal_s += DT_S;
+                    return (crate::animal::crab::standing(), Moved::Stayed);
+                }
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
@@ -3835,6 +3846,7 @@ impl World {
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
+        crate::animal::gramma::fish_eat(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3904,7 +3916,15 @@ impl World {
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let taste = crate::animal::crab::with_own_taste(def, f);
         let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
-        let mut ate = if f.a.on_glass {
+        let mut ate = if let (Some(gd), Some(c)) = (&def.gramma, f.fish.as_deref_mut()) {
+            // a fish digests the food in its gut: it passes through the open water's particles, from
+            // which an animal's meals are booked
+            let food = crate::animal::gramma::digested(gd, c, dt_s);
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(food) {
+                self.pool[field as usize] += v;
+            }
+            Intake { particles: vec![(None, food)], ..Intake::default() }
+        } else if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
                 Some(slot) => graze_slot_scaled(self, cache, &taste, slot, eat, dt_s, scale),
@@ -3930,6 +3950,10 @@ impl World {
             c.mind.reward += reward;
             c.reward_today += f64::from(reward);
         }
+        if let Some(c) = f.fish.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -3948,6 +3972,9 @@ impl World {
             self.pool[Field::PomC as usize] += eggs;
             self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
             self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.fish.as_ref().map_or([0.0; 3], |c| c.gut)) {
+                self.pool[field as usize] += v;
+            }
             return false;
         }
         f.a.c += r.d_c;
@@ -3963,7 +3990,7 @@ impl World {
             self.crab_brood(f, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
-        } else if r.ate_c > 0.0 {
+        } else if r.ate_c > 0.0 && f.fish.is_none() {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];

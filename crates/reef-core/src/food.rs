@@ -35,7 +35,16 @@ const SALT_MEAL: u64 = 0xF00D_0001;
 const SALT_DRIFT: u64 = 0xF00D_0002;
 
 /// The particles a morsel crumbles into, in the order of `Morsel::left`.
-const PARTICLES: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
+pub(crate) const PARTICLES: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
+
+/// The elements of `left` mol of carbon, nitrogen and phosphorus of food.
+pub fn food_elements(left: [f64; 3]) -> Elements {
+    let mut e = Elements::default();
+    for (f, v) in PARTICLES.into_iter().zip(left) {
+        e.add(field_elements(f).scaled(v));
+    }
+    e
+}
 
 /// A piece of food in the front layer's water.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,9 +69,7 @@ pub struct Food {
 impl Food {
     pub fn elements(&self) -> Elements {
         self.morsels.iter().fold(Elements::default(), |mut e, m| {
-            for (f, v) in PARTICLES.into_iter().zip(m.left) {
-                e.add(field_elements(f).scaled(v));
-            }
+            e.add(food_elements(m.left));
             e
         })
     }

@@ -3450,3 +3450,19 @@ Entered before any tank ran with it. No parameter of the file changed; these are
 - **The ring** (author's call): 6 cm wide, over the calmest front surface water, 10 cm from both walls and a
   fifth of the tank's length from the overflow. Without it the current carries loose food round a half
   tank in about 20 s, and no place would be a feeding place.
+
+## 2026-12-28: a simple royal gramma (stage 4, part 2)
+
+Entered before any tank ran with it. The body's numbers and their sources are in
+`animals/gramma/species.toml`; hardly anything was measured on this species. Constants of the code:
+
+- **Memory** (`animal/food_memory.rs`): places about 10 cm long and three heights, 24 hours that overlap by
+  a spread of 0.6 h, a rate of 0.2 per ten minutes of looking (all from the toy test); food seen counts as
+  1 - exp(-c / 2.5e-4 mol C), half a day's need of a 5 cm fish (author's call).
+- **Reading the memory**: an expectation `v` is read as v / (v + 0.05), because a meal is in sight for some minutes
+  of an hour only (author's call). The written behaviour waits from 0.3 on, with a gut at most 0.6 full.
+- **Written behaviour** (author's calls): food in sight with a gut at most 0.9 full: forage; after a quarter of
+  a day unfed, every second choice is to explore; else hover.
+- **It grows only from more than half of its fullest reserve** (author's call), so that growing does not starve it.
+- **Dark** is the crab's `SEED_DAY_LIGHT`, read in the front layer before its place, not in its hole.
+- It holds its place against the current, and swims the shortest open way (author's calls).

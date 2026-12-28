@@ -268,6 +268,7 @@ impl Animals {
                     blocked: f.blocked,
                     shell_mol: 0.0,
                     crab: None,
+                    fish: None,
                 }
             })
             .collect();

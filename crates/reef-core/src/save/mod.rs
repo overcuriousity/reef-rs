@@ -109,7 +109,8 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// (2026-12-19, stage 3 patch 4, design 2026-12-13-stage3-patch4-aiptasia-design.md).
 /// 28: a crab's inherited network, what it learned and what it is doing (`Forager::crab`)
 /// (2026-12-24, stage 3 patch 5, design 2026-12-19-stage3-patch5-crab-design.md).
-/// 29: the feeding ring and the food in the water (`World::food`) (2026-12-28, stage 4, design
+/// 29: the feeding ring and the food in the water (`World::food`) and a gramma's
+/// network, memory and what it is doing (`Forager::fish`) (2026-12-28, stage 4, design
 /// 2026-12-27-stage4-royal-gramma-design.md). It grows in place until the release of stage 4.
 /// This program reads formats 9 to 29; format 9 is carried to
 /// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`, 14 to
