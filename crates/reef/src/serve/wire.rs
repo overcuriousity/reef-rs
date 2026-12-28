@@ -518,11 +518,11 @@
 //!   "lamp_strength_max","turbines":[{"x","y","depth","dir","turnover_per_h"}],"turbine_max"}`, in the units of the commands below; the lamp's strength is its
 //!   photon flux at the surface at full power, the warm channel left out, in µmol/m²/s.
 //! - `GET /api/advice` (public): the keeper's advice from the tank as it is now:
-//!   `{"step","feeding":{"suggested_g_day","cap_g_day","groups":[{"group","count",
+//!   `{"step","feeding":{"suggested_g_day","times_s","cap_g_day","groups":[{"group","count",
 //!   "suggested_g_day","eaten_yesterday_g"}]},"water":{"due","suggested_fraction",
 //!   "next_change_step","trend_days","readings":[{"field","now","limit","over",
 //!   "trend_per_day"}]}}`: the groups `corals`, then one per animal species by its name
-//!   (its `feed_share` of its animals' carbon; what its animals ate the day before, of all
+//!   (`times_s`: when to feed it, seconds of the day; its `feed_share` of its animals' carbon; what its animals ate the day before, of all
 //!   food). The
 //!   readings are nitrate, phosphate, ammonia and nitrite in mol/m³, their limits from
 //!   `params/advice.toml`, the trend in mol/m³ per tank day over its last days from the

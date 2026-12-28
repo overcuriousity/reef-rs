@@ -31,13 +31,15 @@ export function perMealG(dayG, meals) {
   return g / meals;
 }
 
-// What Feed now is filled with: one meal's worth of the day's suggestion, or the whole
-// suggestion while the feeder gives no meals; 0 without advice.
+// The meal times the advice names (two for a fish), else one at noon.
+const advisedTimes = (advice) => advice?.feeding?.times_s ?? defaultTimes(1);
+
+// What Feed now is filled with: one meal's worth of the day's suggestion, by the feeder's meals or, while
+// it gives none, by the advised ones; 0 without advice.
 export function feedNowG(advice, feeder) {
   const day = advice && advice.feeding ? advice.feeding.suggested_g_day : 0;
   if (!(day > 0)) return 0;
-  const meals = feeder && feeder.times_s ? feeder.times_s.length : 0;
-  return meals > 0 ? day / meals : day;
+  return day / (feeder?.times_s?.length || advisedTimes(advice).length || 1);
 }
 
 // A mass as people write it: whole mg under 1 g, else g with one decimal.
@@ -209,7 +211,7 @@ export class Care {
     for (const b of this.root.querySelectorAll("[data-meals]")) {
       b.addEventListener("click", () => {
         this.typed.add("feeder");
-        this.setMeals(Number(b.getAttribute("data-meals")), defaultTimes(Number(b.getAttribute("data-meals"))));
+        this.setMeals(Number(b.getAttribute("data-meals")), this.timesFor(Number(b.getAttribute("data-meals"))));
       });
     }
     this.part("use-suggested").addEventListener("click", () => {
@@ -250,6 +252,12 @@ export class Care {
     }
     this.readEquipment();
     if (this.advice) this.advice.refresh();
+  }
+
+  // The times of `n` meals a day: the advised ones when they are as many.
+  timesFor(n) {
+    const advised = advisedTimes(this.advice?.latest);
+    return advised.length === n ? advised : defaultTimes(n);
   }
 
   // The meals a day and their times, into the feeder's form (more than four, as the server may
@@ -310,9 +318,9 @@ export class Care {
         this.setMeals(f.times_s.length, f.times_s);
         this.part("day-mg").value = String(Math.round(f.grams * f.times_s.length * 1000));
       } else {
-        // turned on again it starts from one meal of the grams it kept, else the suggestion
-        this.setMeals(1, defaultTimes(1));
+        // turned on again it starts from the advised meals of the grams it kept, else the suggestion
         const a = this.advice && this.advice.latest;
+        this.setMeals(advisedTimes(a).length, advisedTimes(a));
         this.part("day-mg").value = f.grams > 0 ? String(Math.round(f.grams * 1000)) :
           a && a.feeding ? String(Math.round(a.feeding.suggested_g_day * 1000)) : "";
       }

@@ -16,7 +16,8 @@ const MEAL_AT_S: u32 = 12 * 3600;
 const FISH_MEALS_AT_S: [u32; 2] = [10 * 3600, 16 * 3600];
 
 /// When the day's food is given by itself.
-fn meal_times(world: &World) -> Vec<u32> {
+/// When automatic feeding feeds this tank, seconds of its day.
+pub fn meal_times(world: &World) -> Vec<u32> {
     if world.animals.foragers.iter().any(|f| f.fish.is_some()) { FISH_MEALS_AT_S.to_vec() } else { vec![MEAL_AT_S] }
 }
 

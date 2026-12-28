@@ -182,7 +182,8 @@ pub const SEED_FOOD: f32 = 0.05;
 /// at least while food is in sight, s (author's calls).
 const LACK_S: f64 = 60.0;
 const LOOK_AGAIN_S: f64 = 20.0;
-/// Harm that rises by more than this in a step makes it choose anew (the crab's).
+/// Harm that rises by more than this in a step startles it (the crab's). Foul water harms far slower, and
+/// nothing else hurts a fish yet: this is for what may.
 const HARM_JUMP: f32 = 0.05;
 /// Food is new to it after so long without any in sight, and it remembers where it was in the first
 /// moments, s (author's calls, 2026-12-28: the current spreads a meal within some minutes, and what drifts
@@ -330,12 +331,21 @@ fn lamp_seen(w: &World) -> f32 {
     light_before(w, (Layer3::Front, w.food.ring / FINE as u16, 0))
 }
 
-/// Startles every gramma that sees as far as (x, y), fine cells: it darts to its hole.
-pub(crate) fn startle(w: &mut World, x: f32, y: f32) {
-    for f in &mut w.animals.foragers {
-        let Some(gd) = w.animals.defs.get(f.a.species as usize).and_then(|d| d.gramma.as_ref()) else { continue };
-        if let Some(c) = f.fish.as_deref_mut().filter(|_| (f.a.x - x).hypot(f.a.y - y) <= gd.sight_fine) {
-            c.startled_s = gd.startled_s;
+/// The keeper's hand at (x, y), `radius` wide, fine cells: every gramma that sees some of it darts to its
+/// hole. One in its hole or in the dark sees nothing.
+pub(crate) fn startle(w: &mut World, x: f32, y: f32, radius: f32) {
+    let reach = (radius / FINE as f32).ceil() as i32;
+    let sees_hand = |f: &Forager| {
+        let gd = w.animals.defs.get(f.a.species as usize)?.gramma.as_ref()?;
+        let at = cell_of(w, f);
+        let looks = !f.fish.as_ref()?.hidden && light_before(w, at) > SEED_DAY_LIGHT;
+        let mut hand = (-reach..=reach).flat_map(|i| (-reach..=reach).map(move |j| ((i * FINE as i32) as f32, (j * FINE as i32) as f32)));
+        (looks && hand.any(|(i, j)| i.hypot(j) <= radius && sees(w, at, x + i, y + j, gd.sight_fine))).then_some(gd.startled_s)
+    };
+    let startled: Vec<_> = w.animals.foragers.iter().map(sees_hand).collect();
+    for (f, s) in w.animals.foragers.iter_mut().zip(startled) {
+        if let (Some(c), Some(s)) = (f.fish.as_deref_mut(), s) {
+            c.startled_s = s;
         }
     }
 }
@@ -1005,6 +1015,73 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn sunrise_does_not_startle() {
+        let mut w = with_fish(8);
+        let dark = lamp_seen(&w);
+        for _ in 0..90 {
+            w.step();
+            assert_eq!(fish(&mut w).startled_s, 0.0);
+        }
+        assert!(lamp_seen(&w) > dark, "the lamp comes on");
+    }
+
+    #[test]
+    fn the_keepers_hand_startles_only_what_sees_it() {
+        let mut w = with_fish(12);
+        steps(&mut w, 3);
+        let at = cell_of(&w, w.animals.foragers.last().unwrap());
+        let (x, y) = middle(at);
+        let sight = w.animals.defs[6].gramma.as_ref().unwrap().sight_fine;
+        let cells = (0..w.grid.h as u16).flat_map(|y| (0..w.grid.w as u16).map(move |x| (x, y)));
+        let behind = cells.map(|(x, y)| middle((Layer3::Front, x, y))).find(|p| far(at, p.0, p.1) < sight && !sees(&w, at, p.0, p.1, sight));
+        let behind = behind.expect("a place it does not see");
+        startle(&mut w, behind.0, behind.1, 0.0);
+        assert_eq!(fish(&mut w).startled_s, 0.0, "behind the rock");
+        fish(&mut w).hidden = true;
+        startle(&mut w, x, y, 2.0);
+        assert_eq!(fish(&mut w).startled_s, 0.0, "in its hole");
+        fish(&mut w).hidden = false;
+        startle(&mut w, x, y, 2.0);
+        assert_eq!(fish(&mut w).startled_s, 180.0);
+    }
+
+    #[test]
+    fn it_does_not_see_prey_through_rock() {
+        let mut w = with_prey(1.0, 1.0);
+        let at = cell_of(&w, w.animals.foragers.last().unwrap());
+        let reach = w.animals.defs[6].gramma.as_ref().unwrap().prey_sight_fine;
+        assert!(sees_animal(&w, at, &w.animals.list[0], reach));
+        let water: Vec<Cell> = (0..w.grid.h as u16)
+            .flat_map(|y| (0..w.grid.w as u16).map(move |x| (Layer3::Rock, x, y)))
+            .filter(|c| open(&w, *c))
+            .collect();
+        let parted = water.iter().find_map(|a| {
+            let b = water.iter().map(|b| middle(*b)).find(|b| far(*a, b.0, b.1) < reach && !clear(&w, Layer3::Rock, *a, b.0, b.1))?;
+            Some((*a, b))
+        });
+        let (from, there) = parted.expect("water on both sides of a rock");
+        let prey = &mut w.animals.list[0];
+        (prey.layer, prey.x, prey.y) = (Layer3::Rock, there.0, there.1);
+        assert!(!sees_animal(&w, from, &w.animals.list[0], reach));
+    }
+
+    #[test]
+    fn it_starves_without_food() {
+        let mut w = with_fish(12);
+        w.animals.defs[6].body.starve_days = 1.0e-9;
+        let before = w.inventory();
+        steps(&mut w, 2);
+        assert_eq!(w.animals.foragers.iter().filter(|f| f.fish.is_some()).count(), 1, "it lives on its reserve");
+        let f = w.animals.foragers.last_mut().unwrap();
+        f.a.reserve = 0.0;
+        f.fish.as_mut().unwrap().gut = [0.0; 3];
+        let spent = w.inventory();
+        (0..7).for_each(|_| w.step()); // (its body steps once a minute)
+        assert!(w.animals.foragers.iter().all(|f| f.fish.is_none()), "it has starved");
+        assert!(w.drift_since(spent) < 1e-9 && before != spent);
+    }
+
+    #[test]
     fn exploring_it_takes_a_crevice_for_a_place_on_the_face() {
         let mut w = with_fish(12);
         let cache = w.build_cache();
@@ -1034,6 +1111,10 @@ pub(crate) mod tests {
         w.pool[Field::Tan as usize] = 1.0e3;
         assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("ammonia"));
         w.pool[Field::Tan as usize] = tan;
+        let no2 = w.pool[Field::No2 as usize];
+        w.pool[Field::No2 as usize] = 1.0e3;
+        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("nitrite"));
+        w.pool[Field::No2 as usize] = no2;
         let before = w.inventory();
         buy(&mut w).unwrap();
         assert!(w.drift_since(before) < 1e-12);

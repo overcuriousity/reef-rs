@@ -1,10 +1,23 @@
-# The sheet of the royal gramma: what a keeper reads about it. Written for the parts built so far;
-# the shop does not sell it yet.
+# The sheet of the royal gramma: what a keeper reads about it.
+#
+# Every care statement says what the fish does in this simulation, and names what it rests on.
 
 summary = "A small violet and yellow fish that keeps a hole in the rock. By day it hovers near it, at night it hides in it. It learns where and at what time food comes."
 
 origin = "Caribbean reefs, under ledges and in caves."
 
 [[care]]
-text = "It eats the food that falls into the tank, as long as it sees it."
+text = "Feed it twice a day. One meal fills it but does not last it a day; what lives in the rock is not enough for it."
+source = "Its gut and what it burns (species file), and the prey counted in the crab's third 30-day check; the design 2026-12-27"
+
+[[care]]
+text = "It catches copepods, amphipods and bristle worms that leave the rock."
+source = "The design 2026-12-27; which prey it takes is an assumption of this simulation"
+
+[[care]]
+text = "One to a tank: two would fight. It needs clean water and a crevice of its own."
+source = "Keepers' reports on royal grammas (the design 2026-12-27)"
+
+[[care]]
+text = "A hand in the water or a sudden change of the light sends it into its hole for some minutes."
 source = "The design 2026-12-27; an assumption of this simulation"

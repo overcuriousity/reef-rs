@@ -83,7 +83,8 @@ export function sheetRows(answer) {
         break;
       case "food":
         row.value = (needs.feeds_on || []).join(", ") || "food in water";
-        row.note = answer.kind === "animal"
+        row.note = c.limit != null ? `fed: ${plain(c.value * 1000)} mg a day, ≥ ${plain(c.limit * 1000)}`
+          : answer.kind === "animal"
           ? `films: ${figure(c.value) ?? "0"} mol C`
           : `water: ${figure(c.value) ?? "no reading"} mol C/m³`;
         break;

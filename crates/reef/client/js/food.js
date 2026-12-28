@@ -22,6 +22,8 @@ export class FoodMotion {
   constructor() {
     this.food = null;
     this.from = [];
+    this.depth = [];
+    this.next = 0;
     this.ms = 0;
     this.dur = 0;
   }
@@ -31,12 +33,16 @@ export class FoodMotion {
     if (food === this.food) return;
     const old = this.places(nowMs);
     const free = old.map(() => true);
+    const oldDepth = this.depth;
+    this.depth = [];
     this.from = !food ? [] : Array.from({ length: food.n }, (_, i) => {
       let best = -1, least = Infinity;
       old.forEach(([x, y], k) => {
         const d = (x - food.x[i]) ** 2 + (y - food.y[i]) ** 2;
         if (free[k] && d < least) [best, least] = [k, d];
       });
+      // a morsel keeps the depth it is drawn at, a share of the front layer's
+      this.depth.push(best < 0 ? (this.next++ * 0.618) % 1 : oldDepth[best]);
       if (best < 0) return [food.x[i], food.y[i]];
       free[best] = false;
       return old[best];

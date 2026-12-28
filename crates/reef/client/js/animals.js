@@ -93,6 +93,9 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
   return [p.px, p.py, p.depth];
 }
 
+// Whether animal `i`, drawn at `p`, is a fish on its way into its hole: it is seen until it is there.
+const entering = (animals, i, p) => p.moving === true && animals.fish?.has(animals.id[i]) === true;
+
 // Whether animal `i` is a crab out of sight in its shelter or a fish in its hole.
 const concealed = (animals, i) => (animals.crab?.get(animals.id[i]) ?? animals.fish?.get(animals.id[i]))?.hidden === true;
 
@@ -108,8 +111,8 @@ export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden =
   let bestKey = Infinity;
   const maxD2 = PICK_PX * PICK_PX;
   for (let i = 0; i < animals.n; i++) {
-    if (!showHidden && concealed(animals, i)) continue;
     const p = placeAt(i);
+    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const sp = spriteOf ? spriteOf(i) : null;
     const sprite = sp && sp.sprite ? sp.sprite : sp;
     let d2;
@@ -171,8 +174,8 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
     return { px, py, depth };
   });
   for (let i = 0; i < animals.n; i++) {
-    if (!showHidden && concealed(animals, i)) continue;
     const p = at(i);
+    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const d = p.depth;
     const nearer = animals.layer[i] === GLASS || d < FRONT_TO;
     if (nearer !== (pass === "front")) continue;

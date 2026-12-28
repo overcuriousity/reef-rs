@@ -30,7 +30,7 @@
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
 import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE, PICK_PX } from "./animals.js";
-import { drawPlace, footOf, offsetOf } from "./animalplace.js";
+import { drawPlace, footOf, rockAbove, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
@@ -97,7 +97,7 @@ const FOOD_REFLECTANCE = Array.from({ length: 16 }, (_, k) => 0.12 + 0.045 * k);
 // to the rock.
 function fishOf(animals, i, headingRad, world) {
   const fish = animals.fish?.get(animals.id[i]);
-  const over = fish?.doing === "hover" && footOf(world, animals.layer[i], animals.x[i], animals.y[i])[1] === -1;
+  const over = fish?.doing === "hover" && rockAbove(world, animals.layer[i], animals.x[i], animals.y[i]);
   return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over });
 }
 
@@ -553,6 +553,7 @@ export class CoralScene {
       const from = this.animalOffFrom[i], to = this.animalOffTo[i];
       const off = [from[0] + (to[0] - from[0]) * m.t, from[1] + (to[1] - from[1]) * m.t];
       const p = drawPlace(world, animals, i, view, { x: m.x, y: m.y, depth, off });
+      p.moving = m.t < 1;
       if (m.t > 0 && m.t < 1) p.hideDepth = Math.min(m.depthFrom, m.depthTo);
       return p;
     };
@@ -821,7 +822,7 @@ export class CoralScene {
     for (let i = -2 * RING_FINE; i <= 2 * RING_FINE; i++) put(food.ring + i / 2, 0, RING_DEPTH, RING_REFLECTANCE);
     const [near, far] = ANIMAL_BANDS[1];
     this.foodMotion.places(this.animalMs).forEach(([x, y], i) => {
-      put(x, y, near + ((i * 0.618) % 1) * (far - near), FOOD_REFLECTANCE);
+      put(x, y, near + this.foodMotion.depth[i] * (far - near), FOOD_REFLECTANCE);
     });
   }
 

@@ -96,6 +96,13 @@ export function footOf(world, layer, fx, fy) {
   return [0, 1];
 }
 
+// Whether rock is over the environment cell of (fx, fy) in `layer`: what swims there is under a ledge.
+export function rockAbove(world, layer, fx, fy) {
+  const kinds = world && cellsOf(world, layer);
+  const cy = Math.floor(fy / FINE) - 1;
+  return !!kinds && cy >= 0 && kinds[cy * world.w + Math.floor(fx / FINE)] === ROCK;
+}
+
 // Where animal `i` of `animals` (animals.js parseAnimals) is drawn: `{ px, py, depth }`, the
 // picture's art pixels (not rounded) and the depth share. `view` is `{ tankW, cellPx, bedY }`:
 // the tank's length in art pixels, art pixels per environment cell, and the scene's bed top

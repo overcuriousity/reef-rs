@@ -2205,7 +2205,7 @@ impl World {
             }
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
-                crate::animal::gramma::startle(self, x as f32, y as f32);
+                crate::animal::gramma::startle(self, x as f32, y as f32, radius_cells as f32);
             }
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;

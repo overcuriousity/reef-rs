@@ -3,6 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { DARK, DEEP, GOLD, GRAMMA_REFLECTANCE, VIOLET, YELLOW, grammaSprite } from "../client/js/gramma.js";
+import { AnimalMotion } from "../client/js/animalmotion.js";
+import { rockAbove } from "../client/js/animalplace.js";
+import { drawAnimals } from "../client/js/animals.js";
 import { FoodMotion, parseFood } from "../client/js/food.js";
 
 // the mean column of the pixels of the given colours
@@ -47,7 +50,29 @@ test("morsels fall from the nearest place before", () => {
   // the first is eaten, the second has fallen
   m.take({ ring: 0, n: 1, x: [10], y: [8] }, 1000, 1000);
   assert.deepEqual(m.places(1500), [[10, 4]]);
+  assert.deepEqual(m.depth, [0.618], "it keeps its depth");
   assert.ok(m.busy(1500) && !m.busy(2000));
   m.take(null, 2000, 1000);
   assert.deepEqual(m.places(2000), []);
+});
+
+test("it hangs under a ledge, a whole cell over it", () => {
+  const world = { w: 2, h: 2, kinds: [1, 0, 0, 0], frontKinds: [0, 0, 0, 0] };
+  assert.ok(rockAbove(world, 0, 1, 3));
+  assert.ok(!rockAbove(world, 0, 3, 3) && !rockAbove(world, 1, 1, 3) && !rockAbove(world, 0, 1, 1));
+});
+
+test("startled it darts home and is seen until it is there", () => {
+  const fish = (x, hidden, startled) => ({ n: 1, id: [8], species: [0], x: [x], y: [2], layer: [1], fish: new Map([[8, { hidden, startled }]]) });
+  const m = new AnimalMotion();
+  m.take(fish(0, false, false), 1n, 0, ["gramma"]);
+  const home = fish(20, true, true);
+  m.take(home, 2n, 1000, ["gramma"]);
+  const seen = (ms) => {
+    const pixels = new Uint8ClampedArray(4 * 40 * 8), p = m.at(0, ms);
+    drawAnimals(pixels, 40, 2, home, "front", () => [255, 255, 255], null, null, null, () => ({ px: p.x, py: p.y, depth: 0, moving: p.t < 1 }));
+    return pixels.some((v) => v > 0);
+  };
+  assert.ok(m.at(0, 1350).x > 10 && seen(1350));
+  assert.ok(m.at(0, 1701).x === 20 && !seen(1701));
 });

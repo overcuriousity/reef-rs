@@ -21,6 +21,7 @@ test("feed_now_is_one_meal_of_the_suggestion", () => {
   const advice = { feeding: { suggested_g_day: 0.15 } };
   assert.equal(feedNowG(advice, { times_s: [1, 2], grams: 0.1 }), 0.075);
   assert.equal(feedNowG(advice, { times_s: [], grams: 0.1 }), 0.15);
+  assert.equal(feedNowG({ feeding: { suggested_g_day: 0.15, times_s: [36000, 57600] } }, { times_s: [], grams: 0.1 }), 0.075);
   assert.equal(feedNowG(null, { times_s: [1], grams: 0.1 }), 0);
 });
 

@@ -327,6 +327,17 @@ fn animal_species(world: &World, idx: usize) -> Value {
     let no2_limit = advice.no2_limit.min(0.1 * def.body.no2_tol);
     let o2_safe = 2.0 * def.body.o2_min;
     let food_c = animal_grazeable_c(world, def);
+    // a fish lives on what the feeder gives: half of what the advice names for it keeps it (author's call:
+    // it burns about 4 % of its carbon a day, the advice is 10 %)
+    let food = match &def.gramma {
+        Some(gd) => {
+            let c = gd.c_bought * (1.0 + 0.5 * def.body.reserve_max);
+            let need = 0.5 * def.body.feed_share * c / world.params.equipment.food_c;
+            let fed = world.equip.feeder.grams * world.equip.feeder.times_s.len() as f64;
+            json!({ "need": "food", "met": fed >= need, "value": fed, "limit": need })
+        }
+        None => json!({ "need": "food", "met": food_c > 0.0, "value": food_c }),
+    };
     let suggested = suggested_sim_animals(world, def).unwrap_or(0);
     let current_sim = world.animals.foragers.iter().filter(|x| usize::from(x.a.species) == idx).count() as u32;
     let rep = u32::from(def.represents);
@@ -337,7 +348,7 @@ fn animal_species(world: &World, idx: usize) -> Value {
         json!({ "need": "oxygen", "met": at(Field::O2) >= o2_safe, "value": at(Field::O2), "limit": o2_safe }),
         json!({ "need": "ammonia", "met": at(Field::Tan) <= tan_limit, "value": at(Field::Tan), "limit": tan_limit }),
         json!({ "need": "nitrite", "met": at(Field::No2) <= no2_limit, "value": at(Field::No2), "limit": no2_limit }),
-        json!({ "need": "food", "met": food_c > 0.0, "value": food_c }),
+        food,
         json!({ "need": "stocking", "met": current_sim < suggested, "value": current_heads, "limit": suggested_heads }),
     ];
     json!({
@@ -2730,6 +2741,18 @@ mod tests {
         assert_eq!(v["species"][sp]["heads"][at].as_u64(), Some(1));
         let all: u64 = v["species"][sp]["heads"].as_array().unwrap().iter().map(|h| h.as_u64().unwrap()).sum();
         assert_eq!(all, 1);
+    }
+
+    #[test]
+    fn a_fish_needs_a_feeder_that_feeds_enough() {
+        let mut w = crate::test_world::small(3, 0);
+        let mut food = |grams: f64, times_s: Vec<u32>| {
+            w.equip.feeder = reef_core::equipment::Feeder { grams, times_s };
+            let v = answer(&w, &Question::Species { name: "gramma".into() }, false).unwrap();
+            v["checks"].as_array().unwrap().iter().find(|c| c["need"] == "food").unwrap()["met"] == true
+        };
+        assert!(!food(0.05, vec![]) && !food(0.001, vec![36_000]));
+        assert!(food(0.025, vec![36_000, 57_600]));
     }
 
     #[test]

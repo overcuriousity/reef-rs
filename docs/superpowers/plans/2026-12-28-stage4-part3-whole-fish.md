@@ -35,8 +35,11 @@ once the second learning test has passed (`docs/gates-stage4.md`). Execution: na
 | startled for | 180 s in its hole | spec: "a few minutes" |
 | a jump in light | the lamp's light at the surface changes by a fifth of its scale in a step | author's call; the lamp's own ramps are far slower |
 | prey worth going for | one copepod in sight; five count as much | author's call |
-| Disturb startles from | its sight, 50 cm | author's call |
+| Disturb startles | one that sees the hand: within 50 cm, no rock between, not in its hole or the dark | author's call |
 | a better hole | a crevice for one that has only a place on the rock's face | author's call: were nearness to the food better, it would move to the ring and the waiting could not be measured |
+
+**Found by the review:** no harm in the simulation is sharp enough to startle it (foul water harms slowly); the
+reflex stays for what may. A tank without rock cannot be made, so only "every hole taken" is tested.
 
 **Left out:** drifting larvae. They are counts mixed in the open water and have no place to strike at.
 
