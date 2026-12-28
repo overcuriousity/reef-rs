@@ -23,3 +23,24 @@
 - A failed condition goes to the owner before anything is changed.
 
 Run by `crates/reef-core/tests/gramma_check.rs`.
+
+### Result, 2026-12-28: passed as written
+
+Days 15 to 21 together, share of the time at the spot (data: the project's `gramma/learning-test/`):
+
+| seed | fish, before meals | fish, other lit hours | twin, before meals | twin, other lit hours |
+|---|---|---|---|---|
+| 10 | 1.00 | 0.022 | 0.079 | 0.002 |
+| 11 | 0.24 | 0.024 | 0.001 | 0.003 |
+| 12 | 0.21 | 0.013 | 0.001 | 0.000 |
+
+All six fish lived without harm, held their weight, and kept their hole; books within 4e-13.
+
+**What the condition does not say.** The time is learned in every tank: before meals the fish was at "wait" for
+nearly all of the half hour. The place is learned well in seed 10 only. In seeds 11 and 12 the fish mostly waited at another
+place at the surface, because drifting food is seen there too and its memory expects almost the same at
+three or four surface places (0.045 to 0.057), so that small differences decide from day to day. In seed 12
+the ring's own place even stands behind its neighbours. In seed 10 the fish waited in the place next to the ring's, which
+is within 10 cm of it. Nothing was changed after the run.
+
+Before the run a first start of it was stopped with no data written, to put right what the code's review had found.
