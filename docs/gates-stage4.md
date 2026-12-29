@@ -167,3 +167,10 @@ Data: the project's `gramma/hiding-run/`. Books within 3e-13. Change of the mean
 - **For the proofs:** by these numbers the design's second proof would show copepods that hide more in both groups.
 - **What it does not say.** Young tanks whose copepods were still multiplying, so the crowded, hungry hiding place of the design was not seen; no
   corals; a hunter much stronger than a gramma; a guessed 30 % of first differences.
+
+### Again, with the faults outside put right
+
+**Written 2026-12-29 before the runs.** The copepods outside starved by a fault, not by nature (`docs/params-changelog.md`, same day). Seen before: eight hours
+of two grown-in tanks, in which copepods on surfaces outside now gain as much as hidden ones. Same tanks, seeds and hunter, places that keep the
+differences, 30 % of first differences, 20 days, judged as above; and the two tanks without a fish started three times as shy, against the
+same seeds without a fish and with the usual start.

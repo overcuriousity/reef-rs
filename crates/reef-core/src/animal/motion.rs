@@ -160,7 +160,9 @@ fn cross_depth(w: &World, g: &mut Animal, out: &[f32; S_OUT], wants_hold: bool) 
 ///   output 2 times its swimming speed, and then takes the water's turbulent step there
 ///   (`drift::turbulent_step`; not in a jump, nor in the back layer).
 /// - A jump (output 7 above 0.5) lets go of any surface and moves it its species' `jump_mm` in
-///   the direction of outputs 0 and 1 in this step, in place of its swimming, plus the current.
+///   the direction of outputs 0 and 1 at once, in place of its swimming: it takes milliseconds, so the
+///   current does not hold it back. Landing on a surface it clings there; in open water the
+///   current then carries it for the step.
 /// - A move is taken in parts of at most half a fine cell and stops before rock, sand, coral,
 ///   the glass and the water's surface.
 /// - An animal in the back layer within one environment cell of the overflow leaves the tank.
@@ -204,8 +206,9 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
     let speed = out[SOUT_SPEED].clamp(0.0, 1.0) as f64
         * scale
         * if crawling { def.body.speed_crawl } else { def.body.speed_swim };
-    // a jump is its whole distance in this step, in place of its swimming
-    let speed = if jumps && len > 0.0 { def.body.jump_mm / 1000.0 / dt_s } else { speed };
+    // a jump is its whole distance at once, in place of its swimming
+    let leaps = jumps && len > 0.0;
+    let speed = if leaps { def.body.jump_mm / 1000.0 / dt_s } else { speed };
     let swim_v = [dir[0] * speed, dir[1] * speed];
     if speed > 0.0 && len > 0.0 && !crawling {
         g.heading = dir[1].atan2(dir[0]) as f32;
@@ -254,6 +257,26 @@ pub fn move_animal(w: &World, g: &mut Animal, out: &[f32; S_OUT], dt_s: f64) -> 
         // and slide along glass/rock/coral walls instead of freezing against a boundary.
         const MAX_SWIM_SUBSTEPS: usize = 4000;
         let mut t_left = dt_s;
+        if leaps {
+            let (jx, jy) = (swim_v[0] * dt_s / FINE_M, swim_v[1] * dt_s / FINE_M);
+            let parts = ((jx.abs().max(jy.abs()) / PART_CELLS).ceil() as usize).clamp(1, MOST_PARTS);
+            let (px, py) = (jx / parts as f64, jy / parts as f64);
+            for _ in 0..parts {
+                let tries = [(px, py), (px, 0.0), (0.0, py)];
+                match tries
+                    .iter()
+                    .filter(|&&(ax, ay)| ax != 0.0 || ay != 0.0)
+                    .find_map(|&(ax, ay)| ok(face, x + ax, y + ay).map(|f| (ax, ay, f)))
+                {
+                    Some((ax, ay, f)) => (x, y, face) = (x + ax, y + ay, f),
+                    None => break,
+                }
+            }
+            if layer != Layer3::Back && matches!(spot_at(w, layer, x, y), Spot::Surface { .. }) {
+                t_left = 0.0;
+            }
+        }
+        let swim_v = if leaps { [0.0; 2] } else { swim_v };
         for _ in 0..MAX_SWIM_SUBSTEPS {
             if t_left <= 1e-12 {
                 break;
@@ -544,6 +567,20 @@ mod tests {
         // 0.5 (every default) is no jump
         let mut idle = animal(1, fx as f32 + 0.5, fy as f32 + 0.5);
         assert_eq!(move_animal(&w, &mut idle, &outputs(0.5, 0.0, 0.0, 0.0, 0.5), DT_S), Moved::Stayed);
+    }
+
+    #[test]
+    fn a_jump_gets_away_against_the_current() {
+        // a current of 5 cm/s, far faster than a jump's 8 mm spread over the step
+        let w = with_current(crate::testutil::small_world(7), |_, _| [-0.05, 0.0, 0.0], 0.0);
+        let f = w.grid.h * FINE;
+        let floor = |x: usize| (0..f).find(|&y| matches!(where_is(&w, Layer3::Rock, x, y), Spot::Surface { .. }));
+        let level = |x: usize| floor(x).filter(|&y| (0..4).all(|k| matches!(where_is(&w, Layer3::Rock, x + k, y), Spot::Surface { .. })));
+        let x = (2..w.grid.w * FINE - 6).find(|&x| level(x).is_some()).expect("a level stretch");
+        let mut g = animal(0, x as f32 + 0.5, level(x).unwrap() as f32 + 0.5);
+        move_animal(&w, &mut g, &jump(1.0, 0.5), DT_S);
+        let cells = w.animals.defs[0].body.jump_mm / 1000.0 / FINE_M;
+        assert!((f64::from(g.x) - (x as f64 + 0.5) - cells).abs() < 0.01, "{} from {x}", g.x);
     }
 
     #[test]

@@ -3502,3 +3502,17 @@ Written before any run that uses it.
   10 (author's call: a tenth to ten times the start). A hiding place holds the mean of its animals, by carbon.
 - Same day, after the small run (`docs/gates-stage4.md`): a hiding place holds the mean and the variance of its animals' logarithms. They
   mutate at birth only, inside and outside; one that comes out is drawn from the place's animals. New tanks still start without differences.
+
+## 2026-12-29: copepods and amphipods outside feed as real ones do (two faults, one new number)
+
+Written before any multi-day run with it. The owner's rule, 2026-12-29: choose what follows the species' real behaviour most accurately.
+In the three grown-in tanks of the crab's third check 98 % of the copepods outside stood on the bare side panes, where nothing grows, and lost
+half their carbon a day while the hidden ones gained; under moonlight they never left. Most amphipods outside were stuck beside one coral.
+
+- An animal on a bare side pane goes on down it to the sand or rock at its foot (`senses::sense_rule`).
+- An escape jump is made at once, not against ten seconds of current (`motion::move_animal`).
+- `rule::TISBE_P_TURN` = 1/60 a minute: a copepod swims at night in bouts of about an hour and grazes between them, instead of drifting all
+  night. Copepods leaving a seagrass bed at night, *Tisbe furcata* among them, mostly stay in the water for less than two hours (Walters & Bell, full text
+  read 2026-12-29); the hour is the author's call.
+- Not changed: hidden animals still eat as well as those outside. Real amphipods eat clearly less in shelter near a fish (Beermann et al. 2018, Oecologia,
+  *Echinogammarus marinus*, read 2026-12-29), but the text gives no number, and nothing was found for *Tisbe*.
