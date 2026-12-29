@@ -13,9 +13,10 @@ const BAND_NM = Array.from({ length: B }, (_, b) => 390 + 20 * b);
 const sum = (a) => a.reduce((s, v) => s + v, 0);
 
 // The pigments of crates/reef-core/species/pocillopora_damicornis/species.toml.
-const POCILLOPORIN = { absorb_nm: 560, absorb_width_nm: 30, emit_nm: 560, emit_width_nm: 30, quantum_yield: 0, peak_m2_per_mol_c: 0.2 };
+const POCILLOPORIN = { absorb_nm: 560, absorb_width_nm: 34, emit_nm: 560, emit_width_nm: 30, quantum_yield: 0, peak_m2_per_mol_c: 0.23 };
+// (a red protein as the rules' example; no form of Pocillopora holds one)
 const RED = { absorb_nm: 560, absorb_width_nm: 25, emit_nm: 590, emit_width_nm: 25, quantum_yield: 0.1, peak_m2_per_mol_c: 0.2 };
-const GREEN = { absorb_nm: 490, absorb_width_nm: 25, emit_nm: 515, emit_width_nm: 20, quantum_yield: 0.5, peak_m2_per_mol_c: 1.5 };
+const GREEN = { absorb_nm: 486, absorb_width_nm: 15, emit_nm: 516, emit_width_nm: 15, quantum_yield: 0.58, peak_m2_per_mol_c: 1.29 };
 const HOST_C_M2 = 1.5;
 
 // A seeded random number generator (mulberry32).
@@ -48,12 +49,12 @@ test("pigment_bands_match_the_simulation", () => {
   // `the_pages_pigment_bands_are_the_simulations` (coral::pigment_bands of the green form's
   // pigment)
   const absorb = [
-    0.0007409527, 0.011555044, 0.09741882, 0.4454269, 1.1074696, 1.5, 1.1074696, 0.4454269, 0.09741882,
-    0.011555044, 0.0007409527, 0.00002560182, 4.7516633e-7, 4.723686e-9, 2.5090376e-11, 7.1059395e-14,
+    1.314338e-8, 0.0000144734, 0.0028876489, 0.1085620521, 0.8141892762, 1.29, 0.4394842942, 0.0309860511,
+    0.0004252779, 1.080318e-6, 4.917655e-10, 3.934840e-14, 5.470330e-19, 1.311708e-24, 5.398736e-31, 3.801193e-38,
   ];
   const emit = [
-    4.4390425e-9, 1.0101518e-6, 8.726506e-5, 0.0028888795, 0.03706627, 0.18656039, 0.37211257, 0.2956576,
-    0.09340896, 0.011640696, 0.0005656711, 1.05916e-5, 7.561986e-8, 2.0416589e-10, 2.0714946e-13, 7.861931e-17,
+    5.179742e-15, 7.708321e-11, 2.013497e-7, 0.0000940206, 0.0080933643, 0.1348289802, 0.4621395429, 0.3400774662,
+    0.0530926379, 0.0016639007, 9.875059e-6, 1.065167e-8, 2.036569e-12, 6.800119e-17, 3.929062e-22, 3.905204e-28,
   ];
   const got = pigmentBands(GREEN, BAND_NM);
   for (let b = 0; b < B; b++) {
@@ -61,7 +62,7 @@ test("pigment_bands_match_the_simulation", () => {
     assert.ok(Math.abs(got.emit[b] - emit[b]) < 1e-6, `emit, band ${b}: ${got.emit[b]}`);
   }
   // the bell's own rules
-  assert.equal(Math.max(...got.absorb), Math.fround(1.5));
+  assert.equal(Math.max(...got.absorb), Math.fround(1.29));
   assert.ok(Math.abs(sum(got.emit) - 1) < 1e-6);
   assert.deepEqual(Array.from(pigmentBands(POCILLOPORIN, BAND_NM).emit), new Array(B).fill(0));
   // the bands' edges: band 0 is 380 to 400 nm, sampled in the middle of each nm
@@ -98,7 +99,7 @@ test("never_more_emitted_than_absorbed", () => {
 });
 
 test("no_blue_light_no_green_glow", () => {
-  // The green pigment's absorption is a bell (490 nm, 25 nm wide), so it still takes a little
+  // The green pigment's absorption is a bell (486 nm, 15 nm wide), so it still takes a little
   // light in the bands just above 520 nm, and gives back exactly that much times its yield;
   // from 600 nm up its emission is negligible beside that of the excitation band.
   const full = new Array(B).fill(100);
@@ -106,7 +107,7 @@ test("no_blue_light_no_green_glow", () => {
   const pigments = formPigments([GREEN], BAND_NM);
   const above = (nm) => BAND_NM.map((c) => (c - 10 >= nm ? 255 : 0));
   emitted(above(520), pigments, HOST_C_M2, out, full);
-  const tail = 0.5 * absorbedPhotons(above(520), [GREEN], HOST_C_M2, full);
+  const tail = GREEN.quantum_yield * absorbedPhotons(above(520), [GREEN], HOST_C_M2, full);
   assert.ok(tail > 0 && Math.abs(photonsOf(out, full) - tail) < 1e-6 * tail);
   emitted(above(600), pigments, HOST_C_M2, out, full);
   assert.ok(sum(out) < 1e-3 * tail, `${sum(out)} light bytes against ${tail} from above 520`);
@@ -233,7 +234,7 @@ test("greener_under_blue_than_under_white_at_equal_par", () => {
   assert.ok(green(atPar(blue), []) < green(atPar(white), []));
 });
 
-test("the_pink_form_glows_throughout_living_tissue", () => {
+test("a_form_with_a_red_protein_glows_throughout_living_tissue", () => {
   const light = new Array(B).fill(50);
   const lit = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, RED], green: [] } });
   const plain = drawn({ form: 0, light, pigments: { pink: [POCILLOPORIN, { ...RED, quantum_yield: 0 }], green: [] } });

@@ -99,33 +99,29 @@ name = "pink"
 
 # pocilloporin, a chromoprotein: it absorbs and does not glow
 [[form.pigment]]
-absorb_nm = { value = 560.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
-absorb_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
-emit_nm = { value = 560.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
-emit_width_nm = { value = 30.0, unit = "nm", source = "assumption (recalled from Dove et al. 2001, not opened 2026-12-05)" }
-quantum_yield = { value = 0.0, unit = "photons given back per photon taken", source = "a chromoprotein does not glow (assumption, as above)" }
+absorb_nm = { value = 560.0, unit = "nm", source = "Dove, Takabayashi and Hoegh-Guldberg 1995 (Biol. Bull. 189:288), read 2026-12-08: pocilloporin absorbs most at 560 nm (and at 390 nm, not simulated)" }
+absorb_width_nm = { value = 34.0, unit = "nm", source = "P. damicornis CP-560, 80 nm wide at half height (520 to 600 nm), as tabulated by Riddle, Coral Coloration, Part 5 (reefs.com), read 2026-12-29; 34 nm as the bell's standard deviation (was 30, an assumption)" }
+emit_nm = { value = 560.0, unit = "nm", source = "not used: pocilloporin does not glow" }
+emit_width_nm = { value = 30.0, unit = "nm", source = "not used: pocilloporin does not glow" }
+quantum_yield = { value = 0.0, unit = "photons given back per photon taken", source = "Dove, Takabayashi and Hoegh-Guldberg 1995 (Biol. Bull. 189:288): not fluorescent for excitation at either of its maxima" }
 peak_m2_per_mol_c = { value = 0.23, unit = "m2 per mol host C", source = "derived 2026-12-13 (was 0.2, an assumption): pocilloporin's molar extinction at 560 nm is 34,059 per M per cm for the native 54 kD dimer (Dove, Takabayashi and Hoegh-Guldberg 1995, Biol. Bull. 189:288, read 2026-12-13), 7,843 m2 per mol as a natural-log coefficient. GFP-like proteins make up to 14% of a coral's soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, from a search result's summary, not opened); the pink morph carries much pocilloporin and the brown little (Takabayashi and Hoegh-Guldberg 1995, Mar. Biol. 123:705, from a search result's summary, not opened), so the upper end. Protein taken as half the host's carbon at 53% carbon by mass (assumption): 11.3 g protein, 1.58 g pocilloporin, 2.9e-5 mol per mol host C, times 7,843 = 0.23. Per pass of the light through the tissue: 1 - exp(-0.23 x 1.5) = 29%" }
 
-# a red fluorescent protein
-[[form.pigment]]
-absorb_nm = { value = 560.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
-absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
-emit_nm = { value = 590.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
-emit_width_nm = { value = 25.0, unit = "nm", source = "assumption (the artist's glow layer shows one; no source for such a protein in P. damicornis was found 2026-12-05, so it may be dropped)" }
-quantum_yield = { value = 0.1, unit = "photons given back per photon taken", source = "assumption" }
-peak_m2_per_mol_c = { value = 0.2, unit = "m2 per mol host C", source = "assumption: a strongly coloured coral absorbs about a quarter of the light in its pigment's band (1 - exp(-0.2 x 1.5 mol C per m2) = 26%). Corrected 2026-12-05 from 20, which with host_c_m2 would have absorbed all of it" }
+# (Until 2026-12-29 the form also held a red fluorescent protein, taken from an artist's glow
+# layer. It is dropped: no source has one in P. damicornis, and Eyal et al. 2015, PLoS ONE
+# 10:e0128697, who measured the species, found no red emission.)
 
 [[form]]
 name = "green"
 
-# a green fluorescent protein
+# a green fluorescent protein, measured in P. damicornis itself; its yield and its extinction are
+# those of the nearest measured green protein (meffGFP of Montipora efflorescens)
 [[form.pigment]]
-absorb_nm = { value = 490.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
-absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
-emit_nm = { value = 515.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
-emit_width_nm = { value = 20.0, unit = "nm", source = "assumption (recalled from Alieva et al. 2008, not opened 2026-12-05: cyan and green proteins of this class)" }
-quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption" }
-peak_m2_per_mol_c = { value = 1.5, unit = "m2 per mol host C", source = "assumption calibrated 2026-12-10 against the green reference portrait and the day-79 tank under its reef lamp: 1 - exp(-1.5 x 1.5 mol C per m2) = 89% absorption at the peak lets the green form stay green rather than blue-grey. Was 0.2 (26%). Also screens the symbionts from this band in the body model; not a display-only value" }
+absorb_nm = { value = 486.0, unit = "nm", source = "P-516 of P. damicornis, Salih et al. 2000 (Nature 408:850), as tabulated by Riddle, Coral Coloration, Part 2 (reefs.com), read 2026-12-29: excited most at 486 nm (was 490, an assumption)" }
+absorb_width_nm = { value = 15.0, unit = "nm", source = "Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297), read 2026-12-29: the excitation and emission curves of green proteins are about 35 nm wide at half height; 15 nm as the bell's standard deviation (was 25, an assumption)" }
+emit_nm = { value = 516.0, unit = "nm", source = "P-516 of P. damicornis, Salih et al. 2000 (Nature 408:850), as tabulated by Riddle, Coral Coloration, Part 2 (reefs.com), read 2026-12-29: emission maximum 516 nm (was 515, an assumption). Eyal et al. 2015 (PLoS ONE 10:e0128697) found 507 and 523 nm in a colony of the Red Sea" }
+emit_width_nm = { value = 15.0, unit = "nm", source = "Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297), read 2026-12-29: the excitation and emission curves of green proteins are about 35 nm wide at half height; 15 nm as the bell's standard deviation (was 20, an assumption)" }
+quantum_yield = { value = 0.58, unit = "photons given back per photon taken", source = "meffGFP, Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297), read 2026-12-29; none was found for P. damicornis (was 0.5, an assumption)" }
+peak_m2_per_mol_c = { value = 1.29, unit = "m2 per mol host C", source = "derived 2026-12-29 (was 1.5, calibrated by eye): meffGFP extinction 92,000 per M per cm (Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297)), 21,184 m2 per mol as a natural-log coefficient, 26.5 kDa per chain (FPbase); protein taken as half the host's carbon at 53% carbon by mass (assumption, as Pocillopora's pocilloporin): 11.3 g protein per mol host C; GFP-like proteins up to 14% of the soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, as cited by Eyal et al. 2015, PLoS ONE 10:e0128697, PMC4479885), the upper end for a strongly coloured form: 1.58 g, 6.1e-5 mol, 1.29. Per pass of the light through the tissue: 1 - exp(-1.29 x 1.5) = 86%. Also screens the symbionts from this band in the body model; not a display-only value" }
 
 # The brown morph: no host pigment, its colour is that of its symbionts alone. Dove,
 # Takabayashi and Hoegh-Guldberg 1995 (Biol. Bull. 189:288, read 2026-12-08): P. damicornis
