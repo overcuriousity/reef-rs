@@ -133,7 +133,37 @@ Data: the project's `gramma/among-others/`. Six runs, books within 2e-13. Day 10
   readily and going in three times as fast. Their numbers, births and reserves against the same tanks with the usual start.
 - If nothing moves, the same tanks run once more with `animal.mutation_sigma` = 0.2, to tell too little variation from the averaging
   in hiding places. That is for the owner's decision and changes no number of the tank.
+- **Changed 2026-12-29, 12:19 UTC,** with the first four tanks done or nearly so and no dial in them more than 2 % from its start: in place of the runs with
+  more mutation, a trial of the likely remedy, since it says more. In it hiding places keep the differences between their animals (a mean and a
+  variance), the bolder come out more often, and the first animals differ from one another by 30 % (spread of the logarithm; author's
+  guess: a water flea population in the wild held much heritable difference in how it avoids fish, heritability 0.2 to 0.6, Cousyn et al. 2001,
+  PNAS, but that gives no number for this spread). Seeds 1, 2, 3 with and without the same hunter, judged as above.
+  The first tank of this trial was stopped on day 12 and all six run anew: those coming out of a hiding place with less than one whole animal, as most
+  are, were not the bolder ones as meant.
 - **Expected:** little. Only a mutation of 5 % sets apart those that come out of one hiding place, so even if every
   death were the fish's, a generation of about ten days could shift a dial by some 0.3 %.
 
 Run by `crates/reef-core/tests/hiding_check.rs`.
+
+### Result, 2026-12-29: nothing moves; with differences kept, amphipods answer to the hunter and copepods do not
+
+Data: the project's `gramma/hiding-run/`. Books within 3e-13. Change of the mean dial from its start on day 20, in %, seeds 1 / 2 / 3:
+
+| run | dial | copepods, no fish | copepods, hunter | amphipods, no fish | amphipods, hunter |
+|---|---|---|---|---|---|
+| as built | comes out | 0.5 / 0.1 / 0.4 | 1.6 / 0.4 / 0.0 | 0.1 / 0.7 / 0.9 | 0.3 / 1.8 / 0.1 |
+| as built | goes in | 0.5 / -0.3 / -0.8 | 0.7 / 1.5 / 0.2 | 1.0 / 2.1 / 1.7 | 1.3 / 1.5 / 0.1 |
+| differences kept | comes out | -16 / -19 / -21 | -18 / -13 / -16 | -0.2 / 9.0 / 4.4 | -5.7 / -4.0 / -6.4 |
+| differences kept | goes in | 1.9 / -0.6 / -1.6 | 4.2 / 5.9 / -1.1 | 1.1 / 3.6 / -2.1 | 3.9 / 5.5 / 5.1 |
+
+(Hundredths of the logarithm, so nearly per cent.)
+
+- **As built: not moved,** for no dial of either species.
+- **Differences kept:** by the condition, how readily amphipods come out moved (mean difference -9.7, twice the spread 9.1: just met), and how
+  quickly they go in did not (4.0 against 5.7). Copepods come out less in every tank, with the hunter no more than without.
+- **Hiding costs copepods nothing here, it pays.** Started three times as shy, they were 19,700 / 17,000 on day 20 against 8,600 / 9,200. Those
+  outside starve: over the first three days of seed 1 their reserve was 0.1 to 0.8 % of their carbon, of the hidden ones 5 % on day 3. Shy amphipods were
+  323 / 448 against 469 / 430: no clear direction.
+- **For the proofs:** by these numbers the design's second proof would show copepods that hide more in both groups.
+- **What it does not say.** Young tanks whose copepods were still multiplying, so the crowded, hungry hiding place of the design was not seen; no
+  corals; a hunter much stronger than a gramma; a guessed 30 % of first differences.

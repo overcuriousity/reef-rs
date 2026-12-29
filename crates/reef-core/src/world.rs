@@ -1375,6 +1375,9 @@ impl World {
                 o2_share
             };
             let r = pool_body(def, p, [&young, &adult], &env, share, dt_s, extra_m);
+            if r.born > 0.0 && def.pool.as_ref().is_some_and(|d| d.evolves) {
+                p.hiding.births((r.born * def.body.c_egg / p.carbon()).min(1.0), self.params.animal.mutation_sigma);
+            }
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -1463,6 +1466,8 @@ impl World {
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
+        // what those that come out are bolder than the hidden, times their carbon, by species
+        let mut excess = vec![0.0f64; self.animals.defs.len()];
         for pi in 0..pools.len() {
             let p = &mut pools[pi];
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
@@ -1479,7 +1484,7 @@ impl World {
             let (fx, fy) = site.cells[0];
             let night_lim = def.dial_value(&p.dials, "night_light", 0.05);
             let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < night_lim;
-            let rate = pd.emerge_per_day * f64::from(p.hiding.0[crate::behaviour::HIDING_OUT]) * if night { pd.night_emerge } else { 1.0 } / DAY_S;
+            let rate = pd.emerge_per_day * p.hiding.comes_out() * if night { pd.night_emerge } else { 1.0 } / DAY_S;
             // the heads due this step, made whole by chance: crawling spreads the hidden
             // animals thin, and a pool of a few heads must still release its share
             let mut rng = crate::rng::Rng::new(seed ^ SALT_RELEASE, step, u64::from(p.slot) << 16 | u64::from(p.species));
@@ -1502,21 +1507,26 @@ impl World {
                 let stage = if rng.unit() * (y + a) < y { 0 } else { last };
                 let own = if stage == 0 { p.young.n } else { p.adult.n };
                 let head = if own >= 1.0 {
-                    let s = if stage == 0 { &mut p.young } else { &mut p.adult };
-                    let h = crate::animal::pool::Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
-                    s.n -= 1.0;
-                    s.c -= h.c;
-                    s.reserve -= h.reserve;
-                    Some(h)
+                    Some(p.take_one(stage))
                 } else {
                     // a thin pool: one whole head from it and its neighbours
                     gather_head(&mut pools, &adj, pi, stage, reach)
                 };
-                let Some(h) = head else { break };
+                let Some((h, hiding)) = head else { break };
                 let p = &pools[pi];
-                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), p.hiding, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
+                excess[usize::from(p.species)] += h.carbon() * hiding.var[crate::behaviour::HIDING_OUT];
+                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), &hiding.bolder(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
+            }
+        }
+        // Those left behind are the shyer for it. A hiding place often holds less than a whole animal, so this is
+        // shared by all of the species rather than by the place it came from; crawling mixes them within days.
+        for (sp, e) in excess.into_iter().enumerate().filter(|(_, e)| *e > 0.0) {
+            let of = |p: &&mut crate::animal::pool::Pool| usize::from(p.species) == sp;
+            let c: f64 = pools.iter().filter(|p| usize::from(p.species) == sp).map(|p| p.carbon()).sum();
+            if c > 0.0 {
+                pools.iter_mut().filter(of).for_each(|p| p.hiding.left_behind(e / c));
             }
         }
         self.animals.next_id = next_id;
@@ -6894,12 +6904,12 @@ mod tests {
 
     #[test]
     fn shy_animals_come_out_less_and_go_in_sooner() {
-        let out = |shy: f32| {
+        let out = |shy: f64| {
             let (mut w, cache, i) = pool_world(3, false, 1.0e6);
             w.animals.list.clear();
             let pd = w.animals.defs[0].pool.as_mut().unwrap();
             (pd.diffuse_per_day, pd.hide_per_day) = (0.0, 0.0);
-            w.animals.pools[i].hiding.0[crate::behaviour::HIDING_OUT] = shy;
+            w.animals.pools[i].hiding.mean[crate::behaviour::HIDING_OUT] = shy.ln();
             w.pools_turn(&cache);
             w.animals.list.len() as f64
         };
@@ -6917,6 +6927,20 @@ mod tests {
             w.pools_turn(&cache);
             20_000.0 - w.animals.list.len() as f64
         };
+        // with differences between them the bolder come out, and the mean of all stays
+        let (mut w, cache, i) = pool_world(3, false, 1000.0);
+        w.animals.list.clear();
+        let pd = w.animals.defs[0].pool.as_mut().unwrap();
+        (pd.diffuse_per_day, pd.hide_per_day, pd.emerge_per_day) = (0.0, 0.0, 400.0);
+        w.animals.pools[i].hiding.var = [0.09; 2];
+        w.pools_turn(&cache);
+        let ln = |a: &crate::animal::Animal| f64::from(a.hiding.0[crate::behaviour::HIDING_OUT]).ln();
+        let (n, c) = (w.animals.list.len() as f64, w.animals.list.iter().map(|a| a.carbon()).sum::<f64>());
+        let bold = w.animals.list.iter().map(ln).sum::<f64>() / n;
+        let sp0: Vec<_> = w.animals.pools.iter().filter(|p| p.species == 0).collect();
+        let left = sp0.iter().map(|p| p.hiding.mean[crate::behaviour::HIDING_OUT] * p.carbon()).sum::<f64>();
+        assert!(n > 100.0 && (bold - 0.09).abs() < 4.0 * 0.3 / n.sqrt(), "{n} out, {bold}");
+        assert!((left + 0.09 * c).abs() < 1e-9 * c, "{left} against {c}");
         let (slow, quick) = (hid(1.0), hid(4.0));
         assert!(quick > 3.3 * slow && quick < 4.3 * slow, "{quick} against {slow}");
     }

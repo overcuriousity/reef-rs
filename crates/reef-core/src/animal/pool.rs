@@ -74,9 +74,9 @@ pub struct Pool {
     /// a whole number by chance (`World::pools_turn`), so it is 0 after every step; kept in the
     /// saved form for a later rule that carries a remainder.
     pub waiting: f64,
-    /// The carbon-weighted mean of how readily the hidden animals hide. NOT YET SAVED, as `Animal::hiding`.
+    /// How readily the hidden animals hide, with their differences. NOT YET SAVED, as `Animal::hiding`.
     #[serde(skip)]
-    pub hiding: crate::behaviour::Hiding,
+    pub hiding: crate::behaviour::HidingSpread,
 }
 
 /// What one pool's coral step changed, mol (fields and strains as `AnimalOut`), with the heads
@@ -121,6 +121,16 @@ impl Pool {
             }
         }
         c
+    }
+
+    /// Takes one whole head of `stage`, which holds at least one: its means, and how readily the pool's animals hide.
+    pub fn take_one(&mut self, stage: usize) -> (Heads, crate::behaviour::HidingSpread) {
+        let s = self.stage_mut(stage);
+        let h = Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
+        s.n -= 1.0;
+        s.c -= h.c;
+        s.reserve -= h.reserve;
+        (h, self.hiding)
     }
 
     fn stage_mut(&mut self, stage: usize) -> &mut Heads {
@@ -177,7 +187,7 @@ pub fn pool_body(
             harm: h.harm,
             signature: [0.0; SCENT_LEN],
             dials: p.dials,
-            hiding: p.hiding,
+            hiding: Default::default(),
             on_surface: true,
             on_face: false,
             female: true,
@@ -257,9 +267,7 @@ pub fn hide_heads(p: &mut Pool, a: &Animal, n: f64, def: &AnimalDef) {
         for (d, v) in p.dials.0.iter_mut().zip(a.dials.0) {
             *d = ((*d as f64 * pc + v as f64 * ac) / (pc + ac)) as f32;
         }
-        for (d, v) in p.hiding.0.iter_mut().zip(a.hiding.0) {
-            *d = ((f64::from(*d) * pc + f64::from(v) * ac) / (pc + ac)) as f32;
-        }
+        p.hiding = p.hiding.mixed(pc, &crate::behaviour::HidingSpread::of(&a.hiding), ac);
     }
     let last = def.stages.len().saturating_sub(1);
     let stage = if (a.stage as usize) < last { 0 } else { last };
@@ -415,8 +423,8 @@ pub fn extra_mates(pools: &[Pool], adj: &[Vec<u32>], i: usize, reach_sites: f64,
 /// index, adding the stage's heads until they reach one or `most_sites` pools are visited. Below
 /// one, `None` and the pools are untouched; otherwise the share 1 / heads of that stage is taken
 /// from every visited pool and returned together: one head, its carbon and reserve taken from
-/// where they were, its harm the mean by heads.
-pub fn gather_head(pools: &mut [Pool], adj: &[Vec<u32>], from: usize, stage: usize, most_sites: usize) -> Option<Heads> {
+/// where they were, its harm the mean by heads. Beside it, how readily the animals of those pools hide.
+pub fn gather_head(pools: &mut [Pool], adj: &[Vec<u32>], from: usize, stage: usize, most_sites: usize) -> Option<(Heads, crate::behaviour::HidingSpread)> {
     let heads = |p: &Pool| if stage == 0 { p.young.n } else { p.adult.n };
     let mut seen = std::collections::HashSet::from([from]);
     let mut visited = vec![from];
@@ -443,16 +451,18 @@ pub fn gather_head(pools: &mut [Pool], adj: &[Vec<u32>], from: usize, stage: usi
     }
     let q = 1.0 / sum;
     let mut out = Heads::default();
+    let mut hiding = crate::behaviour::HidingSpread::default();
     for &i in &visited {
         let part = pools[i].stage_mut(stage).take(q);
+        hiding = hiding.mixed(out.carbon(), &pools[i].hiding, part.carbon());
         out.add(&part);
     }
-    Some(out)
+    Some((out, hiding))
 }
 
 /// One single animal of id `id` made of the head `h` of `stage` of species `species` at
 /// fine-cell place `at` of `layer` (on the rock's face when `on_face`): its carbon, reserve and
-/// harm, the dials `dials` mutated once, an age uniform over its stage, a brood timer of 0, a
+/// harm, the dials `dials` mutated once, one of `hiding`, an age uniform over its stage, a brood timer of 0, a
 /// random heading, the species scent with `scent_sigma` noise; an adult female is mated, with
 /// its species' broods per mating, with the chance `mated_chance`.
 #[allow(clippy::too_many_arguments)]
@@ -461,7 +471,7 @@ pub fn animal_from_head(
     stage: usize,
     species: u16,
     dials: &Dials,
-    hiding: crate::behaviour::Hiding,
+    hiding: &crate::behaviour::HidingSpread,
     def: &AnimalDef,
     rng: &mut Rng,
     sigma: f32,
@@ -506,7 +516,7 @@ pub fn animal_from_head(
         brood_s: 0.0,
         harm: h.harm,
         signature,
-        hiding: if def.pool.as_ref().is_some_and(|p| p.evolves) { hiding.mutated(rng, id, sigma) } else { hiding },
+        hiding: hiding.one(rng, id),
         dials: dials.mutated(&def.dials, rng, sigma),
         on_surface: true,
         on_face,
@@ -539,12 +549,8 @@ pub fn release(
     }
     let stage = if rng.unit() * (ny + na) < ny { 0 } else { last };
     let mated = if p.adult.n >= 1.0 { 1.0 } else { 0.0 };
-    let s = p.stage_mut(stage);
-    let h = Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
-    s.n -= 1.0;
-    s.c -= h.c;
-    s.reserve -= h.reserve;
-    Some(animal_from_head(&h, stage, p.species, &p.dials.clone(), p.hiding, def, rng, sigma, scent_sigma, id, at, layer, on_face, mated))
+    let (h, hiding) = p.take_one(stage);
+    Some(animal_from_head(&h, stage, p.species, &p.dials.clone(), &hiding, def, rng, sigma, scent_sigma, id, at, layer, on_face, mated))
 }
 
 /// Brings up to `n` hidden animals out of `w`'s pools as single animals (`release`, with no
@@ -578,12 +584,13 @@ pub fn bring_out(w: &mut crate::world::World, n: usize) {
     }
 }
 
-/// What crawls along with the carbon: the dials, then how readily they hide.
-const CARRIED: usize = crate::behaviour::N_DIALS + 2;
+/// What crawls along with the carbon: the dials, then the means and mean squares of how readily they hide.
+const CARRIED: usize = crate::behaviour::N_DIALS + 4;
 
 fn carried(p: &Pool) -> [f64; CARRIED] {
-    let mut of = p.dials.0.iter().chain(&p.hiding.0);
-    std::array::from_fn(|_| f64::from(of.next().copied().unwrap_or(0.0)))
+    let h = &p.hiding;
+    let mut of = p.dials.0.iter().map(|v| f64::from(*v)).chain(h.mean).chain([0, 1].map(|k| h.var[k] + h.mean[k] * h.mean[k]));
+    std::array::from_fn(|_| of.next().unwrap_or(0.0))
 }
 
 /// What a pool sends each neighbour in a step: young, adults, carbon, dials × carbon.
@@ -640,9 +647,12 @@ pub fn diffuse(pools: &mut [Pool], pairs: &[(u32, u32)], k_per_s: f64, dt_s: f64
     for (p, d) in pools.iter_mut().zip(dc) {
         let c = p.carbon();
         if c > 0.0 {
-            for (v, d) in p.dials.0.iter_mut().chain(&mut p.hiding.0).zip(d) {
+            let (dials, h) = d.split_at(crate::behaviour::N_DIALS);
+            for (v, d) in p.dials.0.iter_mut().zip(dials) {
                 *v = (d / c) as f32;
             }
+            p.hiding.mean = [h[0] / c, h[1] / c];
+            p.hiding.var = [0, 1].map(|k| (h[2 + k] / c - p.hiding.mean[k].powi(2)).max(0.0));
         }
     }
 }
@@ -817,7 +827,7 @@ mod tests {
         let mut rng = Rng::new(1, 2, 3);
         let mut a = release(&mut p, def, &mut rng, 0.05, 0.05, 1, (0.0, 0.0), Layer3::Rock, false).unwrap();
         a.dials.0[0] = 2.0 * p.dials.0[0];
-        assert!(a.hiding != p.hiding, "it comes out with a mutation of its own");
+        assert_eq!(a.hiding, Default::default(), "without differences it comes out as the others are");
         a.hiding.0 = [0.5, 3.0];
         let (pc, ac, d0) = (p.carbon(), a.carbon(), p.dials.0[0]);
         hide(&mut p, &a, def);
@@ -825,8 +835,10 @@ mod tests {
         assert!((p.adult.n - n0).abs() < 1e-12);
         let want = (d0 as f64 * pc + a.dials.0[0] as f64 * ac) / (pc + ac);
         assert!((p.dials.0[0] as f64 - want).abs() <= 1e-6 * want);
-        let want = [0.5, 3.0].map(|v| (pc + v * ac) / (pc + ac));
-        assert!(p.hiding.0.iter().zip(want).all(|(h, w)| (f64::from(*h) - w).abs() < 1e-6), "{:?} {want:?}", p.hiding);
+        let q = ac / (pc + ac);
+        let ln = [0.5f64.ln(), 3.0f64.ln()];
+        assert!((0..2).all(|k| (p.hiding.mean[k] - q * ln[k]).abs() < 1e-7), "{:?}", p.hiding);
+        assert!((0..2).all(|k| (p.hiding.var[k] - q * (1.0 - q) * ln[k] * ln[k]).abs() < 1e-7), "{:?}", p.hiding);
     }
 
     #[test]
@@ -834,9 +846,9 @@ mod tests {
         let def = &built_in_animals()[0];
         let mut pools = vec![adults(def, 1000.0, 0.2), adults(def, 10.0, 0.4), Pool::new(0, 5, crate::animal::rule::starting_dials(&def.dials))];
         pools[1].young = Heads { n: 50.0, c: 50.0 * def.body.c_egg, reserve: 0.0, harm: 0.5 };
-        pools[1].hiding.0 = [0.4, 2.0];
+        pools[1].hiding = crate::behaviour::HidingSpread { mean: [-0.9, 0.7], var: [0.0, 0.1] };
         let total = |ps: &[Pool]| (ps.iter().map(Pool::heads).sum::<f64>(), ps.iter().map(Pool::carbon).sum::<f64>());
-        let shy = |ps: &[Pool]| ps.iter().map(|p| f64::from(p.hiding.0[1]) * p.carbon()).sum::<f64>();
+        let shy = |ps: &[Pool]| ps.iter().map(|p| (p.hiding.var[1] + p.hiding.mean[1].powi(2)) * p.carbon()).sum::<f64>();
         let (n0, c0) = total(&pools);
         let s0 = shy(&pools);
         for _ in 0..10 {
@@ -844,7 +856,7 @@ mod tests {
         }
         let (n1, c1) = total(&pools);
         assert!((n1 - n0).abs() <= 1e-12 * n0 && (c1 - c0).abs() <= 1e-12 * c0);
-        assert!((shy(&pools) - s0).abs() <= 1e-6 * s0, "how readily they hide goes along");
+        assert!((shy(&pools) - s0).abs() <= 1e-9 * s0, "how readily they hide goes along");
         assert!(pools[2].heads() > 0.0, "the empty pool was reached");
         assert!(pools.iter().all(|p| p.young.n >= 0.0 && p.adult.n >= 0.0));
     }
@@ -966,7 +978,7 @@ mod tests {
     fn a_thin_pool_releases_a_whole_head_from_its_neighbours() {
         let (mut pools, adj) = chain();
         let before: f64 = pools.iter().map(|p| p.adult.c).sum();
-        let h = gather_head(&mut pools, &adj, 0, 1, 5).unwrap();
+        let h = gather_head(&mut pools, &adj, 0, 1, 5).unwrap().0;
         assert!((h.n - 1.0).abs() < 1e-12, "{}", h.n);
         let after: f64 = pools.iter().map(|p| p.adult.c).sum::<f64>() + h.c;
         assert!((after - before).abs() <= 1e-15 * before);

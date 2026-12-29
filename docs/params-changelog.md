@@ -3500,3 +3500,5 @@ Written before any run that uses it.
   `hide_per_day`. Both start at 1, so the rates stay as they were. The bristle worm's stay fixed.
 - They mutate at each brood and at each coming out like the other dials, with `animal.mutation_sigma` = 0.05, and stay within 0.1 to
   10 (author's call: a tenth to ten times the start). A hiding place holds the mean of its animals, by carbon.
+- Same day, after the small run (`docs/gates-stage4.md`): a hiding place holds the mean and the variance of its animals' logarithms. They
+  mutate at birth only, inside and outside; one that comes out is drawn from the place's animals. New tanks still start without differences.

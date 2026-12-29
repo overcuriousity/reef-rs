@@ -4,8 +4,10 @@
 use std::io::Write;
 
 use reef_core::animal::gramma;
+use reef_core::behaviour::HidingSpread;
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::Command;
+use reef_core::rng::Rng;
 use reef_core::world::World;
 use reef_core::{Params, WorldConfig};
 use serde_json::json;
@@ -27,9 +29,11 @@ fn hiding_under_hunting() {
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut w = World::create_without_rock_polyps(cfg, params, 0).expect("a tank");
     w.animals.foragers.clear();
-    for h in w.animals.pools.iter_mut().map(|p| &mut p.hiding).chain(w.animals.list.iter_mut().map(|a| &mut a.hiding)) {
-        h.0 = [1.0 / shy, shy];
-    }
+    let ln = f64::from(shy).ln();
+    let start = HidingSpread { mean: [-ln, ln], var: [number("SPREAD", 0.0).powi(2); 2] };
+    let rng = Rng::new(seed, 0, 0);
+    w.animals.pools.iter_mut().for_each(|p| p.hiding = start);
+    w.animals.list.iter_mut().for_each(|a| a.hiding = start.one(&rng, a.id));
     w.apply(Command::SetFeeder { times_s: vec![36_000, 57_600], grams: number("GRAMS", 0.02) }).expect("a feeder");
     if hunt > 0.0 {
         let hole = gramma::holes(&w)[0].0;
@@ -53,13 +57,14 @@ fn hiding_under_hunting() {
         w.drain_events();
         let of = |name: &str, k: usize| {
             let sp = w.animals.defs.iter().position(|d| d.name == name).expect("the species") as u16;
-            let hidden = w.animals.pools.iter().filter(|p| p.species == sp).map(|p| (p.heads(), p.hiding.0));
-            let all: Vec<_> = hidden.chain(w.animals.list.iter().filter(|a| a.species == sp).map(|a| (1.0, a.hiding.0))).collect();
+            let hidden = w.animals.pools.iter().filter(|p| p.species == sp).map(|p| (p.heads(), p.hiding));
+            let all: Vec<_> = hidden.chain(w.animals.list.iter().filter(|a| a.species == sp).map(|a| (1.0, HidingSpread::of(&a.hiding)))).collect();
             let n: f64 = all.iter().map(|a| a.0).sum();
-            let mean = [0, 1].map(|i| all.iter().map(|(m, h)| m * f64::from(h[i]).ln()).sum::<f64>() / n);
+            let mean = all.iter().fold((HidingSpread::default(), 0.0), |(s, m), (k, h)| (s.mixed(m, h, *k), m + k)).0;
+            let (var, mean) = (mean.var, mean.mean);
             let (r, c) = w.animals.pools.iter().filter(|p| p.species == sp).fold((0.0, 0.0), |s, p| (s.0 + p.adult.reserve, s.1 + p.adult.c));
             let d = w.animals.species_yesterday(usize::from(sp));
-            json!({ "heads": n, "log_out": mean[0], "log_in": mean[1], "out_at_noon": noon[k], "by_fish": d.by_fish, "caught": d.caught, "hidden_reserve": r / c, "born": d.born, "died": d.died, "eaten_c": d.eaten_c })
+            json!({ "heads": n, "log_out": mean[0], "log_in": mean[1], "var": var, "out_at_noon": noon[k], "by_fish": d.by_fish, "caught": d.caught, "hidden_reserve": r / c, "born": d.born, "died": d.died, "eaten_c": d.eaten_c })
         };
         let fish = w.animals.foragers.iter().find(|f| f.fish.is_some()).map(|f| f.a.carbon());
         let line = json!({ "seed": seed, "hunt": hunt, "shy": shy, "day": day, "tisbe": of("tisbe", 0), "elasmopus": of("elasmopus", 1), "fish_c": fish, "drift": w.drift_since(start) });
