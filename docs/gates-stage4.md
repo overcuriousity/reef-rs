@@ -94,3 +94,27 @@ interacts with the other species. This is a look, not the 30-day check of the de
   fish only if all three tanks agree in direction, and by luck alone they would one time in four.
 
 Run by `crates/reef/tests/fish_check.rs`.
+
+### Result, 2026-12-29: every mark met; the fish changed hardly anything in ten days
+
+Data: the project's `gramma/among-others/`. Six runs, books within 2e-13. Day 10, seeds 10 / 11 / 12:
+
+| species | with the fish | without | caught by the fish | by crabs, with the fish | by corals and anemones, with the fish |
+|---|---|---|---|---|---|
+| copepods | 28,213 / 36,217 / 32,107 | 26,488 / 35,039 / 32,066 | 2,303 / 4,012 / 4,086 | 7,674 / 6,374 / 7,001 | 55,177 / 63,632 / 76,331 |
+| amphipods | 201 / 220 / 296 | 245 / 225 / 250 | 17 / 28 / 17 | 238 / 214 / 145 | none |
+| bristle worms | 2,186 / 2,491 / 1,626 | 2,155 / 2,512 / 1,617 | 18 / 105 / 27 | 153 / 271 / 69 | none |
+| crabs | 4 / 4 / 4 | 4 / 4 / 4 | none | | |
+| snails | 3 / 3 / 3 | 3 / 3 / 3 | none | | |
+| anemones | 18 / 20 / 24 | 18 / 20 / 24 | none | | |
+| Pocillopora | 3 / 3 / 3 | 3 / 3 / 3 | none | | |
+
+- **The fish:** alive and unharmed in all three, 5.7 / 6.7 / 5.7 % more carbon; in its hole for all but 0 to 2 of about 7,210 dark
+  steps; at the ring for 92 / 90 / 87 % of the half hours before meals, nearly always from the second day on. Prey was
+  8 / 16 / 12 % of the carbon it ate, the rest was keeper food.
+- **No prey species is lowered by the fish** in all three tanks. Amphipods fell by a fifth to two fifths with and without it: the crabs take
+  5 to 14 times as many as the fish.
+- **Crabs' weight** with the fish against without: +1.7, +0.7 and -10 %. The tanks do not agree, so nothing can be said.
+- **All three agree** in: more nitrate (5.4 to 6.3 against 3.2 to 4.1 umol/L) and phosphate with the fish. The tank gets 40 to 47 % more food then,
+  so this is the fish and its food together. Crabs caught fewer worms with the fish, by 13 to 27 %.
+- **What it does not say.** Ten days, three tanks, a small fish. A grown one needs about four times the food. The 30-day check of part 4 stands.
