@@ -1325,7 +1325,6 @@ impl World {
         // 1. Bodies, in slot order.
         let mut sp_born = vec![0.0f64; self.animals.defs.len()];
         let mut sp_died = vec![0.0f64; self.animals.defs.len()];
-        let (mut born, mut died) = (0.0, 0.0);
         for (pi, p) in pools.iter_mut().enumerate() {
             let heads = p.heads();
             if heads <= 0.0 {
@@ -1403,30 +1402,16 @@ impl World {
             if let Some(slot) = sp_died.get_mut(usize::from(p.species)) {
                 *slot += r.died;
             }
-            born += r.born;
-            died += r.died;
         }
         let mut rng = crate::rng::Rng::new(seed ^ SALT_COUNT, step, 0);
         let mut whole = |x: f64| x.floor() as u64 + u64::from(rng.unit() < x - x.floor());
-        let w_born = whole(born);
-        let w_died = whole(died);
-        self.animals.today.born += w_born;
-        self.animals.today.died += w_died;
-        let active_born: Vec<usize> = sp_born.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
-        if active_born.len() == 1 {
-            self.animals.species_today_mut(active_born[0] as u16).born += w_born;
-        } else {
-            for i in active_born {
-                self.animals.species_today_mut(i as u16).born += sp_born[i].round() as u64;
-            }
-        }
-        let active_died: Vec<usize> = sp_died.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
-        if active_died.len() == 1 {
-            self.animals.species_today_mut(active_died[0] as u16).died += w_died;
-        } else {
-            for i in active_died {
-                self.animals.species_today_mut(i as u16).died += sp_died[i].round() as u64;
-            }
+        for (sp, (&b, &d)) in sp_born.iter().zip(&sp_died).enumerate() {
+            let (b, d) = (whole(b), whole(d));
+            self.animals.today.born += b;
+            self.animals.today.died += d;
+            let day = self.animals.species_today_mut(sp as u16);
+            day.born += b;
+            day.died += d;
         }
 
         // 2. Crawling between neighbouring pools, per species.
@@ -7011,6 +6996,30 @@ mod tests {
         let change = (w.animals.today.born - born) as f64 - (w.animals.today.died - died) as f64;
         assert!((w.animals.heads_of(sp) - heads - change).abs() < 2.0, "{} against {heads} and {change}", w.animals.heads_of(sp));
         assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+    }
+
+    #[test]
+    fn births_in_the_rock_count_for_each_species() {
+        // far less than one birth a step and species, which rounding each step would lose
+        let mut w = crate::testutil::small_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        w.animals.list.clear();
+        for (sp, n) in [("tisbe", 20.0), ("elasmopus", 20.0)] {
+            let sp = w.animals.defs.iter().position(|d| d.name == sp).unwrap();
+            let body = w.animals.defs[sp].body.clone();
+            let p = w.animals.pools.iter_mut().find(|p| usize::from(p.species) == sp).unwrap();
+            let c = n * body.c_adult;
+            p.adult = crate::animal::pool::Heads { n, c, reserve: body.reserve_max * c, harm: 0.0 };
+            w.animals.defs[sp].body.brood_days = 1.0;
+        }
+        for _ in 0..200 {
+            w.pools_turn(&cache);
+            w.step += 1;
+        }
+        let born: Vec<_> = ["tisbe", "elasmopus"].iter().map(|n| w.animals.today_by_species[w.animals.defs.iter().position(|d| d.name == *n).unwrap()].born).collect();
+        assert!(born.iter().all(|&b| (1..60).contains(&b)), "{born:?}"); // well under a third a step
+        assert_eq!(w.animals.today.born, w.animals.today_by_species.iter().map(|d| d.born).sum::<u64>());
     }
 
     #[test]
