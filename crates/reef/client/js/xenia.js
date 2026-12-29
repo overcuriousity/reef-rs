@@ -16,13 +16,13 @@
 //
 // The module draws through a painter: `put(x, y, z, tone, factor, blend)` with picture pixels
 // (x, y), z the height toward the viewer (larger is nearer), `tone` an index along the stalk
-// (0 at the foot, 1 at the far end), `factor` on the colour's brightness, and `blend` (0 to 1)
+// (0 at the foot, 1 at the far end, CROWN_TONE for the polyps), `factor` on the colour's brightness, and `blend` (0 to 1)
 // the share of the colour over what is there. A negative `blend` draws in full, but only over a
 // pixel already drawn further back (an outline against what lies behind, never over water).
 //
 // Many polyps crowd on a crown, often in a colour already as bright as the screen shows. So that
-// each reads as one body with its eight arms, a polyp's arms are outlined, darker, where they lie
-// over a polyp behind them (a selective outline, as pixel artists draw).
+// each reads as one body with its eight arms, a hand shades what lies behind it: between its arms
+// the polyps behind show dark (the hands must be drawn from the hindmost to the foremost).
 
 // The light (x right, y down, z toward the viewer) and the share of shade not depending on it.
 const LIGHT = (() => {
@@ -40,44 +40,31 @@ const CROWN_SWELL = 1.12;
 // How much darker the stalk's far end is, under its crown.
 const CROWN_SHADE = 0.6;
 // Polyps: their stems' length (pixels, from and to), how far round the end of the stalk the
-// dome they stand on reaches (radians from its way), the crown's tentacles at open and closed (their
-// angle from the polyp's axis, radians; their length, pixels), how far a closing tentacle curls
-// in, and the share of a beat the polyp spends closing and opening again.
-const STEM_FROM = 7;
-const STEM_TO = 14;
+// dome they stand on reaches (radians from its way), the arms' length
+// open and closed (pixels), and the share of a beat the polyp spends closing and opening again.
+const STEM_FROM = 8;
+const STEM_TO = 17;
 const DOME = 2.0;
-const OPEN_ANGLE = 1.15;
-const SHUT_ANGLE = 0.3;
-const OPEN_LENGTH = 5.6;
+const OPEN_LENGTH = 4.6;
 const SHUT_LENGTH = 2.2;
-const CURL = 1.3;
 const CLOSING_SHARE = 0.45;
 // Every polyp's axis leans this much toward the viewer, so each crown is seen a little from
 // the front and its eight arms spread on the screen instead of lying along a line.
-const FACING = 0.6;
+const FACING = 1.1;
 // The brightness of an open polyp's mouth against its tentacles.
-const MOUTH = 0.12;
+const MOUTH = 0.8;
 // The shade of a polyp turned away from the viewer and the light (one turned toward them has 1),
-// of its stem, of a tentacle's root (its outer part has 1), of a tentacle turned away (less by
-// this share), of the pinnules.
-const BACK_SHADE = 0.25;
-const STEM_SHADE = 0.4;
-const ARM_ROOT = 0.72;
-const ARM_TOWARD = 0.2;
-const PINNULE = 0.86;
-const PINNULE_GAP = 0.62;
-// Half the width of an open arm's feather at its widest, pixels.
-const PETAL_HALF = 0.0;
-// The open hand's rim: how far the arms' tips stand out and the gaps between them draw in (a
-// share of the head's radius), the shade round the mouth against the tips, and of a crease.
-const LOBE = 0.28;
-const HEAD_CENTRE = 0.4;
-const CREASE = 0.5;
-// The shade of an arm's outline over a polyp behind it.
-const OUTLINE = 0.1;
-const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-// The brightness of the inside of a crown's cup, in the shade of its tentacles.
-const CUP = 0.5;
+// of its stem, of an arm's root (its tip has 1), between a hand's arms, of the pinnules beside an arm
+// at the middle of its length, and how far apart in
+// depth (pixels) the hands of a crown lie by the way they face.
+const BACK_SHADE = 0.4;
+const STEM_SHADE = 0.55;
+const ARM_ROOT = 0.55;
+const HAND_SHADE = 0.24;
+const PINNULE = 0.44;
+const HAND_DEPTH = 16;
+// The `tone` of the polyps (the caller holds their own, paler colour there).
+export const CROWN_TONE = 2;
 export const TENTACLES = 8;
 
 export function hash(i, j, seed) {
@@ -230,7 +217,6 @@ export function crownLayout(count, seed, rateSpread = 0) {
       turn: q * golden + 2 * Math.PI * hash(0, 9, seed),
       // the outer polyps stand out further
       stem: STEM_FROM + (STEM_TO - STEM_FROM) * (0.5 * Math.sqrt(share) + 0.5 * hash(q, 2, seed)),
-      spin: hash(q, 3, seed) * (Math.PI / 4),
       phase: hash(q, 4, seed),
       size: 0.85 + 0.3 * hash(q, 6, seed),
       // its own beat rate against the colony's (1 ± spread: `rateSpread` of the call), and the
@@ -273,10 +259,6 @@ export function polypOpenness(p, beats, rest, depth) {
   return openness(t, depth);
 }
 
-// (kept between polyps: the pixels of the head being drawn)
-const DRAWN_AT = [];
-const MINE = new Set();
-
 // One polyp at the end of a stalk whose far end is (ex, ey) with way (wx, wy) and radius r: its
 // stem and its crown of eight pinnate tentacles, `open` (0 to 1) and `out` (the polyps'
 // extension, 0 to 1; below `budBelow` the polyp is drawn withdrawn, a small knob). Polyps
@@ -292,61 +274,45 @@ export function drawPolyp(painter, ex, ey, wx, wy, r, p, open, out, budBelow, zB
   // shade below it, not by highlights above it.
   const front = Math.max(0, Math.min(1, 0.5 * (A[2] + 1) + 0.25 * lit));
   const shade = BACK_SHADE + (1 - BACK_SHADE) * front;
-  const z = zBase + 2 * r + 3 * A[2];
+  // (each hand its own depth, further from the next than its arms reach)
+  const z = zBase + 2 * r + HAND_DEPTH * A[2];
   const bx = ex + A[0] * r * 0.6, by = ey + A[1] * r * 0.6;
   if (out < budBelow) {
     const k = out / budBelow;
     const stem = stemPx * 0.4 * k;
-    drawKnob(painter, bx + A[0] * stem, by + A[1] * stem, 0.9 + 0.5 * k, z, 1, shade);
+    drawKnob(painter, bx + A[0] * stem, by + A[1] * stem, 0.9 + 0.5 * k, z, CROWN_TONE, 0.75 * shade);
     return;
   }
   const stem = stemPx * (0.5 + 0.5 * out) * size;
-  for (let t = 0; t <= stem; t += 0.4) painter.put(bx + A[0] * t, by + A[1] * t, z, 1, STEM_SHADE * shade, 1);
-  const mx = bx + A[0] * stem, my = by + A[1] * stem;
-  // The open hand: eight feathered arms round the mouth. At this grain (an arm is three to four
-  // pixels long and a pixel wide) separate arms merge, so the hand is drawn as what it looks
-  // like from a step back: a head of eight lobes, each arm a lobe of the rim, a crease between
-  // neighbours, lighter toward the tips and darker round the mouth in the middle. The head is
-  // seen as the polyp faces: round when it faces the viewer, an ellipse when it is turned.
-  // Closing, the arms fold in over the mouth: the head shrinks to a fist and the lobes go.
+  for (let t = 0; t <= stem; t += 0.4) painter.put(bx + A[0] * t, by + A[1] * t, z, CROWN_TONE, STEM_SHADE * shade, 1);
+  // (on a pixel's middle, so the arms fall on clean lines of pixels)
+  const mx = Math.floor(bx + A[0] * stem) + 0.5, my = Math.floor(by + A[1] * stem) + 0.5;
+  // The open hand: eight arms standing out round the mouth. An arm is about a pixel wide, so
+  // the arms are laid on the eight clean lines of pixels (straight and diagonal), each shorter the
+  // more it is seen end on: a hand turned to the viewer is a star, one turned aside is narrow
+  // along its axis. Its root is darker, its feathered tip lighter; what shows between the arms
+  // lies in the hand's shade. Closing, the arms shorten to a fist.
   const length = (SHUT_LENGTH + (OPEN_LENGTH - SHUT_LENGTH) * open) * size * (0.7 + 0.3 * out);
-  const fold = Math.max(0.5, Math.abs(A[2]) + 0.25 * (1 - open));
-  const al = Math.hypot(A[0], A[1]);
-  // across the axis on the screen (full length) and along it (foreshortened)
-  const ux = al > 1e-3 ? -A[1] / al : 1, uy = al > 1e-3 ? A[0] / al : 0;
-  const vx = -uy, vy = ux;
-  const ra = length, rb = length * Math.min(1, fold);
-  // the head sits a little beyond the stem's end, the way the polyp points
-  const hx = mx + A[0] * rb * 0.35, hy = my + A[1] * rb * 0.35;
-  const lobes = LOBE * Math.max(0, (open - 0.3) / 0.7);
-  const drawnAt = DRAWN_AT;
-  drawnAt.length = 0;
-  const reach = Math.ceil(ra * (1 + LOBE)) + 1;
-  for (let j = Math.floor(hy - reach); j <= Math.ceil(hy + reach); j++) for (let i = Math.floor(hx - reach); i <= Math.ceil(hx + reach); i++) {
-    const px = i + 0.5 - hx, py = j + 0.5 - hy;
-    const a = (px * ux + py * uy) / ra, c = (px * vx + py * vy) / rb;
-    const rr = Math.hypot(a, c);
-    const phi = Math.atan2(c, a) + p.spin;
-    const wave = Math.cos(TENTACLES * phi);
-    const edge = 1 + lobes * wave;
-    if (rr > edge) continue;
-    // lighter toward the tips, darker round the mouth; the crease between two arms
-    let f = HEAD_CENTRE + (1 - HEAD_CENTRE) * Math.min(1, rr / 0.85);
-    if (lobes > 0 && wave < -0.55 && rr > 0.4) f *= CREASE;
-    if (rr < 0.9 / ra && open > 0.4) f = MOUTH;
-    painter.put(i + 0.5, j + 0.5, z + 1 + A[2] * (1 - rr), 1, f * shade, 1);
-    drawnAt.push(i, j);
-  }
-  // the outline over the polyps behind
-  const mine = MINE;
-  mine.clear();
-  for (let k = 0; k < drawnAt.length; k += 2) mine.add(drawnAt[k] * 4096 + drawnAt[k + 1]);
-  for (let k = 0; k < drawnAt.length; k += 2) {
-    const x = drawnAt[k], y = drawnAt[k + 1];
-    for (let q = 0; q < NEIGHBOURS.length; q++) {
-      const i = NEIGHBOURS[q][0], j = NEIGHBOURS[q][1];
-      if (mine.has((x + i) * 4096 + y + j)) continue;
-      painter.put(x + i + 0.5, y + j + 0.5, z - 0.5, 1, OUTLINE * shade, -1);
+  const al = Math.hypot(A[0], A[1]), ux = al > 1e-3 ? A[0] / al : 0, uy = al > 1e-3 ? A[1] / al : 0;
+  const narrow = 1 - Math.min(1, Math.abs(A[2]) + 0.15);
+  const reachAt = (dx, dy) => length * (1 - narrow * (dx * ux + dy * uy) ** 2);
+  const span = Math.ceil(length) + 1;
+  for (let j = -span; j <= span; j++) for (let i = -span; i <= span; i++) {
+    const d = Math.hypot(i, j);
+    if (d === 0) continue;
+    const reach = reachAt(i / d, j / d);
+    if (d > reach + 0.3) {
+      // a dark line round the hand where it lies over what is behind it
+      if (d <= reach + 1.2) painter.put(mx + i, my + j, z + 0.5, CROWN_TONE, HAND_SHADE * shade, -1);
+      continue;
+    }
+    if (i === 0 || j === 0 || Math.abs(i) === Math.abs(j)) {
+      const u = Math.min(1, d / reach);
+      painter.put(mx + i, my + j, z + 1, CROWN_TONE, (ARM_ROOT + (1 - ARM_ROOT) * u) * shade, 1);
+    } else {
+      const feather = open > 0.4 && d < 0.8 * reach;
+      painter.put(mx + i, my + j, z + 0.5, CROWN_TONE, (feather ? PINNULE : HAND_SHADE) * shade, feather ? 1 : -1);
     }
   }
+  painter.put(mx, my, z + 2, CROWN_TONE, (open > 0.4 ? MOUTH : ARM_ROOT) * shade, 1);
 }
