@@ -1708,6 +1708,7 @@ mod tests {
         w.animals.foragers.push(f);
         // Pool with bogus harm
         w.animals.pools.push(crate::animal::pool::Pool {
+            hiding: Default::default(),
             slot: 0,
             species: 0,
             young: crate::animal::pool::Heads { n: 50.0, c: 1e-6, reserve: 1e-7, harm: 0.09 },

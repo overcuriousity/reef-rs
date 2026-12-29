@@ -86,6 +86,7 @@ female_share = { value = 0.57, unit = "share of newborns that are female", sourc
 # revisited when the predators come). The rates were solved again on 2026-12-11 after the 30-day
 # check (docs/params-changelog.md).
 [pool]
+evolves = true # how readily it hides is inherited with mutation (stage 4 design, section 5)
 reach = "Surface"
 emerge_per_day = { value = 0.169, unit = "per day, hazard of a hidden amphipod coming out by day", source = "owner, 2026-12-11: about 1 % out at noon and 5 % at midnight; solved 2026-12-11 against the measured dark hours of the default tank's hiding sites (dark from about 19:00 to 08:20, 0.7 % dark all day): 1.0 % out at noon, 0.7 % in the afternoon, 5.0 % at midnight, about 11 % at dawn; the 30-day check of 2026-12-11 (docs/gates-stage3.md) showed about 5 % out at noon and midnight alike with the former 0.0101, 1.2 and night_emerge: hiding for about a day could not clear a night's emergers by noon" }
 hide_per_day = { value = 24.0, unit = "per day, hazard of an amphipod on a pooled surface going into hiding by day", source = "owner, 2026-12-11 (option 1 after the 30-day check): back in the rock within about an hour of light, so that a night's emergers are gone by mid-morning; at noon all amphipods outside were on a lit pooled surface (diagnostic of 2026-12-11), so no share off the surfaces is allowed for" }

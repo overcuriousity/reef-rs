@@ -74,6 +74,9 @@ pub struct Pool {
     /// a whole number by chance (`World::pools_turn`), so it is 0 after every step; kept in the
     /// saved form for a later rule that carries a remainder.
     pub waiting: f64,
+    /// The carbon-weighted mean of how readily the hidden animals hide. NOT YET SAVED, as `Animal::hiding`.
+    #[serde(skip)]
+    pub hiding: crate::behaviour::Hiding,
 }
 
 /// What one pool's coral step changed, mol (fields and strains as `AnimalOut`), with the heads
@@ -93,7 +96,7 @@ pub struct PoolOut {
 impl Pool {
     /// An empty pool of `species` in `slot` with `dials`.
     pub fn new(species: u16, slot: u32, dials: Dials) -> Pool {
-        Pool { species, slot, young: Heads::default(), adult: Heads::default(), dials, waiting: 0.0 }
+        Pool { species, slot, young: Heads::default(), adult: Heads::default(), dials, waiting: 0.0, hiding: Default::default() }
     }
 
     /// Hidden heads of both stages.
@@ -174,6 +177,7 @@ pub fn pool_body(
             harm: h.harm,
             signature: [0.0; SCENT_LEN],
             dials: p.dials,
+            hiding: p.hiding,
             on_surface: true,
             on_face: false,
             female: true,
@@ -252,6 +256,9 @@ pub fn hide_heads(p: &mut Pool, a: &Animal, n: f64, def: &AnimalDef) {
     if pc + ac > 0.0 {
         for (d, v) in p.dials.0.iter_mut().zip(a.dials.0) {
             *d = ((*d as f64 * pc + v as f64 * ac) / (pc + ac)) as f32;
+        }
+        for (d, v) in p.hiding.0.iter_mut().zip(a.hiding.0) {
+            *d = ((f64::from(*d) * pc + f64::from(v) * ac) / (pc + ac)) as f32;
         }
     }
     let last = def.stages.len().saturating_sub(1);
@@ -454,6 +461,7 @@ pub fn animal_from_head(
     stage: usize,
     species: u16,
     dials: &Dials,
+    hiding: crate::behaviour::Hiding,
     def: &AnimalDef,
     rng: &mut Rng,
     sigma: f32,
@@ -498,6 +506,7 @@ pub fn animal_from_head(
         brood_s: 0.0,
         harm: h.harm,
         signature,
+        hiding: if def.pool.as_ref().is_some_and(|p| p.evolves) { hiding.mutated(rng, id, sigma) } else { hiding },
         dials: dials.mutated(&def.dials, rng, sigma),
         on_surface: true,
         on_face,
@@ -535,7 +544,7 @@ pub fn release(
     s.n -= 1.0;
     s.c -= h.c;
     s.reserve -= h.reserve;
-    Some(animal_from_head(&h, stage, p.species, &p.dials.clone(), def, rng, sigma, scent_sigma, id, at, layer, on_face, mated))
+    Some(animal_from_head(&h, stage, p.species, &p.dials.clone(), p.hiding, def, rng, sigma, scent_sigma, id, at, layer, on_face, mated))
 }
 
 /// Brings up to `n` hidden animals out of `w`'s pools as single animals (`release`, with no
@@ -569,8 +578,16 @@ pub fn bring_out(w: &mut crate::world::World, n: usize) {
     }
 }
 
+/// What crawls along with the carbon: the dials, then how readily they hide.
+const CARRIED: usize = crate::behaviour::N_DIALS + 2;
+
+fn carried(p: &Pool) -> [f64; CARRIED] {
+    let mut of = p.dials.0.iter().chain(&p.hiding.0);
+    std::array::from_fn(|_| f64::from(of.next().copied().unwrap_or(0.0)))
+}
+
 /// What a pool sends each neighbour in a step: young, adults, carbon, dials × carbon.
-type Sent = (Heads, Heads, f64, [f64; 6]);
+type Sent = (Heads, Heads, f64, [f64; CARRIED]);
 
 /// Hidden animals crawling between neighbouring pools for `dt_s`: each pool moves the share
 /// 1 − exp(−k_per_s × n × dt_s) of each stage, split equally among its n neighbours (`pairs`,
@@ -594,15 +611,12 @@ pub fn diffuse(pools: &mut [Pool], pairs: &[(u32, u32)], k_per_s: f64, dt_s: f64
             let y = Heads { n: p.young.n * each, c: p.young.c * each, reserve: p.young.reserve * each, harm: p.young.harm };
             let a = Heads { n: p.adult.n * each, c: p.adult.c * each, reserve: p.adult.reserve * each, harm: p.adult.harm };
             let c = y.carbon() + a.carbon();
-            let d = std::array::from_fn(|k| p.dials.0.get(k).copied().unwrap_or(0.0) as f64 * c);
+            let d = carried(p).map(|v| v * c);
             Some((y, a, c, d))
         })
         .collect();
     // dials × carbon of every pool, kept as sums while the carbon moves
-    let mut dc: Vec<[f64; 6]> = pools
-        .iter()
-        .map(|p| std::array::from_fn(|k| p.dials.0.get(k).copied().unwrap_or(0.0) as f64 * p.carbon()))
-        .collect();
+    let mut dc: Vec<[f64; CARRIED]> = pools.iter().map(|p| carried(p).map(|v| v * p.carbon())).collect();
     for &(a, b) in pairs {
         for (from, to) in [(a as usize, b as usize), (b as usize, a as usize)] {
             let Some((y, ad, c, d)) = &parts[from] else { continue };
@@ -616,7 +630,7 @@ pub fn diffuse(pools: &mut [Pool], pairs: &[(u32, u32)], k_per_s: f64, dt_s: f64
             let dst = &mut pools[to];
             dst.young.add(y);
             dst.adult.add(ad);
-            for k in 0..6 {
+            for k in 0..CARRIED {
                 dc[from][k] -= d[k];
                 dc[to][k] += d[k];
             }
@@ -626,10 +640,8 @@ pub fn diffuse(pools: &mut [Pool], pairs: &[(u32, u32)], k_per_s: f64, dt_s: f64
     for (p, d) in pools.iter_mut().zip(dc) {
         let c = p.carbon();
         if c > 0.0 {
-            for (k, v) in p.dials.0.iter_mut().enumerate() {
-                if k < 6 {
-                    *v = (d[k] / c) as f32;
-                }
+            for (v, d) in p.dials.0.iter_mut().chain(&mut p.hiding.0).zip(d) {
+                *v = (d / c) as f32;
             }
         }
     }
@@ -805,12 +817,16 @@ mod tests {
         let mut rng = Rng::new(1, 2, 3);
         let mut a = release(&mut p, def, &mut rng, 0.05, 0.05, 1, (0.0, 0.0), Layer3::Rock, false).unwrap();
         a.dials.0[0] = 2.0 * p.dials.0[0];
+        assert!(a.hiding != p.hiding, "it comes out with a mutation of its own");
+        a.hiding.0 = [0.5, 3.0];
         let (pc, ac, d0) = (p.carbon(), a.carbon(), p.dials.0[0]);
         hide(&mut p, &a, def);
         assert!((p.adult.c - c0).abs() <= 1e-15 * c0 && (p.adult.reserve - r0).abs() <= 1e-15 * r0);
         assert!((p.adult.n - n0).abs() < 1e-12);
         let want = (d0 as f64 * pc + a.dials.0[0] as f64 * ac) / (pc + ac);
         assert!((p.dials.0[0] as f64 - want).abs() <= 1e-6 * want);
+        let want = [0.5, 3.0].map(|v| (pc + v * ac) / (pc + ac));
+        assert!(p.hiding.0.iter().zip(want).all(|(h, w)| (f64::from(*h) - w).abs() < 1e-6), "{:?} {want:?}", p.hiding);
     }
 
     #[test]
@@ -818,13 +834,17 @@ mod tests {
         let def = &built_in_animals()[0];
         let mut pools = vec![adults(def, 1000.0, 0.2), adults(def, 10.0, 0.4), Pool::new(0, 5, crate::animal::rule::starting_dials(&def.dials))];
         pools[1].young = Heads { n: 50.0, c: 50.0 * def.body.c_egg, reserve: 0.0, harm: 0.5 };
+        pools[1].hiding.0 = [0.4, 2.0];
         let total = |ps: &[Pool]| (ps.iter().map(Pool::heads).sum::<f64>(), ps.iter().map(Pool::carbon).sum::<f64>());
+        let shy = |ps: &[Pool]| ps.iter().map(|p| f64::from(p.hiding.0[1]) * p.carbon()).sum::<f64>();
         let (n0, c0) = total(&pools);
+        let s0 = shy(&pools);
         for _ in 0..10 {
             diffuse(&mut pools, &[(0, 1), (1, 2)], 300.0 / DAY_S, COR_S);
         }
         let (n1, c1) = total(&pools);
         assert!((n1 - n0).abs() <= 1e-12 * n0 && (c1 - c0).abs() <= 1e-12 * c0);
+        assert!((shy(&pools) - s0).abs() <= 1e-6 * s0, "how readily they hide goes along");
         assert!(pools[2].heads() > 0.0, "the empty pool was reached");
         assert!(pools.iter().all(|p| p.young.n >= 0.0 && p.adult.n >= 0.0));
     }

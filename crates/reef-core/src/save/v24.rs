@@ -153,6 +153,7 @@ pub struct Animal {
 impl Animal {
     pub(crate) fn upgrade(self, on_glass: bool) -> crate::animal::Animal {
         crate::animal::Animal {
+            hiding: Default::default(),
             id: self.id,
             species: self.species,
             stage: self.stage,

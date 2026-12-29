@@ -1449,7 +1449,7 @@ impl World {
                 if light_sense(self, a.layer, a.on_face, fx, fy) < night_lim {
                     return None; // night: out for the rise
                 }
-                let chance = 1.0 - (-pd.hide_per_day * dt_s / DAY_S).exp();
+                let chance = 1.0 - (-pd.hide_per_day * f64::from(a.hiding.0[crate::behaviour::HIDING_IN]) * dt_s / DAY_S).exp();
                 (crate::rng::Rng::new(seed ^ SALT_HIDE, step, a.id).unit() < chance).then_some((i, def))
             })();
             match hides {
@@ -1479,7 +1479,7 @@ impl World {
             let (fx, fy) = site.cells[0];
             let night_lim = def.dial_value(&p.dials, "night_light", 0.05);
             let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < night_lim;
-            let rate = pd.emerge_per_day * if night { pd.night_emerge } else { 1.0 } / DAY_S;
+            let rate = pd.emerge_per_day * f64::from(p.hiding.0[crate::behaviour::HIDING_OUT]) * if night { pd.night_emerge } else { 1.0 } / DAY_S;
             // the heads due this step, made whole by chance: crawling spreads the hidden
             // animals thin, and a pool of a few heads must still release its share
             let mut rng = crate::rng::Rng::new(seed ^ SALT_RELEASE, step, u64::from(p.slot) << 16 | u64::from(p.species));
@@ -1514,7 +1514,7 @@ impl World {
                 };
                 let Some(h) = head else { break };
                 let p = &pools[pi];
-                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
+                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), p.hiding, def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
             }
@@ -6890,6 +6890,35 @@ mod tests {
         assert!((hid as f64 - want).abs() <= 3.0 * want.sqrt() + 1.0, "{hid} hid, {want} expected");
         let hidden = w.animals.heads_of(0) - w.animals.list.len() as f64;
         assert!((hidden - heads0 - hid as f64).abs() < 1.0, "{hidden} hidden, {heads0} before, {hid} hid");
+    }
+
+    #[test]
+    fn shy_animals_come_out_less_and_go_in_sooner() {
+        let out = |shy: f32| {
+            let (mut w, cache, i) = pool_world(3, false, 1.0e6);
+            w.animals.list.clear();
+            let pd = w.animals.defs[0].pool.as_mut().unwrap();
+            (pd.diffuse_per_day, pd.hide_per_day) = (0.0, 0.0);
+            w.animals.pools[i].hiding.0[crate::behaviour::HIDING_OUT] = shy;
+            w.pools_turn(&cache);
+            w.animals.list.len() as f64
+        };
+        let (some, few) = (out(1.0), out(0.25));
+        assert!((few - 0.25 * some).abs() < 0.05 * some, "{few} against {some}");
+        let hid = |k: f32| {
+            let (mut w, cache, i) = pool_world(3, false, 10.0);
+            let site = cache.pool_sites.iter().find(|s| s.slot == w.animals.pools[i].slot).unwrap();
+            let (fx, fy) = site.cells[0];
+            let mut one = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+            (one.on_surface, one.dials, one.layer, one.on_face) = (true, w.animals.pools[i].dials, site.layer, site.face);
+            one.hiding.0[crate::behaviour::HIDING_IN] = k;
+            w.animals.list = (0..20_000u64).map(|id| crate::animal::Animal { id, ..one.clone() }).collect();
+            w.animals.next_id = 20_000;
+            w.pools_turn(&cache);
+            20_000.0 - w.animals.list.len() as f64
+        };
+        let (slow, quick) = (hid(1.0), hid(4.0));
+        assert!(quick > 3.3 * slow && quick < 4.3 * slow, "{quick} against {slow}");
     }
 
     #[test]

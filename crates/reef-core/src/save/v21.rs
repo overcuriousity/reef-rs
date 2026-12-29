@@ -617,6 +617,7 @@ impl Animal {
 
     pub(crate) fn upgrade_raw(self) -> crate::animal::Animal {
         crate::animal::Animal {
+            hiding: Default::default(),
             id: self.id,
             species: self.species,
             stage: self.stage,
@@ -762,6 +763,7 @@ impl Animals {
                 let adult = def.and_then(|d| d.stages.get(a.stage as usize)).is_some_and(|s| s.breeds);
                 let mated_broods = if female && adult { crate::animal::breed::SPERMATOPHORE_BROODS } else { 0 };
                 crate::animal::Animal {
+                    hiding: Default::default(),
                     id: a.id,
                     species: a.species,
                     stage: a.stage,
@@ -800,6 +802,7 @@ impl Animals {
                 }
                 crate::animal::Forager {
                     a: crate::animal::Animal {
+                        hiding: Default::default(),
                         id: f.a.id,
                         species: f.a.species,
                         stage: f.a.stage,

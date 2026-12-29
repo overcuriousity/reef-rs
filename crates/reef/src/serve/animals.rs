@@ -244,6 +244,7 @@ mod tests {
                 female: true,
                 mated_broods: 0,
                 on_glass: false,
+                hiding: Default::default(),
             },
             state: reef_core::animal::rule::RuleState::default(),
             blocked: false,

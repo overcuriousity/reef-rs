@@ -1749,6 +1749,7 @@ mod tests {
             young: reef_core::animal::pool::Heads { n: 200.0, c: 1e-6, reserve: 1e-7, harm: 0.0 },
             adult: reef_core::animal::pool::Heads { n: 300.0, c: 2e-6, reserve: 2e-7, harm: 0.0 },
             dials: reef_core::behaviour::Dials([0.0; reef_core::behaviour::N_DIALS]),
+            hiding: Default::default(),
             waiting: 0.0,
         });
         let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();

@@ -118,3 +118,22 @@ Data: the project's `gramma/among-others/`. Six runs, books within 2e-13. Day 10
 - **All three agree** in: more nitrate (5.4 to 6.3 against 3.2 to 4.1 umol/L) and phosphate with the fish. The tank gets 39 to 47 % more food then,
   so this is the fish and its food together. Crabs caught fewer worms with the fish, by 13 to 27 %.
 - **What it does not say.** Ten days, three tanks, a small fish. A grown one needs about four times the food. The 30-day check of part 4 stands.
+
+## Does hunting move how readily copepods hide? The small run (part 4)
+
+**Written 2026-12-29 before the runs.** Seen before: a trial of two days on seed 9, to check the program and the strength of the hunter.
+
+- Smallest tank (75 cells, 0.3 m), newly set up, no corals or anemones, fed twice a day, 20 days, seeds 1, 2, 3. Without a fish, and with a
+  gramma made to never miss and never be full. That is far stronger than the real one.
+- **Moved** means, for a dial of a species on day 20 (mean of its logarithm over all animals): with the hunter it is further toward hiding
+  (comes out less, goes in sooner) than without in all three seeds, and the mean difference is at least twice the spread (standard deviation)
+  between the three tanks without a hunter. The size is reported too: a change of a few per cent cannot show in the
+  design's proof with 500 copepods. A species that dies out in a tank gives no answer there.
+- **Cost of hiding:** two tanks without a fish (seeds 1, 2) whose copepods and amphipods all start three times as shy, coming out a third as
+  readily and going in three times as fast. Their numbers, births and reserves against the same tanks with the usual start.
+- If nothing moves, the same tanks run once more with `animal.mutation_sigma` = 0.2, to tell too little variation from the averaging
+  in hiding places. That is for the owner's decision and changes no number of the tank.
+- **Expected:** little. Only a mutation of 5 % sets apart those that come out of one hiding place, so even if every
+  death were the fish's, a generation of about ten days could shift a dial by some 0.3 %.
+
+Run by `crates/reef-core/tests/hiding_check.rs`.

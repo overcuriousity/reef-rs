@@ -457,6 +457,9 @@ pub struct PoolDef {
     /// Where its pools may lie; a plain name in the file, `Surface` when left out.
     #[serde(default)]
     pub reach: Reach,
+    /// Whether how readily it hides is inherited with mutation (`behaviour::Hiding`; stage 4, part 4).
+    #[serde(default)]
+    pub evolves: bool,
 }
 
 #[derive(Deserialize)]
@@ -658,7 +661,7 @@ impl AnimalDef {
         }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
-                plain_all(t, &["reach"], at)?;
+                plain_all(t, &["reach", "evolves"], at)?;
             }
         }
         for (list, keys) in

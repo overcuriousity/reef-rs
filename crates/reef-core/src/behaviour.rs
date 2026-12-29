@@ -49,6 +49,32 @@ impl Dials {
     }
 }
 
+/// How readily an animal hides (stage 4 design, section 5), as multiples of its species' rates: how readily a
+/// hidden one comes out (`HIDING_OUT`, of `emerge_per_day`) and how quickly one outside goes in by day
+/// (`HIDING_IN`, of `hide_per_day`). Every line starts at 1, today's rates.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hiding(pub [f32; 2]);
+
+pub const HIDING_OUT: usize = 0;
+pub const HIDING_IN: usize = 1;
+/// The range mutation keeps the multiples in (author's call: a tenth to ten times the start, as other dials).
+pub const HIDING_RANGE: (f32, f32) = (0.1, 10.0);
+
+impl Default for Hiding {
+    fn default() -> Hiding {
+        Hiding([1.0; 2])
+    }
+}
+
+impl Hiding {
+    /// A new single animal's: each multiplied by `exp(sigma x gauss)` within `HIDING_RANGE`. The draws come from
+    /// a stream of their own beside `rng`, for `id`, so that nothing else drawn from `rng` changes.
+    pub fn mutated(&self, rng: &Rng, id: u64, sigma: f32) -> Hiding {
+        const SALT_HIDING: u64 = 0xF154_0010;
+        let mut own = Rng::new(rng.clone().next_u64() ^ SALT_HIDING, id, 0);
+        Hiding(self.0.map(|v| (v * (sigma * own.gauss() as f32).exp()).clamp(HIDING_RANGE.0, HIDING_RANGE.1)))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -61,6 +87,21 @@ mod tests {
         let shared: crate::behaviour::Dials = starting_dials(&[]);
         let animal: crate::animal::rule::Dials = shared;
         assert_eq!(animal, Dials([0.0; 6]));
+    }
+
+    #[test]
+    fn how_readily_it_hides_mutates_beside_the_other_draws() {
+        use crate::behaviour::{HIDING_RANGE, Hiding};
+        let rng = Rng::new(1, 2, 3);
+        let start = Hiding::default();
+        let a = start.mutated(&rng, 7, 0.05);
+        assert!(a != start && a == start.mutated(&rng, 7, 0.05) && a != start.mutated(&rng, 8, 0.05));
+        assert_eq!(rng.clone().next_u64(), Rng::new(1, 2, 3).next_u64(), "nothing is drawn from it");
+        assert_eq!(start.mutated(&rng, 7, 0.0), start);
+        let far = (0..5000).fold(start, |h, k| h.mutated(&rng, k, 0.5));
+        assert!(far.0.iter().all(|v| (HIDING_RANGE.0..=HIDING_RANGE.1).contains(v)));
+        let mean = (0..4000).map(|k| f64::from(start.mutated(&rng, k, 0.05).0[0]).ln()).sum::<f64>() / 4000.0;
+        assert!(mean.abs() < 0.003, "neither way is favoured: {mean}");
     }
 
     #[test]

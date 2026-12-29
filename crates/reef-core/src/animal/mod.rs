@@ -92,6 +92,9 @@ pub struct Animal {
     /// `Forager` in format 25, when copepods and amphipods came to climb the glass as the snails
     /// do (owner, 2026-12-11).
     pub on_glass: bool,
+    /// How readily it hides (stage 4, part 4). NOT YET SAVED: the format is settled after the small run.
+    #[serde(skip)]
+    pub hiding: crate::behaviour::Hiding,
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
@@ -352,6 +355,7 @@ impl Forager {
     pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
+                hiding: Default::default(),
                 id,
                 species,
                 stage: def.stages.len().saturating_sub(1) as u8,
@@ -617,6 +621,7 @@ pub(crate) mod tests {
     pub(crate) fn animal(id: u64, x: f32, y: f32) -> Animal {
         let def = &species::built_in_animals()[0];
         Animal {
+            hiding: Default::default(),
             id,
             species: 0,
             stage: Stage::Adult as u8,

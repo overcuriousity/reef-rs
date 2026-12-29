@@ -118,6 +118,8 @@ pub fn breed(
         return Vec::new();
     }
     a.reserve = (a.reserve - paid as f64 * b.c_egg).max(0.0);
+    let evolves = def.pool.as_ref().is_some_and(|p| p.evolves);
+    let hiding = if evolves { a.hiding.mutated(rng, *next_id, sigma) } else { a.hiding };
     let dials = a.dials.mutated(&def.dials, rng, sigma);
     (0..paid)
         .map(|_| {
@@ -141,6 +143,7 @@ pub fn breed(
                 harm: 0.0,
                 signature,
                 dials,
+                hiding,
                 on_surface: a.on_surface,
                 on_face: a.on_face,
                 female,

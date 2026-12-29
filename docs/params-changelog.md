@@ -3491,3 +3491,12 @@ in the plan `superpowers/plans/2026-12-28-stage4-part3-whole-fish.md`.
 - **A better hole**: one that has only a place on the rock's face takes a free crevice after exploring (author's call).
 - **Its first network is fitted again**, to the written behaviour with prey in it, under the same gate: it agrees in
   97.6 % of 3,988 samples of another tank and in 97.6 % of the 3,160 hard ones (90 and 80 % needed).
+
+## 2026-12-29: how readily copepods and amphipods hide is inherited (stage 4, part 4)
+
+Written before any run that uses it.
+
+- `[pool] evolves = true` for `tisbe` and `elasmopus`: each line carries two multiples, of `emerge_per_day` and of
+  `hide_per_day`. Both start at 1, so the rates stay as they were. The bristle worm's stay fixed.
+- They mutate at each brood and at each coming out like the other dials, with `animal.mutation_sigma` = 0.05, and stay within 0.1 to
+  10 (author's call: a tenth to ten times the start). A hiding place holds the mean of its animals, by carbon.
