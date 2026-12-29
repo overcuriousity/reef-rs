@@ -191,3 +191,22 @@ Data: the project's `gramma/hiding-run/` (`d_*`, `e_*`). Change of the mean dial
 - Without a fish 24 to 45 copepods died in 20 days, where it had been 2,300 to 3,000. More than a thousand were caught by each hunter.
 - **What it does not say.** The hunter never misses and is never full; a real gramma's effect will be smaller, and with 30 % of first differences, a
   guess, the change scales with their square. The ten days among other animals (above) were run before the correction: its numbers of prey no longer hold as they are.
+
+## The whole fish among the others, 30 days (part 4)
+
+**Written 2026-12-29 before any run of it.** The design's check, with what it left open settled. Seen before: 60 steps of each tank, to try the program.
+
+- Tanks: the three saved half tanks of the ten-day look (seeds 10, 11, 12, crab check day 20: crabs, Pocillopora, anemones, copepods, amphipods, bristle
+  worms), carried over to format 29, three snails added. Each for 30 days: with a gramma, without one, and with a twin whose memory
+  stays empty, which the learning condition needs. So nine runs. Fed as the page advises for what lives there; day 30 without food.
+- The fish starts in the hole the learning test would give it: the nearest to the feeding ring of those at least 25 cm from it along the tank.
+- **Learning**, days 22 to 30 together, in every seed: the share of the half hours before 10:00 and 16:00 at the spot (within 10 cm of the ring along the
+  tank, upper half of the water) is above 0, at least twice its own at other lit hours (lamp above 10 umol, two hours or more from both
+  meals), and at least twice its twin's before meals.
+- **The fish** is alive on day 30 and has no less carbon than at the start; in its hole for at least 90 % of the dark steps of the 30 days. In every seed.
+- **Prey:** on day 30 no species it hunts (copepods, amphipods, bristle worms) is below a tenth of its number in the same tank without the fish, in any seed.
+- Reported beside it, no condition: each species' number, carbon and causes of death; the mean hiding dials of copepods and amphipods; the water.
+  A species is said to be changed only if all three tanks agree in direction, which luck alone does one time in four.
+- A failed condition goes to the owner before anything is changed.
+
+Run by `the_whole_fish` in `crates/reef/tests/fish_check.rs`.

@@ -5,7 +5,8 @@ use std::io::Write;
 use std::path::Path;
 
 use reef::serve::maintenance::evaluation_meal;
-use reef_core::animal::Layer3;
+use reef_core::behaviour::HidingSpread;
+use reef_core::animal::{Layer3, gramma};
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::{BrainChoice, Command, Feeder};
 use reef_core::fields::Field;
@@ -37,6 +38,94 @@ fn species(w: &World) -> Value {
         (sp.name.clone(), json!({ "heads": of.len(), "carbon": of.iter().map(|c| c.tissue_c()).sum::<f64>() }))
     });
     animals.chain(corals).collect::<serde_json::Map<_, _>>().into()
+}
+
+/// How readily copepods and amphipods hide on the mean: come out, go in (logarithms), over all of them.
+fn hiding(w: &World) -> Value {
+    let of = |name: &str| {
+        let sp = w.animals.defs.iter().position(|d| d.name == name).expect("the species") as u16;
+        let hidden = w.animals.pools.iter().filter(|p| p.species == sp).map(|p| (p.heads(), p.hiding));
+        let out = w.animals.list.iter().filter(|a| a.species == sp).map(|a| (1.0, HidingSpread::of(&a.hiding)));
+        let (n, sum) = hidden.chain(out).fold((0.0, [0.0; 2]), |(n, s), (k, h)| (n + k, [s[0] + k * h.mean[0], s[1] + k * h.mean[1]]));
+        sum.map(|s| s / n)
+    };
+    json!({ "tisbe": of("tisbe"), "elasmopus": of("elasmopus") })
+}
+
+/// The 30-day check of the whole fish: the saved tank `TANK` with three snails for `DAYS` (30), fed as the
+/// page advises, the last day without food. `FISH=0`: no fish; `FISH=1`: a gramma in the hole the learning
+/// test would give it; `FISH=2`: the same, its memory staying empty. One JSON line before the start and
+/// after each day into `OUT`, and the tank itself every tenth day beside it.
+#[test]
+#[ignore = "the 30-day check: runs whole tank days"]
+fn the_whole_fish() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+    let (days, kind, day_steps) = (number("DAYS", 30), number("FISH", 1), number("DAY_STEPS", STEPS_PER_DAY));
+    let mut out = std::fs::File::create(var("OUT")).expect("a file to write");
+    let (mut w, _) = reef_core::save::load_any(Path::new(&var("TANK"))).expect("a tank");
+    let (fw, fh) = (2 * w.grid.w, 2 * w.grid.h);
+    for k in 1..=3 {
+        assert!(buy(&mut w, "trochus", true, k * fw / 4, fh / 2), "a snail on the glass");
+    }
+    let ring = f32::from(w.food.ring);
+    let along = |c: gramma::Cell| (2.0 * f32::from(c.1) + 1.0 - ring).abs();
+    let far = |c: gramma::Cell| along(c).hypot(2.0 * f32::from(c.2) + 1.0);
+    let holes = gramma::holes(&w).into_iter().filter(|h| along(h.1) >= 250.0 / 3.0);
+    let (slot, door) = holes.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).expect("a hole 25 cm from the ring");
+    if kind > 0 {
+        gramma::add(&mut w, slot).expect("a gramma");
+        w.animals.foragers.iter_mut().filter_map(|f| f.fish.as_mut()).for_each(|c| c.remembers = kind == 1);
+    }
+    let (start, own) = (w.inventory(), Feeder { times_s: Vec::new(), grams: 0.0 });
+    let first = json!({ "day": 0, "fish": kind, "species": species(&w), "hiding": hiding(&w), "ring_fine": ring, "door_along_fine": along(door), "door": [door.1, door.2] });
+    writeln!(out, "{first}").expect("written");
+    for day in 1..=days {
+        let begun = std::time::Instant::now();
+        evaluation_meal(&mut w, &own);
+        if day == days {
+            w.equip.feeder = Feeder { times_s: Vec::new(), grams: 0.0 };
+        }
+        let grams = w.equip.feeder.grams * w.equip.feeder.times_s.len() as f64;
+        // steps in the dark, hidden and all; at the spot and all, before each meal and at other lit hours
+        let (mut dark, mut before, mut other, mut doing) = ([0u32; 2], [[0u32; 2]; 2], [0u32; 2], [0u32; 5]);
+        for _ in 0..day_steps {
+            w.step();
+            let Some(f) = w.animals.foragers.iter().find(|f| f.fish.is_some()) else { continue };
+            let c = f.fish.as_ref().expect("a fish");
+            doing[c.doing as usize] += 1;
+            let lamp = w.lamp_at(w.step).iter().sum::<f64>();
+            if lamp <= 0.0 {
+                dark[0] += u32::from(c.hidden);
+                dark[1] += 1;
+            }
+            let hour = f64::from(w.clock.second_of_day(w.step)) / 3600.0;
+            let of = if let Some(k) = [10.0, 16.0].iter().position(|m| (m - 0.5..*m).contains(&hour)) {
+                &mut before[k]
+            } else if lamp > 10.0 && [10.0, 16.0].iter().all(|m: &f64| (m - hour).abs() >= 2.0) {
+                &mut other
+            } else {
+                continue;
+            };
+            of[0] += u32::from((f.a.x - ring).abs() <= 100.0 / 3.0 && f.a.y < fh as f32 / 2.0);
+            of[1] += 1;
+        }
+        w.drain_events();
+        let conc = w.conc_pool();
+        let of = |f: Field| conc[f as usize];
+        let fish = w.animals.foragers.iter().find_map(|f| f.fish.as_ref().map(|c| (f, c)));
+        let line = json!({
+            "day": day, "fish": kind, "grams": grams, "drift": w.drift_since(start), "wall_s": begun.elapsed().as_secs_f64(),
+            "species": species(&w), "hiding": hiding(&w),
+            "water": { "tan": of(Field::Tan), "no2": of(Field::No2), "no3": of(Field::No3), "po4": of(Field::Po4), "o2": of(Field::O2) },
+            "gramma": fish.map(|(f, c)| json!({ "carbon": f.a.carbon(), "harm": f.a.harm, "home_kept": c.home == Some(slot), "remembers": c.remembers,
+                "hidden_in_dark": dark, "before": before, "other": other, "doing": doing })),
+        });
+        writeln!(out, "{line}").expect("written");
+        if day % 10 == 0 {
+            reef_core::save::save(&w, Path::new(&format!("{}.day{day}.reef", var("OUT")))).expect("saved");
+        }
+    }
+    assert!(w.drift_since(start) < 1e-6, "the books close");
 }
 
 /// The saved tank `TANK` with three snails and, unless `FISH=0`, a gramma, for `DAYS` (10), fed as the page
