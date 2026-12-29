@@ -210,3 +210,30 @@ Data: the project's `gramma/hiding-run/` (`d_*`, `e_*`). Change of the mean dial
 - A failed condition goes to the owner before anything is changed.
 
 Run by `the_whole_fish` in `crates/reef/tests/fish_check.rs`.
+
+### Result, 2026-12-29: every condition met, in every tank
+
+Data: the project's `gramma/whole-fish/`. Nine runs, books within 4e-13. Days 22 to 30 together, share of the time at the spot:
+
+| seed | fish, before meals | fish, other lit hours | twin, before meals | carbon of the fish over 30 days | in its hole, dark steps |
+|---|---|---|---|---|---|
+| 10 | 1.000 | 0.054 | 0.004 | +19 % | 1.0000 |
+| 11 | 1.000 | 0.079 | 0.000 | +22 % | 0.9999 |
+| 12 | 1.000 | 0.082 | 0.000 | +18 % | 1.0000 |
+
+The fish were at the ring before meals from the second day on, day 30 without food included, unharmed, in the same hole on all 30 days. Day 30:
+
+| species | seeds 10 / 11 / 12, with the fish | without | with the twin |
+|---|---|---|---|
+| copepods | 28,556 / 37,927 / 25,141 | 14,773 / 26,964 / 17,917 | 34,074 / 41,979 / 27,075 |
+| amphipods | 182 / 144 / 306 | 309 / 218 / 300 | 99 / 128 / 223 |
+| bristle worms | 826 / 657 / 1,435 | 793 / 646 / 1,381 | 810 / 631 / 1,415 |
+
+- **All three tanks agree:** more copepods with the fish (its tank got 42 to 48 % more food), and more nitrate and phosphate. Its prey, 13 to 17 % of its food.
+- **Amphipods** fell in all tanks but not alike: 41 and 34 % fewer with the fish in seeds 10 and 11, as many in seed 12. The crabs take 6 to 9 times as many
+  as the fish. With the twin they are fewer in all three (by 26 to 68 %): a fish that does not wait at the ring gets 27 to 36 % of its food from prey.
+- **Crabs, snails, Pocillopora:** none lost with the fish; anemones multiplied in every tank. **Cost of the fish:** 3 % more time (seed 12, run side by side). In seed 11 one crab died in the tank with the twin.
+- **Hiding:** copepods come out 25 to 27 % less often on day 30 with and without the fish (mean dials -0.32 / -0.32 / -0.31 against -0.29 / -0.30 / -0.31):
+  corals, anemones and crabs hunt them too, and take far more of them than the fish does. The share of the fish in it cannot be told apart here.
+- **What it does not say.** A small fish; a grown one eats about four times as much. The tanks were grown in under the faults of the
+  copepods outside (above), so their first days are a recovery: copepods rose to 80,000 to 127,000 and fell again.
