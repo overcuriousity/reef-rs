@@ -113,8 +113,8 @@ Data: the project's `gramma/among-others/`. Six runs, books within 2e-13. Day 10
   steps; at the ring for 92 / 90 / 87 % of the half hours before meals, nearly always from the second day on. Prey was
   8 / 16 / 12 % of the carbon it ate, the rest was keeper food.
 - **No prey species is lowered by the fish** in all three tanks. Amphipods fell by a fifth to two fifths with and without it: the crabs take
-  5 to 14 times as many as the fish.
+  8 to 14 times as many as the fish.
 - **Crabs' weight** with the fish against without: +1.7, +0.7 and -10 %. The tanks do not agree, so nothing can be said.
-- **All three agree** in: more nitrate (5.4 to 6.3 against 3.2 to 4.1 umol/L) and phosphate with the fish. The tank gets 40 to 47 % more food then,
+- **All three agree** in: more nitrate (5.4 to 6.3 against 3.2 to 4.1 umol/L) and phosphate with the fish. The tank gets 39 to 47 % more food then,
   so this is the fish and its food together. Crabs caught fewer worms with the fish, by 13 to 27 %.
 - **What it does not say.** Ten days, three tanks, a small fish. A grown one needs about four times the food. The 30-day check of part 4 stands.
