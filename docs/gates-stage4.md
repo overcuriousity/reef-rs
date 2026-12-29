@@ -57,3 +57,21 @@ theirs had been looked at to follow the run) and before any run of the new tank.
 started: the test puts the fish into a hole at least 25 cm to the side of the feeding ring, and that tank's farthest is 22.5 cm
 away. No step of it was simulated. The distance stays; the third tank is the next seed that has such a hole, **seed 16**
 (32.1 cm). Nothing else changes.
+
+### Result, 2026-12-29: passed as written, with seed 16 for seed 15
+
+Days 15 to 21 together, share of the time at the spot (data: the project's `gramma/learning-test-2/`):
+
+| seed | fish, before meals | fish, other lit hours | twin, before meals | twin, other lit hours | most of the half hour at the spot |
+|---|---|---|---|---|---|
+| 13 | 0.98 | 0.062 | 0.067 | 0.001 | before 14 of 14 meals |
+| 14 | 1.00 | 0.071 | 0.104 | 0.045 | before 14 of 14 meals |
+| 16 | 1.00 | 0.072 | 0.195 | 0.030 | before 14 of 14 meals |
+
+All six fish lived without harm, held their weight and kept their hole; books within 1e-12. The place is now
+learned in every tank, from the second day on, and the ring's own place is the strongest in the memory at 9:30 on each of
+these days.
+
+**What it does not say.** The fish of this test neither hunted nor startled, and had the network of part 2. The whole fish (part 3: a new
+network, prey, startling) has run for some hundred steps only, not for days. Its cost: 1.6 and 2.9 % more time a step in two
+short measurements at noon.
