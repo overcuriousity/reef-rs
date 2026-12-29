@@ -61,6 +61,8 @@ const LONGEST_STEP_MS = 1000;
 // without emptying the water.
 const STING_MOTES = 3;
 const DEATH_MOTES = 12;
+// How far out along its body a polyp's light is looked for, environment cells: its height.
+const POLYP_LIGHT_CELLS = 4;
 const FLAG_PATCH = 1;
 const FLAG_SOFT = 2;
 const FLAG_DEAD = 8;
@@ -84,8 +86,9 @@ const SPRITE_COLOURS = {
 };
 
 // The sprite of the crab at index `i` of the animals picture.
-function crabOf(animals, i, headingRad) {
-  return crabSprite({ ...animals.crab?.get(animals.id[i]), headingRad, young: animals.stage[i] === 0,
+function crabOf(animals, i, headingRad, world) {
+  const foot = footOf(world, animals.layer[i], animals.x[i], animals.y[i]);
+  return crabSprite({ ...animals.crab?.get(animals.id[i]), headingRad, foot, young: animals.stage[i] === 0,
     view: animals.layer[i] === A_FACE ? "above" : "side" });
 }
 
@@ -557,8 +560,8 @@ export class CoralScene {
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
       if (name === "capitella") return capitellaSprite(headingOf(i));
-      if (name === "elasmopus") return elasmopusSprite(headingOf(i));
-      if (name === "crab") return crabOf(animals, i, headingOf(i));
+      if (name === "elasmopus") return elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i]));
+      if (name === "crab") return crabOf(animals, i, headingOf(i), world);
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
@@ -624,8 +627,10 @@ export class CoralScene {
         return rgb;
       });
       if (name === "capitella") return { sprite: capitellaSprite(headingOf(i)), colours };
-      if (name === "elasmopus") return { sprite: elasmopusSprite(headingOf(i)), colours };
-      if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i)), colours };
+      if (name === "elasmopus") {
+        return { sprite: elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i])), colours };
+      }
+      if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i), world), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
@@ -777,9 +782,24 @@ export class CoralScene {
     return { px: Math.floor(px), py: Math.floor(py), depth };
   }
 
+  // The environment cell whose light polyp `p` is drawn in: its foot's (cx, cy), or, where that
+  // holds no light, the first lit one out along its body. A polyp's own body fills its foot's cell,
+  // and the light picture has no light inside a filled cell: drawn by it the polyp was black.
+  polypLightCell(p, cx, cy, light) {
+    const W = this.hello.width, H = this.hello.height;
+    const nx = Math.sin(p.normal), ny = -Math.cos(p.normal);
+    for (let k = 0; k <= POLYP_LIGHT_CELLS; k++) {
+      const x = Math.round(cx + k * nx), y = Math.round(cy + k * ny);
+      if (x < 0 || y < 0 || x >= W || y >= H) break;
+      const cell = y * W + x;
+      for (let b = 0; b < NB; b++) if (light[NB * cell + b] > 0) return cell;
+    }
+    return cy * W + cx;
+  }
+
   // The polyps of the rock layer (`layer` 0, drawn over its corals) or the front layer (1):
-  // each its sprite (aiptasia.js) at its place, its palette lit by the light of its foot's
-  // environment cell and hazed by its depth. Its colony's cells are not drawn as coral (the
+  // each its sprite (aiptasia.js) at its place, its palette lit by the light it stands in
+  // (polypLightCell) and hazed by its depth. Its colony's cells are not drawn as coral (the
   // server leaves them out of the shapes).
   drawPolyps(tank, layer) {
     const polyps = tank.polyps;
@@ -798,7 +818,7 @@ export class CoralScene {
       const sprite = aiptasiaSprite("side", p);
       const cx = Math.min(W - 1, Math.max(0, Math.floor(p.x / per)));
       const cy = Math.min(H - 1, Math.max(0, Math.floor(p.y / per)));
-      const cell = cy * W + cx;
+      const cell = this.polypLightCell(p, cx, cy, light);
       const colours = sprite.refl.map((r, k) => {
         if (!r) return null;
         const key = `aiptasia:${cell}:${r[0]}:${r[15]}:${k}`;

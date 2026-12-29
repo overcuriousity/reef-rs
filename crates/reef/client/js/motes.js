@@ -19,8 +19,9 @@
 // places. Without open water there are none.
 //
 // A third kind, larvae, follows the drifting eggs and larvae (`larvae_n`) and is always 1 art
-// pixel. Drawn (`draw`) at its place projected to its depth (projection.js), 2 art pixels across in
-// front of the rock layer, 1 behind, mixed toward the water behind as the scene hazes. A mote
+// pixel. Drawn (`draw`) at its place projected to its depth (projection.js), in front of the rock
+// layer a flake 2 art pixels across, a full pixel with fainter ones beside it (NEAR), 1 art pixel
+// behind, mixed toward the water behind as the scene hazes. A mote
 // behind the front of the rock layer is hidden where the rock layer's solids or the front
 // layer's are drawn over it.
 
@@ -44,6 +45,14 @@ const WATER = 0;
 const FULL_BYTE = 127; // a current byte of this is hello's `flow_full_m_s`
 const SEED = 0x6d6f7465;
 const SPRITES_PER_KIND = 4;
+// A near mote's four pixels (the upper two, then the lower two) by its sprite: how much of each it
+// covers. Ragged and soft at its edge, as marine snow is, not a square. A display choice.
+const NEAR = [
+  [1, 0.55, 0.45, 0.2],
+  [0.45, 1, 0.15, 0.5],
+  [0.6, 0.3, 1, 0.55],
+  [0, 0.6, 0.55, 1],
+];
 const ART_PX_MM = 1.5;
 // The slabs' shares of the depth where hello gives none (the server's `current::slab_shares`).
 const SLAB_SHARE = [0.1, 0.1, 0.1, 1 / 6, 1 / 6, 1 / 6, 0.1, 0.1];
@@ -411,7 +420,7 @@ export class Motes {
   }
 
   // Draws the motes into `pixels` (RGBA, the picture of the tank: its width is the tank's in
-  // art pixels), each at its place projected to its depth: 2 x 2 art pixels in front of the
+  // art pixels), each at its place projected to its depth: a flake 2 art pixels across (NEAR) in front of the
   // rock layer (depth under 0.3), else 1, and there only where neither layer's solids are
   // drawn; a larva is always 1 art pixel. `colourOf(mote, kind)` gives the mote's `[r, g, b]`
   // (or null: not drawn), `kind` "snow", "cell" or "larva"; `scene.hazed(r, g, b, py, depth)`
@@ -443,9 +452,10 @@ export class Motes {
             const x = x0 + i;
             if (x < 0 || x >= tankW || (!near && this.hidden(x + 0.5, y + 0.5, tankW))) continue;
             const at = (y * tankW + x) * 4;
-            pixels[at] = Math.round(r);
-            pixels[at + 1] = Math.round(g);
-            pixels[at + 2] = Math.round(b);
+            const k = size === 2 ? NEAR[m.sprite][2 * j + i] : 1;
+            pixels[at] = Math.round(pixels[at] + (r - pixels[at]) * k);
+            pixels[at + 1] = Math.round(pixels[at + 1] + (g - pixels[at + 1]) * k);
+            pixels[at + 2] = Math.round(pixels[at + 2] + (b - pixels[at + 2]) * k);
           }
         }
       }

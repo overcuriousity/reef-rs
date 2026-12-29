@@ -35,6 +35,16 @@ test("walking the other way is its mirror image, and its body stays level", () =
   assert.deepEqual(crabSprite({ view: "side", headingRad: Number.NaN }), r);
 });
 
+test("on a pane or under a ledge it holds on with its legs", () => {
+  const down = crabSprite({ headingRad: 0 });
+  assert.deepEqual(crabSprite({ headingRad: 0, foot: [0, 1] }), down);
+  const left = crabSprite({ headingRad: Math.PI / 2, foot: [-1, 0] }), right = crabSprite({ headingRad: Math.PI / 2, foot: [1, 0] });
+  assert.deepEqual([left.w, left.h, left.ax], [down.h, down.w, 0], "its feet to the wall on its left");
+  assert.equal(right.ax, right.w - 1);
+  assert.equal(crabSprite({ headingRad: 0, foot: [0, -1] }).ay, 0, "hanging under a ledge");
+  assert.notDeepEqual(crabSprite({ headingRad: -Math.PI / 2, foot: [-1, 0] }).px, left.px, "up or down the wall");
+});
+
 test("on the rock's face its side leads the way", () => {
   const along = crabSprite({ view: "above", headingRad: 0 }), up = crabSprite({ view: "above", headingRad: -Math.PI / 2 });
   assert.ok(along.w > along.h && up.h > up.w, "wide across the way it walks sideways");

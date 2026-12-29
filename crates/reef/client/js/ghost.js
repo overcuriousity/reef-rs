@@ -188,7 +188,7 @@ export function outlineImage(hits, w, h, colony) {
   return { left, top, w: iw, h: ih, rgba };
 }
 
-// Palette tints for an animal sprite ghost (trochus.js indices 1..6) when valid vs invalid.
+// Palette tints for an animal sprite ghost (trochus.js indices 1..10) when valid vs invalid.
 const ANIMAL_VALID_RGB = [
   null,
   [222, 206, 178],
@@ -197,18 +197,26 @@ const ANIMAL_VALID_RGB = [
   [132, 146, 126],
   [78, 86, 82],
   [214, 210, 198],
+  [172, 158, 138],
+  [116, 68, 58],
+  [160, 170, 152],
+  [240, 230, 208],
 ];
 
-// The same for a crab's (crab.js indices 1..7).
+// The same for a crab's (crab.js indices 1..11).
 export const CRAB_GHOST_RGB = [
   null,
-  [176, 126, 74],
-  [96, 68, 48],
-  [148, 108, 72],
-  [54, 44, 40],
+  [122, 92, 68],
+  [70, 52, 42],
+  [138, 106, 78],
+  [156, 110, 70],
   [226, 222, 208],
   [226, 130, 52],
-  [232, 220, 192],
+  [214, 200, 172],
+  [160, 124, 90],
+  [240, 230, 206],
+  [40, 34, 32],
+  [186, 160, 128],
 ];
 
 // Translucent ghost image of an animal sprite (`{ w, h, px, ax, ay }`) anchored at picture art

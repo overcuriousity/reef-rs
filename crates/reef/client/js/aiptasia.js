@@ -2,18 +2,22 @@
 // polyp is about 2.5 cm tall (design, Goals): 17 art pixels of 1.5 mm, as the trochus and the
 // worm are drawn. The shapes follow the mockups the owner accepted
 // (https://claude.ai/artifact/GY9DnD9V2uHPgU7j7Lh5WE): seen from the side on rock, a pale
-// brown column with a darker stripe, a dark oral disc with the pale mouth in its middle and
-// long, thin tentacles with pale tips spreading from it; closed, the column shrunk onto its
-// foot; reopening, the tentacles half out; creeping, the foot drawn out to one side; stinging,
-// one tentacle reaching out; bleached, the same shape in pale, see-through colours. One look
-// per stage: a foot piece (a speck of foot on the rock), a young polyp with a few tentacles,
-// the adult.
+// brown column, rounded by its shading and finely lined along its length, a dark oral disc with
+// the pale mouth in its middle and many long, thin tentacles with pale tips arching out from it,
+// those behind the disc darker; closed, the column shrunk onto its foot, a few tips showing;
+// reopening, the tentacles half out; creeping, the foot drawn out to one side; stinging, one
+// tentacle reaching out; bleached, the same shape in pale, see-through colours. One look per
+// stage: a foot piece (a speck of foot on the rock), a young polyp with a few tentacles, the
+// adult. A polyp on a slope is drawn leaning, not a turned picture of an upright one, so that its
+// tentacles stay whole at every angle.
 //
 // Its colours are reflectances in the 16 bands of the light picture, lit by the light at its
 // place as the other animals' are (coralscene.js) and hazed by its depth. They are the
 // mockups' colours under white light, and go toward the mockups' bleached colours as the
 // symbionts fall (`sym`, the symbionts against the species' full density). A display choice,
 // to be judged by the owner in a browser (framework design, section 10).
+
+import { quarterTurned } from "./turning.js";
 
 // The palette: index 0 is clear.
 export const TIP = 1;
@@ -23,6 +27,10 @@ export const MOUTH = 4;
 export const COLUMN = 5;
 export const STRIPE = 6;
 export const FOOT = 7;
+export const COLUMN_LIT = 8;
+export const COLUMN_SHADE = 9;
+export const TENTACLE_BACK = 10;
+export const DISC_LIT = 11;
 
 // The mockups' colours, with symbionts and bleached, per palette index.
 const COLOURS = [
@@ -34,6 +42,10 @@ const COLOURS = [
   ["#a58456", "#ddd4c2"], // the column
   ["#8a6a42", "#c9bfae"], // the column's stripe
   ["#94744a", "#d6ccb8"], // the foot
+  ["#c4a676", "#ece5d6"], // the column's lit side
+  ["#7c5e3a", "#bcb19e"], // its shaded side
+  ["#8d7049", "#c8c0b0"], // the tentacles behind the disc
+  ["#96744c", "#dcd4c5"], // the disc's near rim
 ];
 
 // How many steps of paleness the sprites are made in (sprites are cached by them).
@@ -73,179 +85,135 @@ export function aiptasiaReflectance(pale) {
   return WITH.map((r, k) => (r ? r.map((v, b) => v + (BLEACHED[k][b] - v) * t) : null));
 }
 
-// The looks, upright (the foot on the lowest row), from the mockups. `T` a tentacle's tip, `t`
-// a tentacle, `D` the oral disc, `M` the mouth, `C` the column, `S` its stripe, `F` the foot.
-const ADULT_OPEN = [
-  "..T.....T.....T..",
-  "...t....t....t...",
-  "T...t...t...t...T",
-  ".t...t..t..t...t.",
-  "..t...t.t.t...t..",
-  "Tt.t...ttt...t.tT",
-  "..ttttDDDDDtttt..",
-  "...tDDDDMDDDDt...",
-  "....DDDDDDDDD....",
-  ".....CCCCCCC.....",
-  "......CCSCC......",
-  "......CCSCC......",
-  "......CCSCC......",
-  "......CCSCC......",
-  ".....CCCSCCC.....",
-  "....CCCCSCCCC....",
-  "...FFFFFFFFFFF...",
-];
-const ADULT_HALF = [
-  "....T...T...T....",
-  ".....t..t..t.....",
-  "...T.t..t..t.T...",
-  "....tttDDDttt....",
-  ".....DDDMDDD.....",
-  "......CCCCC......",
-  "......CCSCC......",
-  ".....CCCSCCC.....",
-  "....FFFFFFFFF....",
-];
-const ADULT_SHUT = [
-  ".......CCC.......",
-  "......CCSCC......",
-  ".....CCCSCCC.....",
-  "....CCCCSCCCC....",
-  "....FFFFFFFFF....",
-];
-const YOUNG_OPEN = [
-  "T..T..T",
-  ".t.t.t.",
-  "TtDMDtT",
-  "..CCC..",
-  "..CSC..",
-  ".FFFFF.",
-];
-const YOUNG_HALF = [
-  ".T.T.T.",
-  ".tDMDt.",
-  "..CCC..",
-  "..CSC..",
-  ".FFFFF.",
-];
-const YOUNG_SHUT = [
-  "..CCC..",
-  "..CSC..",
-  ".FFFFF.",
-];
-const PIECE = ["FF"];
+// The looks: the column's height from the foot to the disc, its half width at the foot, the waist
+// and the disc, the disc's half width and half depth as seen from a little above, and the
+// tentacles, `[start, way, length, curl, behind]` each: where it leaves the disc (-1 its left end, 1
+// its right), its way (radians from up, positive to the right), its length, how much further it
+// turns by its tip, and whether it stands behind the disc. All in art pixels.
+const ADULT_OPEN = {
+  height: 9, foot: 4.8, waist: 2.3, top: 3.4, disc: [4.4, 1.5],
+  tentacles: [
+    [-0.75, -0.6, 7, -0.05, 1], [-0.42, -0.3, 6.8, 0.1, 1], [0, 0.03, 6.6, -0.05, 1], [0.42, 0.34, 6.6, 0.1, 1], [0.75, 0.63, 7, 0.05, 1],
+    [-0.95, -1.02, 5, -0.2, 0], [-1, -1.7, 4, -0.5, 0], [-0.55, -0.55, 4.2, 0.3, 0],
+    [0.95, 1.05, 5, 0.2, 0], [1, 1.73, 4, 0.5, 0], [0.55, 0.52, 4.2, -0.3, 0],
+  ],
+};
+const ADULT_HALF = {
+  height: 5, foot: 4.5, waist: 2.6, top: 3, disc: [3.4, 1.2],
+  tentacles: [
+    [-0.6, -0.4, 4, 0.3, 1], [0, 0, 4, 0, 1], [0.6, 0.4, 4, -0.3, 1],
+    [-1, -0.9, 3.6, 0.5, 0], [-0.4, -0.2, 3, 0.2, 0], [0.4, 0.2, 3, -0.2, 0], [1, 0.9, 3.6, -0.5, 0],
+  ],
+};
+// shut: a mound without a disc, the tips of its tentacles showing in the hole at its top
+const ADULT_SHUT = { height: 4.4, foot: 4.6, waist: 4, top: 1.6, disc: null, tentacles: [] };
+const YOUNG_OPEN = {
+  height: 3, foot: 2.4, waist: 1.3, top: 1.6, disc: [2, 0.9],
+  tentacles: [[0, 0, 3, 0, 1], [-0.6, -0.55, 3.2, -0.1, 1], [0.6, 0.55, 3.2, 0.1, 1], [-1, -1.2, 2.6, -0.3, 0], [1, 1.2, 2.6, 0.3, 0]],
+};
+const YOUNG_HALF = {
+  height: 2.4, foot: 2.4, waist: 1.4, top: 1.5, disc: [1.6, 0.7],
+  tentacles: [[0, 0, 2, 0, 1], [-1, -0.5, 1.8, 0.2, 0], [1, 0.5, 1.8, -0.2, 0]],
+};
+const YOUNG_SHUT = { height: 2.4, foot: 2.4, waist: 1.7, top: 1, disc: null, tentacles: [] };
 
-const CODE = { ".": 0, T: TIP, t: TENTACLE, D: DISC, M: MOUTH, C: COLUMN, S: STRIPE, F: FOOT };
-
-// How far a creeping foot is drawn out, and how far a stinging tentacle reaches past the
-// crown, art pixels. Display choices after the mockups.
+// How far a creeping foot is drawn out, and how far a stinging tentacle reaches from the disc,
+// art pixels. Display choices after the mockups.
 const CREEP_PX = 3;
-const STING_PX = 3;
+const STING_PX = 9;
+// The room a polyp is drawn in to every side of its foot, art pixels.
+const ROOM_PX = 24;
 
-function grid(rows) {
-  const h = rows.length, w = rows[0].length;
-  const px = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[y * w + x] = CODE[rows[y][x]];
-  return { w, h, px, ax: Math.floor(w / 2), ay: h - 1 };
+// A foot piece: a speck of foot flat on the rock.
+const PIECE = { w: 2, h: 1, px: Uint8Array.of(FOOT, FOOT), ax: 1, ay: 0 };
+
+// The column's half width at height `v`: flared at the foot, a waist, wider under the disc.
+function widthAt(look, v) {
+  const u = Math.min(1, Math.max(0, v / look.height));
+  const flare = Math.max(0, 1 - v / Math.min(3.2, look.height));
+  if (!look.disc) return look.top + (look.foot - look.top) * Math.sqrt(1 - u * u);
+  return look.waist + (look.foot - look.waist) * flare ** 1.6 + (look.top - look.waist) * u ** 3;
 }
 
-// `s` widened by `n` clear columns on its right.
-function widened(s, n) {
-  const w = s.w + n;
-  const px = new Uint8Array(w * s.h);
-  for (let y = 0; y < s.h; y++) px.set(s.px.subarray(y * s.w, (y + 1) * s.w), y * w);
-  return { ...s, w, px };
-}
-
-// The foot drawn out CREEP_PX to the right: the foot glides that way.
-function creeping(s) {
-  const out = widened(s, CREEP_PX);
-  const y = out.h - 1;
-  let last = -1;
-  for (let x = 0; x < out.w; x++) if (out.px[y * out.w + x] === FOOT) last = x;
-  for (let x = last + 1; x <= last + CREEP_PX && x < out.w; x++) out.px[y * out.w + x] = FOOT;
-  return out;
-}
-
-// One tentacle reaching out sideways from the crown, past its other tentacles, its tip at the
-// end: it touches what it stings (the mockup's sting at a xenia stalk beside it).
-function stinging(s) {
-  // the oral disc's top row, and the crown's rightmost pixel on the row above it
-  let disc = -1;
-  for (let y = 0; y < s.h && disc < 0; y++) {
-    for (let x = 0; x < s.w; x++) if (s.px[y * s.w + x] === DISC) disc = y;
-  }
-  if (disc < 1) return s;
-  const from = disc - 1;
-  let right = -1;
-  for (let x = 0; x < s.w; x++) if (s.px[from * s.w + x] !== 0) right = x;
-  const out = widened(s, STING_PX + 1);
-  for (let k = 1; k <= STING_PX + 1; k++) {
-    // out along the row, rising one row half way
-    const y = k > (STING_PX + 1) / 2 ? from - 1 : from;
-    out.px[y * out.w + right + k] = k === STING_PX + 1 ? TIP : TENTACLE;
-  }
-  return out;
-}
-
-// `s` sheared along x by `f`: each row `dy` rows below the anchor (negative above it) moves
-// `round(f * dy)` to the right; or along y (`alongY`): each column `dx` right of the anchor
-// moves `round(f * dx)` down. Every pixel is kept, none doubled.
-function sheared(s, f, alongY = false) {
-  if (f === 0) return s;
-  const n = alongY ? s.w : s.h;
-  const moves = Array.from({ length: n }, (_, i) => Math.round(f * (i - (alongY ? s.ax : s.ay))));
-  const lo = Math.min(0, ...moves), hi = Math.max(0, ...moves);
-  const w = alongY ? s.w : s.w + hi - lo, h = alongY ? s.h + hi - lo : s.h;
-  const px = new Uint8Array(w * h);
-  for (let y = 0; y < s.h; y++) {
-    for (let x = 0; x < s.w; x++) {
-      const [X, Y] = alongY ? [x, y + moves[x] - lo] : [x + moves[y] - lo, y];
-      px[Y * w + X] = s.px[y * s.w + x];
+// The polyp of `look` leaning `angle` radians clockwise from up (at most an eighth of a turn).
+function drawn(look, angle, creep, sting) {
+  const n = 2 * ROOM_PX + 1;
+  const px = new Uint8Array(n * n);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const set = (x, y, p) => {
+    const X = ROOM_PX + x, Y = ROOM_PX + y;
+    if (X >= 0 && X < n && Y >= 0 && Y < n) px[Y * n + X] = p;
+  };
+  // a place `u` to the right and `v` up along the polyp, on the screen from its foot (y down)
+  const onScreen = (u, v) => [u * cos + v * sin, u * sin - v * cos];
+  const rimY = look.disc ? look.disc[1] : 0;
+  // a tentacle: a thin arc, one pixel after the other, no corner filled twice
+  const tentacle = ([start, way, length, curl, behind], tone) => {
+    const u0 = start * (look.disc[0] - 0.4);
+    const v0 = look.height + (behind ? 0.5 : -0.2) * rimY;
+    let u = u0, v = v0;
+    const path = [];
+    const steps = Math.ceil(length * 4);
+    for (let i = 0; i <= steps; i++) {
+      const [sx, sy] = onScreen(u, v);
+      const x = Math.round(sx), y = Math.round(sy);
+      const last = path[path.length - 1];
+      if (!last || last[0] !== x || last[1] !== y) path.push([x, y]);
+      const a = way + curl * (i / steps);
+      u += Math.sin(a) * (length / steps);
+      v += Math.cos(a) * (length / steps);
+    }
+    const thin = path.filter((p, i) => {
+      const b = path[i - 1], c = path[i + 1];
+      if (!b || !c || Math.abs(b[0] - c[0]) !== 1 || Math.abs(b[1] - c[1]) !== 1) return true;
+      path[i] = b; // left out: the next corner is judged against what is kept
+      return false;
+    });
+    thin.forEach(([x, y], i) => set(x, y, i === thin.length - 1 ? TIP : tone));
+  };
+  for (const t of look.tentacles) if (t[4]) tentacle(t, TENTACLE_BACK);
+  // the column and the disc, pixel by pixel
+  for (let y = -ROOM_PX; y <= ROOM_PX; y++) {
+    for (let x = -ROOM_PX; x <= ROOM_PX; x++) {
+      const u = x * cos + y * sin, v = x * sin - y * cos;
+      if (v > -0.5 && v < 0.5) {
+        const reach = widthAt(look, 0);
+        if (u >= -reach && u <= reach + (creep ? CREEP_PX : 0)) set(x, y, FOOT);
+        continue;
+      }
+      if (look.disc) {
+        const [a, b] = look.disc;
+        const du = u / (a + 0.3), dv = (v - look.height) / (b + 0.1);
+        if (du * du + dv * dv <= 1) {
+          set(x, y, dv < -0.35 ? DISC_LIT : DISC);
+          continue;
+        }
+      }
+      if (v < 0 || v > look.height + (look.disc ? 0 : 0.2)) continue;
+      const half = widthAt(look, v);
+      // a creeping polyp leans after its foot
+      const across = (u - (creep ? Math.max(0, 1.5 - v * 0.5) : 0)) / half;
+      if (Math.abs(across) > 1) continue;
+      // lit from the upper left of the screen
+      const side = across * cos;
+      let p = side < -0.35 ? COLUMN_LIT : side > 0.45 ? COLUMN_SHADE : COLUMN;
+      if (p === COLUMN && Math.abs(u) < 0.5 && v < look.height - 1.5 && look.height > 3) p = STRIPE;
+      set(x, y, p);
     }
   }
-  return alongY ? { ...s, w, h, px, ay: s.ay - lo } : { ...s, w, h, px, ax: s.ax - lo };
-}
-
-// `s` leant `angle` radians clockwise on the screen (at most an eighth of a turn): the rows
-// above the foot shift sideways (a shear along x, so the thin tentacles stay whole), and the
-// foot's row tilts the same way to lie along the slope it stands on.
-function leant(s, angle) {
-  if (angle === 0) return s;
-  const t = Math.tan(angle);
-  const body = sheared(s, -t);
-  // the foot's row alone, along y: each pixel `dx` right of the anchor `round(t * dx)` down
-  const foot = body.h - 1;
-  const moves = Array.from({ length: body.w }, (_, x) => Math.round(t * (x - body.ax)));
-  const lo = Math.min(0, ...moves), hi = Math.max(0, ...moves);
-  const h = body.h + hi - lo;
-  const px = new Uint8Array(body.w * h);
-  px.set(body.px.subarray(0, foot * body.w), -lo * body.w);
-  for (let x = 0; x < body.w; x++) {
-    const p = body.px[foot * body.w + x];
-    if (p !== 0) px[(foot - lo + moves[x]) * body.w + x] = p;
+  if (look.disc) {
+    const [mx, my] = onScreen(0, look.height);
+    set(Math.round(mx), Math.round(my), MOUTH);
+    for (const t of look.tentacles) if (!t[4]) tentacle(t, TENTACLE);
+    // the stinging tentacle reaches past the others to what it touches
+    if (sting) tentacle([1, 1.45, STING_PX, -0.1, 0], TENTACLE);
+  } else {
+    const [tx, ty] = onScreen(0, look.height - 0.4);
+    set(Math.round(tx), Math.round(ty), TIP);
   }
-  return { ...body, h, px, ay: body.ay - lo };
-}
-
-// `s` turned `k` quarter turns clockwise on the screen (y down) about its anchor: one turn
-// stands it to the right (its foot to the left).
-function quarter(s, k) {
-  let out = s;
-  for (let t = 0; t < ((k % 4) + 4) % 4; t++) {
-    const { w, h } = out;
-    const px = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[x * h + (h - 1 - y)] = out.px[y * w + x];
-    out = { ...out, w: h, h: w, px, ax: h - 1 - out.ay, ay: out.ax };
-  }
-  return out;
-}
-
-// `s` stood along `step` sixteenths of a turn clockwise from up: the nearest quarter turn, and
-// the rest (up to an eighth of a turn) by shears.
-function turned(s, step) {
-  const k = Math.round(step / 4) % 4;
-  const rest = step - 4 * Math.round(step / 4);
-  return quarter(leant(s, (rest * Math.PI) / 8), k);
+  // the anchor is always the foot
+  if (px[ROOM_PX * n + ROOM_PX] === 0) set(0, 0, FOOT);
+  return { w: n, h: n, px, ax: ROOM_PX, ay: ROOM_PX };
 }
 
 // `s` cut to the rows and columns that hold a pixel (the anchor's kept within).
@@ -284,12 +252,14 @@ export function aiptasiaSprite(view, { stage = 2, ext = 1, sym = 1, normal = 0, 
   const key = `${view}:${st}:${look}:${step}:${pale}:${creep ? 1 : 0}:${sting ? 1 : 0}`;
   let s = cache.get(key);
   if (s) return s;
-  const rows = st === 0 ? PIECE : st === 1 ? [YOUNG_SHUT, YOUNG_HALF, YOUNG_OPEN][look] : [ADULT_SHUT, ADULT_HALF, ADULT_OPEN][look];
-  let shape = grid(rows);
-  // a piece has no crown to sting with and no column to creep under
-  if (sting && st > 0 && look > 0) shape = stinging(shape);
-  if (creep && st > 0) shape = creeping(shape);
-  shape = trimmed(turned(shape, step));
+  let shape = PIECE;
+  const quarters = Math.round(step / 4);
+  if (st > 0) {
+    const kind = (st === 1 ? [YOUNG_SHUT, YOUNG_HALF, YOUNG_OPEN] : [ADULT_SHUT, ADULT_HALF, ADULT_OPEN])[look];
+    // the nearest quarter turn, and the rest (up to an eighth of a turn) drawn leaning
+    shape = drawn(kind, ((step - 4 * quarters) * Math.PI) / 8, creep, sting && look > 0);
+  }
+  shape = trimmed(quarterTurned(shape, quarters));
   s = { ...shape, refl: aiptasiaReflectance(pale / PALE_STEPS) };
   if (cache.size > 4096) cache.clear();
   cache.set(key, s);

@@ -989,6 +989,20 @@ test("a_polyp_is_drawn_standing_on_its_foot_and_found_by_a_click", () => {
   assert.ok(pale > brightness(px(set.cs.pixels, fx, fy - 2)), "paler without symbionts");
 });
 
+test("a_polyp_whose_own_body_fills_its_foots_cell_is_lit_by_the_water_beside_it", () => {
+  const set = setUp({ emptyShapes: true, colonies: [] });
+  const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 0, sym: 1, cells: 9, creeping: false, stinging: false };
+  set.tank.polyps = [polyp];
+  const W = set.cs.hello.width, cell = 75 * W + 10;
+  assert.equal(set.cs.polypLightCell(polyp, 10, 75, set.tank.light), cell);
+  const light = Float32Array.from(set.tank.light);
+  light.fill(0, B * (cell - W), B * (cell - W + 1));
+  light.fill(0, B * cell, B * (cell + 1));
+  assert.equal(set.cs.polypLightCell(polyp, 10, 75, light), cell - 2 * W, "the first lit cell above it");
+  assert.equal(set.cs.polypLightCell({ ...polyp, normal: Math.PI / 2 }, 10, 75, light), cell + 1, "out from a wall");
+  assert.equal(set.cs.polypLightCell(polyp, 10, 75, new Float32Array(light.length)), cell, "dark everywhere: its own");
+});
+
 test("a_dying_polyp_sets_particle_motes_at_its_body", () => {
   const set = setUp({ emptyShapes: true, colonies: [] });
   const polyp = { id: 41, x: 20, y: 150, layer: 0, stage: 2, normal: 0, ext: 1, sym: 1, cells: 9, creeping: false, stinging: false };
