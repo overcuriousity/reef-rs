@@ -1010,11 +1010,13 @@ impl World {
                 continue;
             }
             let dials = crate::animal::rule::starting_dials(&self.animals.defs[sp].dials);
+            let first = self.animals.defs[sp].pool.as_ref().map_or_else(Default::default, |p| p.first_hiding());
             let add = Heads { n: each, c: each * c, reserve: each * reserve, harm: 0.0 };
             for slot in slots {
                 paid += add.c + add.reserve;
                 match all.iter_mut().find(|p| p.slot == slot && usize::from(p.species) == sp) {
                     Some(p) => {
+                        p.hiding = p.hiding.mixed(p.carbon(), &first, add.carbon());
                         p.adult.n += add.n;
                         p.adult.c += add.c;
                         p.adult.reserve += add.reserve;
@@ -1022,6 +1024,7 @@ impl World {
                     None => {
                         let mut p = Pool::new(sp as u16, slot, dials);
                         p.adult = add.clone();
+                        p.hiding = first;
                         all.push(p);
                     }
                 }
@@ -1375,7 +1378,7 @@ impl World {
                 o2_share
             };
             let r = pool_body(def, p, [&young, &adult], &env, share, dt_s, extra_m);
-            if r.born > 0.0 && def.pool.as_ref().is_some_and(|d| d.evolves) {
+            if r.born > 0.0 && def.pool.as_ref().is_some_and(|d| d.first_spread > 0.0) {
                 p.hiding.births((r.born * def.body.c_egg / p.carbon()).min(1.0), self.params.animal.mutation_sigma);
             }
             for f in 0..N_FIELDS {
@@ -12700,17 +12703,18 @@ mod tests {
         let base = crate::testutil::small_world(3);
         let ((rx, ry), _) = above_rock(&base);
         let start = crate::animal::rule::starting_dials(&base.animals.defs[0].dials);
-        // a copepod for whom everything is night lets go of the rock
+        // of copepods for whom everything is night, some let go of the rock at any time (`TISBE_P_TURN` a minute)
         let mut night = base.clone();
         let mut a = crate::animal::tests::animal(0, rx as f32 + 0.5, ry as f32 + 0.5);
         a.on_surface = true;
         a.dials = start;
         a.dials.0[DIAL_NIGHT_LIGHT] = 1.0e9;
-        night.animals = crate::animal::tests::animals(vec![a]);
+        night.animals = crate::animal::tests::animals((0..1000).map(|id| crate::animal::Animal { id, ..a.clone() }).collect());
         for _ in 0..3 {
             night.step();
         }
-        assert!(!night.animals.list[0].on_surface, "it left the surface at night");
+        let off = night.animals.list.iter().filter(|a| !a.on_surface).count();
+        assert!((5..80).contains(&off), "{off} of 1000 left the surface at night");
         // in still open water, one for whom everything is day swims down to settle and one for
         // whom it is night swims up
         use crate::animal::senses::{Spot, where_is};

@@ -4,16 +4,20 @@
 //! Differences from format 29:
 //! - `World` had no `food`: meals went into the open water at once.
 //! - `Forager` had no `fish`.
+//! - `Animal` and `Pool` had no `hiding`: the frozen ones here are read by formats 18 to 28.
 //!
-//! Upgrading format 28 -> 29 hangs up the feeding ring (`food::ring_place`) and changes nothing else.
+//! Upgrading format 28 -> 29 hangs up the feeding ring (`food::ring_place`) and gives the copepods and amphipods
+//! the first differences in how readily they hide (`Animals::first_differences`); it changes nothing else.
 
 use serde::{Deserialize, Serialize};
 
 use crate::animal::crab::CrabState;
 use crate::animal::polyp::Polyp;
-use crate::animal::pool::Pool;
+use crate::animal::pool::Heads;
 use crate::animal::rule::RuleState;
-use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnWater};
+use crate::animal::species::SCENT_LEN;
+use crate::animal::{AnimalDay, EmptyShell, Layer3, SpawnWater};
+use crate::behaviour::Dials;
 use crate::config::WorldConfig;
 use crate::coral::Corals;
 use crate::current::Current;
@@ -27,7 +31,72 @@ use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
-pub const NOTE: &str = "format 28 upgraded to 29: food now enters at a feeding ring at the water's surface, sinks from there and crumbles over some minutes, where it was mixed into all the water at once; nothing else changes";
+pub const NOTE: &str = "format 28 upgraded to 29: food now enters at a feeding ring at the water's surface, sinks from there and crumbles over some minutes, where it was mixed into all the water at once; copepods and amphipods now inherit how readily they hide, and those there differ from one another in it; nothing else changes";
+
+/// An animal as formats 25 to 28 stored it: today's without how readily it hides.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Animal {
+    pub id: u64,
+    pub species: u16,
+    pub stage: u8,
+    pub layer: Layer3,
+    pub x: f32,
+    pub y: f32,
+    pub heading: f32,
+    pub c: f64,
+    pub reserve: f64,
+    pub age_s: f64,
+    pub since_meal_s: f64,
+    pub brood_s: f64,
+    pub harm: f32,
+    pub signature: [f32; SCENT_LEN],
+    pub dials: Dials,
+    pub on_surface: bool,
+    pub on_face: bool,
+    pub female: bool,
+    pub mated_broods: u8,
+    pub on_glass: bool,
+}
+
+impl From<Animal> for crate::animal::Animal {
+    fn from(a: Animal) -> Self {
+        Self { id: a.id, species: a.species, stage: a.stage, layer: a.layer, x: a.x, y: a.y, heading: a.heading, c: a.c, reserve: a.reserve, age_s: a.age_s, since_meal_s: a.since_meal_s, brood_s: a.brood_s, harm: a.harm, signature: a.signature, dials: a.dials, on_surface: a.on_surface, on_face: a.on_face, female: a.female, mated_broods: a.mated_broods, on_glass: a.on_glass, hiding: Default::default() }
+    }
+}
+
+impl From<crate::animal::Animal> for Animal {
+    fn from(a: crate::animal::Animal) -> Self {
+        Self { id: a.id, species: a.species, stage: a.stage, layer: a.layer, x: a.x, y: a.y, heading: a.heading, c: a.c, reserve: a.reserve, age_s: a.age_s, since_meal_s: a.since_meal_s, brood_s: a.brood_s, harm: a.harm, signature: a.signature, dials: a.dials, on_surface: a.on_surface, on_face: a.on_face, female: a.female, mated_broods: a.mated_broods, on_glass: a.on_glass }
+    }
+}
+
+/// The hidden animals of a place as formats 18 to 28 stored them: today's without how readily they hide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pool {
+    pub species: u16,
+    pub slot: u32,
+    pub young: Heads,
+    pub adult: Heads,
+    pub dials: Dials,
+    pub waiting: f64,
+}
+
+impl From<Pool> for crate::animal::pool::Pool {
+    fn from(a: Pool) -> Self {
+        Self { species: a.species, slot: a.slot, young: a.young, adult: a.adult, dials: a.dials, waiting: a.waiting, hiding: Default::default() }
+    }
+}
+
+impl From<crate::animal::pool::Pool> for Pool {
+    fn from(a: crate::animal::pool::Pool) -> Self {
+        Self { species: a.species, slot: a.slot, young: a.young, adult: a.adult, dials: a.dials, waiting: a.waiting }
+    }
+}
+
+/// Every one of `v` as the other format's.
+pub(crate) fn all<A: Into<B>, B>(v: Vec<A>) -> Vec<B> {
+    v.into_iter().map(Into::into).collect()
+}
 
 /// A forager as format 28 stored it: today's without a fish's state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,7 +127,7 @@ impl Animals {
     /// fills them.
     fn upgrade(self) -> crate::animal::Animals {
         let forager = |f: Forager| crate::animal::Forager {
-            a: f.a,
+            a: f.a.into(),
             state: f.state,
             blocked: f.blocked,
             shell_mol: f.shell_mol,
@@ -66,11 +135,11 @@ impl Animals {
             fish: None,
         };
         crate::animal::Animals {
-            list: self.list,
+            list: all(self.list),
             foragers: self.foragers.into_iter().map(forager).collect(),
             next_id: self.next_id,
             water: self.water,
-            pools: self.pools,
+            pools: all(self.pools),
             shells: self.shells,
             polyps: self.polyps,
             today: self.today,
@@ -80,13 +149,13 @@ impl Animals {
     }
 
     fn from_current(a: crate::animal::Animals) -> Animals {
-        let forager = |f: crate::animal::Forager| Forager { a: f.a, state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab };
+        let forager = |f: crate::animal::Forager| Forager { a: f.a.into(), state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab };
         Animals {
-            list: a.list,
+            list: all(a.list),
             foragers: a.foragers.into_iter().filter(|f| f.fish.is_none()).map(forager).collect(),
             next_id: a.next_id,
             water: a.water,
-            pools: a.pools,
+            pools: all(a.pools),
             shells: a.shells,
             polyps: a.polyps,
             today: a.today,
@@ -130,6 +199,8 @@ impl World {
     pub fn upgrade(self) -> crate::world::World {
         let mut world = self.into_world();
         world.food.ring = crate::food::ring_place(&world);
+        world.animals.defs = crate::animal::species::built_in_animals();
+        world.animals.first_differences(world.cfg.seed);
         world
     }
 

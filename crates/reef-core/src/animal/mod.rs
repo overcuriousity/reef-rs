@@ -92,8 +92,7 @@ pub struct Animal {
     /// `Forager` in format 25, when copepods and amphipods came to climb the glass as the snails
     /// do (owner, 2026-12-11).
     pub on_glass: bool,
-    /// How readily it hides (stage 4, part 4). NOT YET SAVED: the format is settled after the small run.
-    #[serde(skip)]
+    /// How readily it hides, inherited with mutation (stage 4, part 4). Format 29.
     pub hiding: crate::behaviour::Hiding,
 }
 
@@ -430,6 +429,21 @@ impl Animals {
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
             yesterday_by_species: Vec::new(),
+        }
+    }
+
+    /// Gives the copepods and amphipods of a tank that comes from an older format their first differences in how
+    /// readily they hide (`PoolDef::first_spread`), as a new tank's have.
+    pub fn first_differences(&mut self, seed: u64) {
+        let of = |defs: &[AnimalDef], sp: u16| {
+            defs.get(usize::from(sp)).and_then(|d| d.pool.as_ref()).map_or_else(Default::default, |p| p.first_hiding())
+        };
+        for p in &mut self.pools {
+            p.hiding = of(&self.defs, p.species);
+        }
+        let rng = crate::rng::Rng::new(seed ^ 0xF154_0011, 0, 0);
+        for a in &mut self.list {
+            a.hiding = of(&self.defs, a.species).one(&rng, a.id);
         }
     }
 

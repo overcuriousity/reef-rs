@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
+use super::v28::{Pool, all};
 use crate::animal::rule::{Dials, RuleState};
 use crate::animal::species::SCENT_LEN;
 use crate::animal::{AnimalDay, EmptyShell, Layer3};
@@ -245,7 +245,7 @@ impl Animals {
                 .collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: self.shells,
             today: self.today,
             yesterday: self.yesterday,
@@ -271,7 +271,7 @@ impl Animals {
                 .collect(),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water),
-            pools: a.pools,
+            pools: all(a.pools),
             shells: a.shells,
             today: a.today,
             yesterday: a.yesterday,

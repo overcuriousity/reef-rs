@@ -74,8 +74,7 @@ pub struct Pool {
     /// a whole number by chance (`World::pools_turn`), so it is 0 after every step; kept in the
     /// saved form for a later rule that carries a remainder.
     pub waiting: f64,
-    /// How readily the hidden animals hide, with their differences. NOT YET SAVED, as `Animal::hiding`.
-    #[serde(skip)]
+    /// How readily the hidden animals hide, with their differences. Format 29.
     pub hiding: crate::behaviour::HidingSpread,
 }
 

@@ -683,6 +683,33 @@ mod tests {
     }
 
     #[test]
+    fn how_readily_they_hide_is_saved_and_an_older_tank_gets_first_differences() {
+        use crate::behaviour::{Hiding, HidingSpread};
+        let dir = temp_dir("format29hiding");
+        let path = dir.join("w.reef");
+        let mut w = crate::testutil::small_world_with_copepods(3);
+        crate::animal::pool::bring_out(&mut w, 5);
+        let is = |w: &World, sp: u16, n: &str| w.animals.defs[usize::from(sp)].name == n;
+        let k = w.animals.pools.iter().position(|p| is(&w, p.species, "tisbe")).unwrap();
+        let odd = HidingSpread { mean: [-0.5, 0.25], var: [0.01, 0.02] };
+        w.animals.pools[k].hiding = odd;
+        w.animals.list[0].hiding = Hiding([0.5, 3.0]);
+        save(&w, &path).unwrap();
+        let back = load(&path).unwrap();
+        assert_eq!((back.animals.pools[k].hiding, back.animals.list[0].hiding), (odd, Hiding([0.5, 3.0])));
+        // format 28 knew none of it: all get what a new tank's have
+        write_as(&path, 28, &postcard::to_allocvec(&v28::World::from_world(w.clone())).unwrap());
+        let back = load_noted(&path).unwrap().0;
+        for p in &back.animals.pools {
+            let spread = if is(&back, p.species, "tisbe") || is(&back, p.species, "elasmopus") { 0.09 } else { 0.0 };
+            assert!(p.hiding.mean == [0.0; 2] && p.hiding.var.iter().all(|v| (v - spread).abs() < 1e-12), "{:?}", p.hiding);
+        }
+        let out = &back.animals.list;
+        assert!(out.len() == w.animals.list.len() && out[0].hiding != out[1].hiding && out[0].hiding != Hiding([0.5, 3.0]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_half_eaten_meal_goes_on_after_a_save() {
         let dir = temp_dir("format29meal");
         let path = dir.join("w.reef");
@@ -1579,8 +1606,10 @@ mod tests {
         assert_eq!((from, notes), (18, vec![v18::NOTE.to_string(), v19::NOTE.to_string(), v20::NOTE.to_string(), v21::NOTE.to_string(), v22::NOTE.to_string(), v23::NOTE.to_string(), v24::NOTE.to_string(), v25::NOTE.to_string(), v26::NOTE.to_string(), v27::NOTE.to_string(), v28::NOTE.to_string()]));
         let new_ones = ["capitella", "elasmopus"].map(|n| back.animals.defs.iter().position(|d| d.name == n).unwrap() as u16);
         let kept: Vec<_> = back.animals.pools.iter().filter(|p| !new_ones.contains(&p.species)).cloned().collect();
-        assert_eq!(kept, before.animals.pools, "pools unchanged, beside the worms and amphipods the upgrades to 24 and 25 bring");
-        assert_eq!(back.animals.list, before.animals.list, "copepods outside unchanged");
+        let mut as_before = before.animals.clone();
+        as_before.first_differences(before.cfg.seed); // (all that the upgrade to 29 gives them)
+        assert_eq!(kept, as_before.pools, "pools unchanged, beside the worms and amphipods the upgrades to 24 and 25 bring");
+        assert_eq!(back.animals.list, as_before.list, "copepods outside unchanged");
         assert_eq!(back.animals.foragers.len(), 3 * before.animals.foragers.len());
         for (i, old) in before.animals.foragers.iter().enumerate() {
             for (j, new) in back.animals.foragers[3 * i..3 * i + 3].iter().enumerate() {

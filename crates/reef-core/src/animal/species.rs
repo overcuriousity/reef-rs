@@ -457,9 +457,18 @@ pub struct PoolDef {
     /// Where its pools may lie; a plain name in the file, `Surface` when left out.
     #[serde(default)]
     pub reach: Reach,
-    /// Whether how readily it hides is inherited with mutation (`behaviour::Hiding`; stage 4, part 4).
+    /// How much the first animals of a tank differ from one another in how readily they hide (`behaviour::Hiding`;
+    /// stage 4, part 4): the spread of the logarithm of each multiple. Above 0 it is inherited with mutation, at 0
+    /// (a species whose file does not say) all stay the same.
     #[serde(default)]
-    pub evolves: bool,
+    pub first_spread: f64,
+}
+
+impl PoolDef {
+    /// How the first animals of a tank hide: at the species' rates on average, with `first_spread` among them.
+    pub fn first_hiding(&self) -> crate::behaviour::HidingSpread {
+        crate::behaviour::HidingSpread { mean: [0.0; 2], var: [self.first_spread * self.first_spread; 2] }
+    }
 }
 
 #[derive(Deserialize)]
@@ -661,7 +670,7 @@ impl AnimalDef {
         }
         for at in ["spawn", "pool"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
-                plain_all(t, &["reach", "evolves"], at)?;
+                plain_all(t, &["reach"], at)?;
             }
         }
         for (list, keys) in
@@ -1004,6 +1013,8 @@ impl AnimalDef {
             ] {
                 above_zero(what, v)?;
             }
+            // (beyond 1 the bounds of `HIDING_RANGE` would cut off many)
+            share("pool.first_spread", p.first_spread)?;
         }
         self.validate_dials()?;
         if self.diet.foods.is_empty() {

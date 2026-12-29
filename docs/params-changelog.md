@@ -3501,7 +3501,7 @@ Written before any run that uses it.
 - They mutate at each brood and at each coming out like the other dials, with `animal.mutation_sigma` = 0.05, and stay within 0.1 to
   10 (author's call: a tenth to ten times the start). A hiding place holds the mean of its animals, by carbon.
 - Same day, after the small run (`docs/gates-stage4.md`): a hiding place holds the mean and the variance of its animals' logarithms. They
-  mutate at birth only, inside and outside; one that comes out is drawn from the place's animals. New tanks still start without differences.
+  mutate at birth only, inside and outside; one that comes out is drawn from the place's animals. New tanks started without differences until the evening of that day (below).
 
 ## 2026-12-29: copepods and amphipods outside feed as real ones do (two faults, one new number)
 
@@ -3516,3 +3516,5 @@ half their carbon a day while the hidden ones gained; under moonlight they never
   read 2026-12-29); the hour is the author's call.
 - Not changed: hidden animals still eat as well as those outside. Real amphipods eat clearly less in shelter near a fish (Beermann et al. 2018, Oecologia,
   *Echinogammarus marinus*, read 2026-12-29), but the text gives no number, and nothing was found for *Tisbe*.
+- `[pool] first_spread` = 0.3 for `tisbe` and `elasmopus`, in place of `evolves`: the first animals of a new tank, those added later from outside, and
+  those of a tank carried over from format 28 differ by it (author's call: a guess, see the species files). The dials are now saved (format 29).

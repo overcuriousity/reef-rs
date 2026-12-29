@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
+use super::v28::{Pool, all};
 use crate::animal::rule::RuleState;
 use crate::animal::species::{SCENT_LEN, built_in_animals};
 use crate::animal::{AnimalDay, Layer3, shell_elements};
@@ -738,7 +738,7 @@ impl Animals {
                 .collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: Vec::new(),
             polyps: Vec::new(),
             today: self.today,
@@ -852,7 +852,7 @@ impl Animals {
             foragers,
             next_id: self.next_id,
             water,
-            pools,
+            pools: all(pools),
             shells: Vec::new(),
             polyps: Vec::new(),
             today: self.today,
@@ -897,7 +897,7 @@ impl Animals {
                 .collect(),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water.clone()),
-            pools: a.pools.clone(),
+            pools: all(a.pools.clone()),
             today: a.today.clone(),
             yesterday: a.yesterday.clone(),
         }

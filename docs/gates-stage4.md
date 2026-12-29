@@ -174,3 +174,20 @@ Data: the project's `gramma/hiding-run/`. Books within 3e-13. Change of the mean
 of two grown-in tanks, in which copepods on surfaces outside now gain as much as hidden ones. Same tanks, seeds and hunter, places that keep the
 differences, 30 % of first differences, 20 days, judged as above; and the two tanks without a fish started three times as shy, against the
 same seeds without a fish and with the usual start.
+
+#### Result, 2026-12-29: moved, in both species, and only where the hunter was
+
+Data: the project's `gramma/hiding-run/` (`d_*`, `e_*`). Change of the mean dial on day 20, hundredths of the logarithm (nearly %), seeds 1 / 2 / 3:
+
+| dial | copepods, no fish | copepods, hunter | amphipods, no fish | amphipods, hunter |
+|---|---|---|---|---|
+| comes out | 4.6 / -0.7 / -2.3 | -7.2 / -9.9 / -9.2 | -0.7 / 4.3 / 2.9 | -2.0 / -15.8 / -2.0 |
+| goes in | 0.6 / -1.6 / 0.7 | 3.5 / 1.8 / 3.3 | 4.3 / 1.5 / 2.5 | -4.5 / 5.5 / 9.0 |
+
+- **Copepods moved in both dials:** they come out less (mean difference -9.3, twice the spread 7.1) and go in sooner (3.0 against 2.6).
+- **Amphipods moved in one:** they come out less (-8.7 against 5.1, most of it from seed 2); going in did not move.
+- **Hiding is no longer clearly rewarded without a fish:** started three times as shy, copepods were 10,400 / 8,100 on day 20 against 6,500 / 7,500 with the
+  usual start (before the correction 19,700 / 17,000 against 8,600 / 9,200), amphipods 370 / 550 against 590 / 450. Shyness did not rise there.
+- Without a fish 24 to 45 copepods died in 20 days, where it had been 2,300 to 3,000. More than a thousand were caught by each hunter.
+- **What it does not say.** The hunter never misses and is never full; a real gramma's effect will be smaller, and with 30 % of first differences, a
+  guess, the change scales with their square. The ten days among other animals (above) were run before the correction: its numbers of prey no longer hold as they are.
