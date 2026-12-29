@@ -75,3 +75,22 @@ these days.
 **What it does not say.** The fish of this test neither hunted nor startled, and had the network of part 2. The whole fish (part 3: a new
 network, prey, startling) has run for some hundred steps only, not for days. Its cost: 1.6 and 2.9 % more time a step in two
 short measurements at noon.
+
+## The gramma among the other animals, ten days (part 3)
+
+**Written 2026-12-29 before any run of it.** The owner approved a run over several days with prey and asked how the fish
+interacts with the other species. This is a look, not the 30-day check of the design, which stays for part 4.
+
+- Tanks: the saved half tanks of the crab's third 30-day check at day 20 (seeds 10, 11 and 12, learning crabs), carried over to
+  format 29: grown in, with 4 crabs, 3 Pocillopora, 12 to 20 anemones, copepods, amphipods and bristle worms. Three snails are
+  added to each. Each runs 10 days with a gramma as the shop sells it and 10 days without, fed as the page advises (with the
+  fish more food, in two meals). A smoke run of 30 steps came before, to try the program.
+- Reported for each species: its number and carbon at the start and on day 10 with and without the fish, and what the fish, the
+  crabs, and the corals and anemones caught. For the fish: alive, carbon, share of the dark hours in its hole, share of the half
+  hours before meals at the ring. The water's ammonia, nitrite, nitrate and phosphate.
+- Marked as in the design's check: the fish has not lost carbon; in its hole at least 90 % of the dark hours; no prey species below a
+  tenth of its number in the tank without the fish. Missing one goes to the owner before anything is changed.
+- **How to read it.** Two runs of one tank drift apart by chance once anything in them differs. A species is said to be changed by the
+  fish only if all three tanks agree in direction, and by luck alone they would one time in four.
+
+Run by `crates/reef/tests/fish_check.rs`.
