@@ -1012,7 +1012,7 @@ pub(crate) mod tests {
         let (base, s) = base();
         for species in [0, 1] {
             let at = site_for(&base, species, None).unwrap().at;
-            let Lived { score, did, skeleton_gained } = evaluate(&base, species, &naive_net(), 12, &s, at);
+            let Lived { score, did, skeleton_gained, .. } = evaluate(&base, species, &naive_net(), 12, &s, at);
             // 12 steps from midnight: all dark, the polyps where the frag came with them
             assert_eq!((did.ext_lit, did.pulse_lit), (0.0, 0.0));
             assert!(did.ext_dark > 0.0 && did.ext_dark <= 1.0, "{did:?}");

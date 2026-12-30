@@ -33,7 +33,7 @@ fn frags(w: &World, set: &[(u32, String)]) -> Value {
 }
 
 /// The saved tank `TANK` with frags set as `FRAGS` says (`species:naive`, `species:stockN` or `species:oldN`,
-/// comma-separated, each at the check's place) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
+/// comma-separated, each at the check's place; `name:colonyID` follows a colony the tank already has) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
 /// day into `OUT`, and the tank itself at the end beside it. The networks of `stockN` are this program's,
 /// those of `oldN` the earlier stock's in `OLD/<species>.bin`.
 #[test]
@@ -47,6 +47,10 @@ fn frags_in_a_full_tank() {
     let (mut set, mut taken) = (Vec::new(), Vec::new());
     for what in var("FRAGS").split(',') {
         let (name, brain) = what.split_once(':').expect("species:brain");
+        if let Some(id) = brain.strip_prefix("colony") {
+            set.push((id.parse().expect("a colony's id"), what.to_string()));
+            continue;
+        }
         let sp = w.corals.species.iter().position(|s| s.name == name).expect("a species of the tank");
         let net = if let Some(n) = brain.strip_prefix("stock") {
             program.iter().find(|s| s.name == name).expect("a species").stock[n.parse::<usize>().expect("a number")].clone()

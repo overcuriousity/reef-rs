@@ -305,3 +305,62 @@ Data: the project's `gramma/copepods-60/`. Nine runs, books within 4e-13; no fis
 - Reported beside it: phosphate (0.005 umol/L when xenia did not grow), reserve, cells and stalks, the untrained frag.
 
 Run by `frags_in_a_full_tank` in `crates/reef/tests/coral_check.rs`. Data: the project's `corals/xenia/`.
+
+### Result after ten days, 2026-12-30: not met
+
+Data: `corals/xenia/r10.jsonl`, `r11`, `r12`; judged by `judge.py` there. Books within 5e-13. No frag lost.
+
+| seed | phosphate, umol/L, day 1 to 10 | stock frags' host carbon, % a day, days 5 to 10 | reserve per tissue on day 10 (0.20 at the start) | untrained frag: host over ten days, reserve |
+|---|---|---|---|---|
+| 10 | 0.50 to 0.76 | 0.00 | 0.21, 0.24 | -0.1 %, 0.10 |
+| 11 | 0.70 to 0.86 | 0.36 (0.72 on day 10) | 0.30, 0.18 | 0.0 %, 0.06 |
+| 12 | 0.37 to 0.64 | 0.57 (1.38 on day 10) | 0.30, 0.30 | 0.0 %, 0.12 |
+
+**Phosphate no longer holds xenia back:** it is about a hundred times what it was when the fault was found (0.005 umol/L), so the microbes' fixed quota needs no
+change for it. No frag bleached. The untrained frags fed on their reserve throughout; the trained ones filled theirs.
+
+**Why the ten days say little.** A frag comes with a reserve of 0.20 of its tissue (`reserve_start`) and builds host tissue only from what is above 0.30 (`reserve_keep`).
+All six stock frags spent the ten days growing symbionts and filling that reserve; tissue started to grow only where it reached 0.30, on days 7 to 9. The
+condition was set without looking at this, so it judged the start of a frag, not its growth.
+
+**Second look, written before it was run:** the same three tanks go on for ten more days (days 11 to 20), nothing changed. Same condition, on the mean of
+days 15 to 20: at least 1 % of host carbon a day for the two stock frags together, in every tank. If it fails again, that is the result.
+
+### Result after twenty days, 2026-12-30: every tank grows, one of three fast enough, so not met
+
+Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. Phosphate 0.6 to 1.4 umol/L.
+
+| seed | stock frags' host carbon, % a day, days 15 to 20 | each frag over days 11 to 20 | untrained frag: host, reserve on day 20 |
+|---|---|---|---|
+| 10 | 0.36 | 0.0 %, +4.3 % | -0.3 %, 0.00 |
+| 11 | 0.56 | +12.7 %, 0.0 % | -2.2 %, 0.00 |
+| 12 | 1.11 | +16.4 %, +10.3 % | 0.0 %, 0.06 |
+
+**Why, measured on day 10 of two of the frags (one day in held water, % of host carbon):** carbon, not phosphate, limits them, and they throw much of it away.
+
+| frag | fixed | food | upkeep and other burning | given off as mucus | tissue built |
+|---|---|---|---|---|---|
+| seed 11, stock 0 (grows) | 10.3 | 6.4 | 8.2 | 5.4 | 1.6 |
+| seed 10, stock 0 (does not) | 6.4 | 5.1 | 7.1 | 2.2 | 0.3 |
+
+The network sets the mucus. The stock was bred on 2026-12-06 to 09 in water without phosphate, where carbon could not become tissue, so giving a third of it away
+cost nothing. It also pulses all night. A stock bred in today's water should keep more, which is what the hatch owed after stage 3 does. So the microbes'
+rules stay as they are, and the hatch goes ahead with xenia first.
+
+## The corals hatched again, with copepods, the crab's nip and the gramma (owed from stage 3)
+
+**Written 2026-12-30 before any of it was run**, apart from single generations of two networks to time the program.
+
+- Water: the seed 10 tank above with the gramma, carried over to the current rules, run five more days (`corals/hatch/base.reef`, `log-01`): on its last
+  two days nitrate 11.84 and 11.67, phosphate 0.571 and 0.561 umol/L, level. The food and the prey follow that tank's last day.
+- **Copepods as prey:** the log gives the carbon of the catchable animals beside the corals (`World::coral_prey_c_m3`), hour by hour; the side world's corals
+  catch from it by the tank's own rule. 0.2 to 0.4 umol C/L at night, none by day.
+- **The crab's nip:** one crab beside the frag (patch 5c). It had nothing to eat there and bit 7 to 20 times a day, against once a day for a colony in the
+  tank above; it is now taken as fed within the hour, as 11 of 12 crabs in the three tanks were. Then 0 to 5 times a day.
+- **The gramma** is there through what it does to corals in the model: its food in the water and fewer copepods. It touches no coral.
+- 50 generations of 32 networks, ten days each, seed 1, as before: xenia, then Pocillopora, then Montipora.
+- **Check in the tank, 20 days, seeds 10, 11, 12:** of each species three frags, with the new stock's best network, the earlier stock's best, and an untrained one, in
+  three orders so that each has each place once. What counts is the carbon each gained (tissue, symbionts, reserve, skeleton).
+  - Each new stock gains more than the untrained network in every tank. This is also Montipora's outstanding check.
+  - A new stock replaces the earlier one only if it gains more in at least two of three tanks.
+  - Xenia with the new stock gains at least 1 % of host carbon a day on the mean of days 15 to 20, in every tank.
