@@ -523,10 +523,10 @@ test("a_fishs_card_reads_plainly_and_shows_what_it_expects", () => {
   inspector.showAnimal(21);
   const { crab: _, ...plain } = CRAB;
   const nothing = Array.from({ length: 4 }, () => new Array(24).fill(0));
-  const fish = { doing: "wait", hidden: false, startled: false, gut: 0.42, length_mm: 51.2, expects: nothing };
+  const fish = { doing: "wait", hidden: false, startled: false, gut: 0.42, length_mm: 51.2, expects: nothing, shy: 0.81, trust: 0.06 };
   const a = { ...plain, species: "gramma", latin: "Gramma loreto", rule: "Gramma", dials: [], fish };
   inspector.renderAnimal(a);
-  for (const said of [/doingwaiting where it expects food/, /length5\.1 cm/, /full42 %/, /so farnothing/]) assert.match(body(), said);
+  for (const said of [/doingwaiting where it expects food/, /length5\.1 cm/, /full42 %/, /shy of you81 %/, /expects food from you6 %/, /so farnothing/]) assert.match(body(), said);
   assert.doesNotMatch(body(), /rule|sex|blocked|NaN|undefined/);
   const expects = nothing.map((r) => [...r]);
   expects[2][10] = 0.3;

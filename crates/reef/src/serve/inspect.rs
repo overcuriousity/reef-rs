@@ -815,6 +815,8 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
                 "gut": c.gut[0] / (gd.gut_share * f.a.c),
                 "length_mm": reef_core::animal::gramma::length_mm(def, f.a.c),
                 "expects": c.memory.map(),
+                "trust": c.keeper.trust,
+                "shy": c.keeper.shy,
             });
         }
     }
@@ -2672,6 +2674,7 @@ mod tests {
         let v = answer(&w, &Question::Animal { id }, false).unwrap()["fish"].clone();
         assert_eq!((v["doing"].as_str(), v["hidden"].as_bool(), v["startled"].as_bool()), (Some("hide"), Some(true), Some(false)));
         assert!((v["length_mm"].as_f64().unwrap() - 50.0).abs() < 1.0 && v["gut"].as_f64() == Some(0.0));
+        assert_eq!((v["trust"].as_f64(), v["shy"].as_f64()), (Some(0.0), Some(1.0)), "a new fish knows nobody");
         let map = v["expects"].as_array().unwrap();
         assert!(map.iter().all(|c| c.as_array().unwrap().len() == 24));
         assert!(map[0][10].as_f64().unwrap() > 0.1 && map[0][20].as_f64().unwrap() < 1e-3);

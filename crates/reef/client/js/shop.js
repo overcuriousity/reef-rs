@@ -135,7 +135,7 @@ export function verdictWords(fit) {
   return levelWords(fit.light, fit.flow);
 }
 
-const FINE_PX = 2;
+export const FINE_PX = 2;
 
 export function placeUnder(scene, tankW, px, py, options = {}) {
   const face = scene.faceAt(px, py);

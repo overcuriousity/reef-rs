@@ -3552,3 +3552,17 @@ in the two `species.toml` files.
   photons, where it was 58 % for both. Pink goes from 95 to 96 %, purple from 90 to 92 %. The green
   forms may grow faster for it; that was not simulated.
 - The stocks' networks were not made anew. A tank takes the new values at `reef migrate`.
+
+## 2026-12-30: the gramma and the person at the glass
+
+Written before any multi-day run; none was made. The numbers stand in `animal/keeper.rs`. Read 2026-12-30.
+
+- `LEARN` = 0.06 of the way to certainty per visit with food, so six visits make a hungry fish wait before the person. Cod needed five to eight pairings of a light
+  with food (Nilsson et al. 2008, Animal Cognition).
+- `TRACE_S` = 60 s: food counts for a visit up to a minute after the sight. The same cod learned it over 60 s; over 120 s one of two groups did.
+- `UNLEARN` = 0.02 per visit without food (author's call: slower than learning). Without visits nothing is forgotten: the cod still knew after 70 to 88 days.
+- `CALMS` = 0.9: what is left of its shyness after each visit it sees, and again after one with food (author's call). A new fish always flees at the first sight. Owners report a
+  new gramma hiding from who walks by for some days to three weeks, and not from who feeds it later (forum reports, no measurement was found).
+- `HAND` = 0.5: how shy a hand in the water leaves it at least. `STAYS_STEPS` = 6: a person counts as there for a minute after the last word of them (author's calls).
+- The fish goes to the person, not to the feeding ring: cod swam to the light first, too (Nilsson et al. 2008, second paper, as cited by the study on halibut in Behav. Processes 83:257).
+- The network was not fitted anew: the person is one more place where food is expected, and the stronger of the two expectations is read.

@@ -29,7 +29,9 @@
 import { Api } from "./api.js";
 import { Aquarium } from "./aquarium.js";
 import { captionOf } from "./runin.js";
-import { Shop, placeUnder } from "./shop.js";
+import { FINE_PX, Shop, placeUnder } from "./shop.js";
+import { sendCommand } from "./controls.js";
+import { Presence } from "./presence.js";
 import { ghostImage, outlineImage } from "./ghost.js";
 import { makeReflectance } from "./colour.js";
 import { Key } from "./key.js";
@@ -334,6 +336,20 @@ canvas.addEventListener("click", (e) => {
     if (cell) inspector.showCell(cell.x, cell.y);
   }
 });
+// The key holder's pointer or finger over the tank is somebody standing there, whom the fish can see
+// (presence.js); visitors without the key are not. A refusal but of the key itself does not matter.
+const presence = new Presence((place) => {
+  if (!live || document.hidden || keyNow() === null) return;
+  sendCommand(api, keyNow(), { Presence: place }).catch((err) => {
+    if (err.status === 401) refused(err);
+  });
+});
+for (const kind of ["pointerdown", "pointermove"]) {
+  canvas.addEventListener(kind, (e) => {
+    const art = live && keyNow() !== null ? view.artAt(e.clientX, e.clientY) : null;
+    if (art) presence.at(Math.floor(art.x / FINE_PX), Math.floor(art.y / FINE_PX));
+  }, { passive: true });
+}
 // The selected coral's bar lies on the top left corner of what is shown of the tank, the quick
 // readings under it, and the left inspector panel cleanly below both.
 const inspectorEl = document.getElementById("inspector");

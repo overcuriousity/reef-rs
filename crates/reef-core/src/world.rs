@@ -159,8 +159,10 @@ pub struct World {
     pub plume: Plume,
     /// What every colony exchanged with the water so far today, for the plumes.
     pub(crate) plume_day: PlumeDay,
-    /// The feeding ring and the food in the water. The last saved field. Format 29.
+    /// The feeding ring and the food in the water. Format 29.
     pub food: crate::food::Food,
+    /// The key holder before the glass, as last told (`Command::Presence`). The last saved field. Format 30.
+    pub keeper: Option<crate::animal::keeper::Keeper>,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -609,6 +611,7 @@ impl World {
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         world.food.ring = crate::food::ring_place(&world);
@@ -2208,6 +2211,10 @@ impl World {
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
                 crate::animal::gramma::startle(self, x as f32, y as f32, radius_cells as f32);
+            }
+            Command::Presence { x, y } => {
+                let until = self.step + crate::animal::keeper::STAYS_STEPS;
+                self.keeper = Some(crate::animal::keeper::Keeper { x: x as u16, y: y as u16, until });
             }
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
@@ -6178,8 +6185,8 @@ mod tests {
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
         tail.extend(postcard::to_allocvec(&w.animals).unwrap());
-        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food)).unwrap());
-        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes and the food are the last saved fields");
+        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food, &w.keeper)).unwrap());
+        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes, the food and the keeper are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
         // the corals' and the plumes' parameters, then the water's (kept), then the animals'
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();

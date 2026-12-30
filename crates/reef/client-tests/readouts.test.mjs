@@ -171,6 +171,7 @@ test("events_are_told_in_plain_words", () => {
     "strain 7 from 3: aerobic heterotroph, phototroph");
   assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12: died out");
   assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9: removed (strain limit)");
+  assert.equal(eventText({ Command: { step: 100, text: "Presence { x: 1, y: 2 }" } }), null);
   assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "command: Feed { grams: 1.0 }");
   assert.equal(eventText({ CoralAdded: { id: 2, step: 10, species: "pocillopora" } }), "coral #2 added: pocillopora");
   assert.equal(eventText({ CoralDied: { id: 2, step: 10, cause: "starved" } }), "coral #2 died (starved)");

@@ -437,6 +437,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         (super::v14::World::from_world(with_bare_glass(world)), vec![NOTE.to_string()])

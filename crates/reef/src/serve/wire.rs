@@ -12,7 +12,8 @@
 //! - Picture 10 is the falling food (see the tags below).
 //! - `GET /api/animal/{id}` of a fish gains `"fish"`: `{"doing","hidden","startled","gut" (how full its gut
 //!   is, 0 to 1),"length_mm","expects":[[...]]}`: the food it expects to see, 0 to 1, for each stretch of the tank
-//!   from the left in each hour of the day from midnight.
+//!   from the left in each hour of the day from midnight; `"shy"` and `"trust"`, 0 to 1: how likely the sight of the
+//!   key holder at the glass sends it to its hole, and how surely it expects food from them.
 //! - `GET /api/species/{name}` of an animal gains `"swims"`: it is let into open water, not set on a surface.
 //!
 //! What changed from protocol 13 (the rubble crab; stage 3, patch 5):
@@ -620,6 +621,9 @@
 //!   K`);
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue;
+//!   `{"Presence":{"x":x,"y":y}}` says that the key holder stands before the front glass at fine cell
+//!   (x, y); it holds for a minute unless told again, and is not written to disk at once
+//!   (`saved` false);
 //!   `{"AddAnimal":{"species":"trochus","brain":"Naive","layer":"Rock","glass":false,"x":x,"y":y}}`
 //!   buys one simulated adult of a species the shop sells (hello's `sold`), standing for its
 //!   `represents` real animals: it is set at the nearest fine cell within 4 fine cells of

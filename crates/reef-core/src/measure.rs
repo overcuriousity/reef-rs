@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn save_format_28_roundtrip() {
-        assert_eq!(crate::save::VERSION, 29);
+        assert_eq!(crate::save::VERSION, 30);
         let dir = temp_dir("save28");
         let path = dir.join("world.reef");
         let w = crate::testutil::coral_world(3);
