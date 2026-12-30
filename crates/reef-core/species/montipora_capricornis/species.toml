@@ -101,12 +101,12 @@ plate_rise_deg = { value = 15.0, unit = "degrees above the horizontal", source =
 name = "orange"
 
 # a red fluorescent protein: M. efflorescens has one (meffRFP; Alieva et al. 2008, PLoS ONE
-# 3:e2680, full text read 2026-12-12; its table of spectra, an image, could not be read)
+# 3:e2680, full text read 2026-12-12)
 [[form.pigment]]
 absorb_nm = { value = 560.0, unit = "nm", source = "meffRFP excitation maximum, Alieva et al. 2008 (PLoS ONE 3:e2680), PMC2481297 and FPbase, read 2026-12-13" }
-absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's red protein" }
+absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption; no width for meffRFP was found (Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297); FPbase; 2026-12-29)" }
 emit_nm = { value = 576.0, unit = "nm", source = "meffRFP, Alieva et al. 2008 (PLoS ONE 3:e2680), PMC2481297 and FPbase, read 2026-12-13 (was 590, an assumption)" }
-emit_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's red protein" }
+emit_width_nm = { value = 25.0, unit = "nm", source = "assumption; no width for meffRFP was found (Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297); FPbase; 2026-12-29)" }
 quantum_yield = { value = 0.56, unit = "photons given back per photon taken", source = "meffRFP, Alieva et al. 2008 (PLoS ONE 3:e2680), table as given in its PMC text (PMC2481297) and on FPbase, read 2026-12-13 (was 0.3, an assumption)" }
 peak_m2_per_mol_c = { value = 1.37, unit = "m2 per mol host C", source = "derived 2026-12-13 (was 0.8, an assumption): meffRFP extinction 99,600 per M per cm (Alieva et al. 2008, PMC2481297, FPbase), 22,934 m2 per mol as a natural-log coefficient, 26.5 kDa per chain (FPbase); protein taken as half the host's carbon at 53% carbon by mass (assumption, as Pocillopora's pocilloporin): 11.3 g protein per mol host C; GFP-like proteins up to 14% of the soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, from a summary), the upper end for a strongly coloured form: 1.58 g, 6.0e-5 mol, 1.37" }
 
@@ -114,14 +114,14 @@ peak_m2_per_mol_c = { value = 1.37, unit = "m2 per mol host C", source = "derive
 name = "green"
 
 # a green fluorescent protein: M. efflorescens has one (meffGFP; Alieva et al. 2008, PLoS ONE
-# 3:e2680, read 2026-12-12)
+# 3:e2680). No measurement of M. capricornis itself was found.
 [[form.pigment]]
-absorb_nm = { value = 490.0, unit = "nm", source = "assumption, as Pocillopora's green protein; the spectra of Alieva et al. 2008 (PLoS ONE 3:e2680) could not be read" }
-absorb_width_nm = { value = 25.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
-emit_nm = { value = 515.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
-emit_width_nm = { value = 20.0, unit = "nm", source = "assumption, as Pocillopora's green protein" }
-quantum_yield = { value = 0.5, unit = "photons given back per photon taken", source = "assumption, as Pocillopora's green protein" }
-peak_m2_per_mol_c = { value = 1.5, unit = "m2 per mol host C", source = "as Pocillopora's green protein (calibrated there 2026-12-10 so the form stays green)" }
+absorb_nm = { value = 492.0, unit = "nm", source = "meffGFP excitation maximum, Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297) and FPbase, read 2026-12-29 (was 490, an assumption)" }
+absorb_width_nm = { value = 15.0, unit = "nm", source = "Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297), read 2026-12-29: the excitation and emission curves of green proteins are about 35 nm wide at half height; 15 nm as the bell's standard deviation (was 25, an assumption)" }
+emit_nm = { value = 506.0, unit = "nm", source = "meffGFP emission maximum, Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297) and FPbase, read 2026-12-29 (was 515, an assumption)" }
+emit_width_nm = { value = 15.0, unit = "nm", source = "Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297), read 2026-12-29: the excitation and emission curves of green proteins are about 35 nm wide at half height; 15 nm as the bell's standard deviation (was 20, an assumption)" }
+quantum_yield = { value = 0.58, unit = "photons given back per photon taken", source = "meffGFP, Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297) and FPbase, read 2026-12-29 (was 0.5, an assumption)" }
+peak_m2_per_mol_c = { value = 1.29, unit = "m2 per mol host C", source = "derived 2026-12-29 (was 1.5, calibrated by eye): meffGFP extinction 92,000 per M per cm (Alieva et al. 2008 (PLoS ONE 3:e2680, PMC2481297)), 21,184 m2 per mol as a natural-log coefficient, 26.5 kDa per chain (FPbase); protein taken as half the host's carbon at 53% carbon by mass (assumption, as Pocillopora's pocilloporin): 11.3 g protein per mol host C; GFP-like proteins up to 14% of the soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, as cited by Eyal et al. 2015, PLoS ONE 10:e0128697, PMC4479885), the upper end for a strongly coloured form: 1.58 g, 6.1e-5 mol, 1.29" }
 
 [[form]]
 name = "purple"
@@ -129,8 +129,8 @@ name = "purple"
 # Rtms5, the blue-purple chromoprotein of M. efflorescens
 [[form.pigment]]
 absorb_nm = { value = 592.0, unit = "nm", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (full text read 2026-12-12): Rtms5 absorbs at 592 nm" }
-absorb_width_nm = { value = 30.0, unit = "nm", source = "assumption, as Pocillopora's chromoprotein" }
+absorb_width_nm = { value = 23.0, unit = "nm", source = "the absorption spectrum of Rtms5 on FPbase, read 2026-12-29: half its height at 560 and 614 nm, 54 nm wide; 23 nm as the bell's standard deviation (was 30, an assumption)" }
 emit_nm = { value = 636.0, unit = "nm", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (read 2026-12-12): its faint emission peaks at 636 nm" }
 emit_width_nm = { value = 30.0, unit = "nm", source = "assumption" }
 quantum_yield = { value = 0.004, unit = "photons given back per photon taken", source = "Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028 (read 2026-12-12)" }
-peak_m2_per_mol_c = { value = 1.1, unit = "m2 per mol host C", source = "derived 2026-12-13 (was 0.6, an assumption): Rtms5 extinction 80,000 per M per cm (Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028), 18,421 m2 per mol as a natural-log coefficient, about 26.5 kDa per chain (assumption: as meffRFP, a GFP-like chain); protein taken as half the host's carbon at 53% carbon by mass (assumption, as Pocillopora's pocilloporin): 11.3 g protein per mol host C; GFP-like proteins up to 14% of the soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, from a summary), the upper end for a strongly coloured form: 6.0e-5 mol, 1.10" }
+peak_m2_per_mol_c = { value = 1.17, unit = "m2 per mol host C", source = "derived 2026-12-13, corrected 2026-12-29 (was 1.1, with 26.5 kDa assumed): Rtms5 extinction 80,000 per M per cm (Pettikiriarachchi et al. 2012, PLoS ONE 7:e41028), 18,421 m2 per mol as a natural-log coefficient, 24.9 kDa per chain (FPbase); protein taken as half the host's carbon at 53% carbon by mass (assumption, as Pocillopora's pocilloporin): 11.3 g protein per mol host C; GFP-like proteins up to 14% of the soluble protein (Leutenegger et al. 2007, FEBS J. 274:2496, as cited by Eyal et al. 2015, PLoS ONE 10:e0128697, PMC4479885), the upper end for a strongly coloured form: 1.58 g, 6.3e-5 mol, 1.17" }

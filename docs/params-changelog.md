@@ -3438,3 +3438,35 @@ Entered before the third 30-day check. A fault put right, no number of the speci
 - **`MATE_WAY` 200 fine cells** (author's call): the longest way a male goes to a female, twice as far
   as he smells her.
 - A crab that has nothing to hold on to takes hold of the rock behind it, or sinks.
+
+## 2026-12-29: measured values for the corals' pigments
+
+Not set against the gates. The owner asked for real values in place of the assumed ones. Sources are
+in the two `species.toml` files.
+
+| Form | Value | Was | Is |
+|---|---|---|---|
+| Pocillopora green | absorbs at / sigma, nm | 490 / 25 | 486 / 15 |
+| | gives back at / sigma, nm | 515 / 20 | 516 / 15 |
+| | quantum yield | 0.5 | 0.58 |
+| | peak, m2 per mol host C | 1.5 | 1.29 |
+| Montipora green | absorbs at / sigma, nm | 490 / 25 | 492 / 15 |
+| | gives back at / sigma, nm | 515 / 20 | 506 / 15 |
+| | quantum yield | 0.5 | 0.58 |
+| | peak | 1.5 | 1.29 |
+| Montipora purple | sigma, nm | 30 | 23 |
+| | peak | 1.1 | 1.17 |
+| Pocillopora pink | sigma, nm | 30 | 34 |
+| | red fluorescent protein | yes | none |
+
+- The peak of the greens was calibrated by eye. It is now derived from the measured extinction of
+  meffGFP, as the purple's and the pink's already were. The share of the protein that is pigment (14 %,
+  the upper end for a strongly coloured coral) stays an assumption for all of them.
+- The pink form's red protein is dropped: no source has one in this species.
+- Still assumed: the widths of Montipora's orange protein. Pulsing xenia has no pigment, for want of a
+  source.
+- **More light reaches the algae of the green forms.** Under the default lamp at full power, with full
+  tissue and full pigment, the pigment lets through 76 % (Pocillopora) and 82 % (Montipora) of the
+  photons, where it was 58 % for both. Pink goes from 95 to 96 %, purple from 90 to 92 %. The green
+  forms may grow faster for it; that was not simulated.
+- The stocks' networks were not made anew. A tank takes the new values at `reef migrate`.
