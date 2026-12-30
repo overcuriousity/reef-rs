@@ -270,6 +270,8 @@ pub(crate) struct Cache {
     coral_contacts: Vec<Contact>,
     /// True when `light` was computed with the lamp fully off.
     dark: bool,
+    /// False when the light of the slots and of the open water is older than `light`.
+    films_lit: bool,
     /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
     pub(crate) attach_slot: Vec<Vec<f32>>,
 }
@@ -1277,6 +1279,10 @@ impl World {
         const SALT_RELEASE: u64 = 0xA41E_0003;
         const DAY_S: f64 = 86_400.0;
         if self.animals.defs.iter().all(|d| d.pool.is_none()) {
+            return;
+        }
+        // nobody hides and nobody could: a side world without swarm animals
+        if self.animals.list.is_empty() && self.animals.pools.iter().all(|p| p.heads() == 0.0) {
             return;
         }
         self.sync_pools(cache);
@@ -2414,6 +2420,7 @@ impl World {
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
             dark: false,
+            films_lit: false,
             attach_slot: Vec::new(),
             vol,
         };
@@ -2424,10 +2431,16 @@ impl World {
     /// Light at every slot (none in a rock inside) and the mean light of the open water, from
     /// `self.light` and `self.light_profile`.
     fn derive_light(&self, cache: &mut Cache) {
+        self.derive_film_light(cache);
+        cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+    }
+
+    /// The part of `derive_light` only the microbes read.
+    fn derive_film_light(&self, cache: &mut Cache) {
         cache.slot_light = self.slot_light(self.n_slots());
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
-        cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+        cache.films_lit = true;
     }
 
     /// The slice's light on the environment's cells: per cell the mean over its fine cells
@@ -2782,10 +2795,10 @@ impl World {
     }
 
     /// The open water as the corals meet it now: concentrations, drifting cells (mol C per
-    /// m³), the aragonite saturation, and the fastest speed of every row of the slice.
+    /// m³) and the aragonite saturation.
     /// `drift_c` replaces the tank's own drifting cells where the water is held
     /// (`step_corals_only`).
-    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, Saturation, [Flow; 2]) {
+    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, Saturation) {
         let conc = self.pool.map(|a| a / pool_m3);
         let drifting: f64 = match drift_c {
             Some(c) => c * pool_m3,
@@ -2811,8 +2824,7 @@ impl World {
             }
         }
         let omega = Saturation { open, per };
-        // the water's speed in every cell of the two layers, still where corals fill a cell
-        (conc, drifting / pool_m3, omega, self.speeds())
+        (conc, drifting / pool_m3, omega)
     }
 
     /// What every cell of colony `i` meets, given the light on its faces and `coral_water`.
@@ -2820,7 +2832,7 @@ impl World {
         &self,
         i: usize,
         face_light: &[[f32; N_BANDS]],
-        (conc, drift_c, omega, _speeds): &([f64; N_FIELDS], f64, Saturation, [Flow; 2]),
+        (conc, drift_c, omega): &([f64; N_FIELDS], f64, Saturation),
     ) -> Vec<PatchEnv> {
         let c = &self.corals.colonies[i];
         let sp = &self.corals.species[c.species as usize];
@@ -2876,7 +2888,12 @@ impl World {
     /// The light's turn of a step: every `LIGHT_EVERY` steps the row profile and both layers'
     /// light follow the lamp and the open water. With the lamp off the field is all zero and
     /// need not be recomputed.
-    fn light_turn(&mut self, cache: &mut Cache, pool_m3: f64) {
+    /// `films`: whether microbes live in this step; where none do (`step_corals_only`), their
+    /// light is left as it was, and worked out by the first step in which they do.
+    fn light_turn(&mut self, cache: &mut Cache, pool_m3: f64, films: bool) {
+        if films && !cache.films_lit {
+            self.derive_film_light(cache);
+        }
         if self.step.is_multiple_of(LIGHT_EVERY) {
             let top = self.lamp_at(self.step);
             let lamp_off = top.iter().all(|v| *v == 0.0);
@@ -2884,7 +2901,12 @@ impl World {
                 let conc = self.pool.map(|a| a / pool_m3);
                 self.light_profile = row_profile_under(HEIGHT_FINE, &top, &conc, &self.params, self.cfg.top_m());
                 self.light_from_profile();
-                self.derive_light(cache);
+                if films {
+                    self.derive_light(cache);
+                } else {
+                    cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+                    cache.films_lit = false;
+                }
                 cache.dark = lamp_off;
             }
         }
@@ -4177,7 +4199,7 @@ impl World {
         };
         cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
         let pool_m3 = cache.vol.pool_m3;
-        self.light_turn(&mut cache, pool_m3);
+        self.light_turn(&mut cache, pool_m3, false);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
         let shapes_changed = self.animals_turn(&cache) | shapes_changed;
         let mut cache = Some(cache);
@@ -5520,7 +5542,7 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
 
         // 2. Light.
-        self.light_turn(&mut cache, pool_m3);
+        self.light_turn(&mut cache, pool_m3, true);
 
         // 3. Metabolism in rock and sand, block by block in parallel; inside the rock only on
         // every `INSIDE_EVERY`th step.
@@ -6379,6 +6401,24 @@ mod tests {
         // the same draws: what retracted polyps catch, extended polyps catch too
         let left: std::collections::BTreeSet<u64> = floor.animals.list.iter().map(|a| a.id).collect();
         assert!(out.animals.list.iter().all(|a| left.contains(&a.id)));
+    }
+
+    /// Steps of the corals alone leave the films' light behind; the first step of the whole tank
+    /// after them has it as if it had been kept.
+    #[test]
+    fn the_films_light_is_made_good_after_steps_of_the_corals_alone() {
+        let mut w = crate::testutil::coral_world(3);
+        w.shift_clock(8 * 3600);
+        let water = w.held_water();
+        for _ in 0..8 {
+            w.step_corals_only(&water);
+        }
+        let mut fresh = w.clone();
+        fresh.cache = Some(Box::new(fresh.build_cache()));
+        assert!(!w.cache.as_ref().unwrap().films_lit);
+        w.step();
+        fresh.step();
+        assert_eq!(w.pool, fresh.pool);
     }
 
     /// Held prey of the density `coral_prey_c_m3` reads feeds the corals what the animals it
@@ -10962,7 +11002,7 @@ mod tests {
     fn a_coral_patch_meets_the_speed_of_its_own_layer() {
         let w = new_world(2);
         let pool_m3 = w.volumes().pool_m3;
-        let speeds = w.coral_water(pool_m3, None).3;
+        let speeds = w.speeds();
         assert_eq!(speeds[0].speed, Flow::of_band(&w.current, ROCK_SLABS, &w.grid).speed);
         assert_eq!(speeds[1].speed, Flow::of_band(&w.current, FRONT_SLABS, &w.front).speed);
         assert!(speeds.iter().all(|f| f.speed.iter().all(|v| v.is_finite() && *v >= 0.0)));
