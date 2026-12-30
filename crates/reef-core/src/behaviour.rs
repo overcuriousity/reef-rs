@@ -122,9 +122,11 @@ impl HidingSpread {
     }
 
     /// Lowers how readily these come out by `excess`: what those that came out took with them above the mean, times
-    /// their carbon, over the carbon of all left. The mean of all animals is kept.
-    pub fn left_behind(&mut self, excess: f64) {
+    /// their carbon, over the carbon of all left. The mean of all animals is kept. They also differ less, by the
+    /// share `less`: without it coming out and going in again would by itself make the differences grow for ever.
+    pub fn left_behind(&mut self, excess: f64, less: f64) {
         self.mean[HIDING_OUT] -= excess;
+        self.var[HIDING_OUT] *= 1.0 - less.clamp(0.0, 1.0);
     }
 
     /// The share `q` of the animals was just born, with mutations of `sigma`.
@@ -185,7 +187,7 @@ mod tests {
         close(out.mean[HIDING_OUT], both.var[HIDING_OUT]);
         assert_eq!(shy.bolder(), shy);
         // a tenth of nine tenths came out: the rest is shyer, and all together as before
-        both.left_behind(0.1 * out.mean[HIDING_OUT] / 0.9);
+        both.left_behind(0.1 * out.mean[HIDING_OUT] / 0.9, 0.0);
         close(0.1 * out.mean[HIDING_OUT] + 0.9 * both.mean[HIDING_OUT], 0.0);
         // half newborn, with mutations
         let mut h = HidingSpread::default();

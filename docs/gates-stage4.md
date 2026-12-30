@@ -260,3 +260,16 @@ survival of 500 copepods facing a new fish: in the 30-day check the difference a
   if these tanks too hide less than those with the fish in all three seeds, by at least twice their own spread.
 
 Run by `crates/reef-core/tests/hiding_check.rs` (`HUNT=1 RATION=1 SPREAD=0.3 DAYS=60`).
+
+### Started anew, 2026-12-30: the differences grew by a fault
+
+**Written before the new runs.** The first six tanks were stopped on days 47 to 54 (data kept in the project's `gramma/copepods-60/runaway/`; no control had started). In all of them the spread
+of "comes out" grew faster and faster, from 0.09 (variance) to between 0.3 and 4, and in one tank without a fish the amphipods' had no value left on day 50.
+Cause: the bolder animals come out, and those left behind were made shyer for it but not less different. So coming out and going in again made differences
+from nothing, and the faster the larger they were. A larger spread also makes selection faster, so the difference seen until then (26 against 5.8 needed on day 42) is not to be used.
+Corrected, with a test in which nobody is born or dies and the differences must stay (`coming_out_and_going_in_keeps_the_differences`).
+
+The six tanks and the three controls run again from the start. Tanks, seeds and conditions as above. Reported beside them: the spread over time.
+
+**What this does to the runs before.** All that kept differences had the fault. In the small run (20 days) the spread had grown by a tenth to four fifths by day 20 (more without the hunter), so its shifts are uncertain by about as much; in
+the 30-day check the hiding dials, reported only, too. None of the conditions of the 30-day check depends on them.

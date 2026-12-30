@@ -1454,8 +1454,8 @@ impl World {
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
-        // what those that come out are bolder than the hidden, times their carbon, by species
-        let mut excess = vec![0.0f64; self.animals.defs.len()];
+        // what those that come out are bolder than the hidden, and its square, times their carbon, by species
+        let mut excess = vec![[0.0f64; 2]; self.animals.defs.len()];
         for pi in 0..pools.len() {
             let p = &mut pools[pi];
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
@@ -1502,7 +1502,9 @@ impl World {
                 };
                 let Some((h, hiding)) = head else { break };
                 let p = &pools[pi];
-                excess[usize::from(p.species)] += h.carbon() * hiding.var[crate::behaviour::HIDING_OUT];
+                let bolder = hiding.var[crate::behaviour::HIDING_OUT];
+                let e = &mut excess[usize::from(p.species)];
+                *e = [e[0] + h.carbon() * bolder, e[1] + h.carbon() * bolder * bolder];
                 let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), &hiding.bolder(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
@@ -1510,11 +1512,13 @@ impl World {
         }
         // Those left behind are the shyer for it. A hiding place often holds less than a whole animal, so this is
         // shared by all of the species rather than by the place it came from; crawling mixes them within days.
-        for (sp, e) in excess.into_iter().enumerate().filter(|(_, e)| *e > 0.0) {
+        for (sp, e) in excess.into_iter().enumerate().filter(|(_, e)| e[0] > 0.0) {
             let of = |p: &&mut crate::animal::pool::Pool| usize::from(p.species) == sp;
-            let c: f64 = pools.iter().filter(|p| usize::from(p.species) == sp).map(|p| p.carbon()).sum();
-            if c > 0.0 {
-                pools.iter_mut().filter(of).for_each(|p| p.hiding.left_behind(e / c));
+            let (c, differ) = pools.iter().filter(|p| usize::from(p.species) == sp).fold((0.0, 0.0), |(c, d), p| {
+                (c + p.carbon(), d + p.carbon() * p.hiding.var[crate::behaviour::HIDING_OUT])
+            });
+            if c > 0.0 && differ > 0.0 {
+                pools.iter_mut().filter(of).for_each(|p| p.hiding.left_behind(e[0] / c, e[1] / differ));
             }
         }
         self.animals.next_id = next_id;
@@ -6931,6 +6935,36 @@ mod tests {
         assert!((left + 0.09 * c).abs() < 1e-9 * c, "{left} against {c}");
         let (slow, quick) = (hid(1.0), hid(4.0));
         assert!(quick > 3.3 * slow && quick < 4.3 * slow, "{quick} against {slow}");
+    }
+
+    #[test]
+    fn coming_out_and_going_in_keeps_the_differences() {
+        // nobody is born, eats or dies here: all copepods together must stay as different as they were
+        let (mut w, cache, i) = pool_world(3, false, 1000.0);
+        w.animals.list.clear();
+        let pd = w.animals.defs[0].pool.as_mut().unwrap();
+        (pd.diffuse_per_day, pd.hide_per_day, pd.emerge_per_day) = (0.0, 0.0, 80.0);
+        for p in w.animals.pools.iter_mut() {
+            p.hiding = crate::behaviour::HidingSpread { mean: [0.0; 2], var: [0.5; 2] };
+        }
+        let all = |w: &World| {
+            let hidden = w.animals.pools.iter().filter(|p| p.species == 0).map(|p| (p.carbon(), p.hiding));
+            let out = w.animals.list.iter().filter(|a| a.species == 0).map(|a| (a.carbon(), crate::behaviour::HidingSpread::of(&a.hiding)));
+            hidden.chain(out).fold((crate::behaviour::HidingSpread::default(), 0.0), |(s, m), (c, h)| (s.mixed(m, &h, c), m + c)).0
+        };
+        let mut came = 0;
+        for _ in 0..60 {
+            w.pools_turn(&cache);
+            w.step += 1;
+            let def = w.animals.defs[0].clone();
+            came += w.animals.list.len();
+            for a in std::mem::take(&mut w.animals.list) {
+                crate::animal::pool::hide(&mut w.animals.pools[i], &a, &def);
+            }
+        }
+        let (mean, var) = (all(&w).mean[crate::behaviour::HIDING_OUT], all(&w).var[crate::behaviour::HIDING_OUT]);
+        assert!(came > 500, "{came} came out");
+        assert!(mean.abs() < 0.1 && (var - 0.5).abs() < 0.1, "mean {mean}, var {var}");
     }
 
     #[test]

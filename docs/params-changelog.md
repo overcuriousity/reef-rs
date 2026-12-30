@@ -3518,3 +3518,5 @@ half their carbon a day while the hidden ones gained; under moonlight they never
   *Echinogammarus marinus*, read 2026-12-29), but the text gives no number, and nothing was found for *Tisbe*.
 - `[pool] first_spread` = 0.3 for `tisbe` and `elasmopus`, in place of `evolves`: the first animals of a new tank, those added later from outside, and
   those of a tank carried over from format 28 differ by it (author's call: a guess, see the species files). The dials are now saved (format 29).
+- Correction, 2026-12-30, no number changed: animals that come out of a hiding place now take their part of the differences with them; before, coming out and going in
+  made the differences in `first_spread` grow without limit within about 50 days.
