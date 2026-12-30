@@ -761,7 +761,7 @@ mod tests {
         write_as(&path, 22, &postcard::to_allocvec(&v22::World::from_world(w)).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!(from, 22);
-        assert_eq!(notes[notes.len() - 6], v23::NOTE);
+        assert_eq!(notes[notes.len() - 7], v23::NOTE);
         assert_eq!(notes.last().map(String::as_str), Some(v29::NOTE));
         assert_eq!(back.current.nu_t.len(), back.current.v.len());
         assert!(back.current.nu_t.iter().any(|&nu| nu > 0.0), "the eddy viscosity is solved anew");

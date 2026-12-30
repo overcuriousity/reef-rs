@@ -5,7 +5,7 @@
 //! the gate is checked. The anemones of that tank and of the learning test are laid out here.
 
 use crate::animal::berghia::{self, *};
-use crate::animal::crab::SEED_DAY_LIGHT;
+use crate::animal::crab::{SEED_DAY_LIGHT, SEED_LAMP_H, hours_past};
 use crate::animal::crab_fit::{Kind, Sample};
 use crate::animal::crab_net::N_CIN;
 use crate::animal::polyp::{STAGE_ADULT, STAGE_YOUNG};
@@ -103,7 +103,8 @@ pub fn record(w: &mut World, slugs: usize, steps: u64) -> Vec<Sample> {
 pub const HARD: [(&str, Kind); 3] = [
     ("anemone in reach", |x| x[BIN_REACH] > 0.5 && x[BIN_LIGHT] <= SEED_DAY_LIGHT),
     ("anemone smelled", |x| x[BIN_SMELL] > 0.0 && x[BIN_LIGHT] <= SEED_DAY_LIGHT),
-    ("dusk or dawn", |x| x[BIN_LIGHT] > 0.0 && x[BIN_LIGHT] < 3.0 * SEED_DAY_LIGHT),
+    // (the crab reads the hour at the same two inputs)
+    ("dusk or dawn", |x| hours_past(x, SEED_LAMP_H.0).abs() <= 1.0 || hours_past(x, SEED_LAMP_H.1).abs() <= 1.0),
 ];
 
 /// Whether the choice at `x` matters most (`HARD`).
