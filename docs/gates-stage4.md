@@ -336,16 +336,21 @@ Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. P
 | 11 | 0.56 | +12.7 %, 0.0 % | -2.2 %, 0.00 |
 | 12 | 1.11 | +16.4 %, +10.3 % | 0.0 %, 0.06 |
 
-**Why, measured on day 10 of two of the frags (one day in held water, % of host carbon):** carbon, not phosphate, limits them, and they throw much of it away.
+**Why: the current.** Frags from day 10 of these tanks, each alone in held water for eight days, host carbon in % a day over the last three:
 
-| frag | fixed | food | upkeep and other burning | given off as mucus | tissue built |
+| frag (current it stands in) | as it is | current x 2 | current x 4 | lamp x 1.5 | without pulsing |
 |---|---|---|---|---|---|
-| seed 11, stock 0 (grows) | 10.3 | 6.4 | 8.2 | 5.4 | 1.6 |
-| seed 10, stock 0 (does not) | 6.4 | 5.1 | 7.1 | 2.2 | 0.3 |
+| seed 10, stock 0 (0.044 m/s) | 0.00 | 0.64 | 1.62 | 0.00 | 0.00, reserve falling |
+| seed 11, stock 1 (0.037 m/s) | 0.00 | 0.00 | 0.86 | 0.00 | 0.00, reserve falling |
+| seed 12, stock 0 (0.173 m/s) | 1.28 | 1.35 | 1.62 | 1.48 | 0.00 |
 
-The network sets the mucus. The stock was bred on 2026-12-06 to 09 in water without phosphate, where carbon could not become tissue, so giving a third of it away
-cost nothing. It also pulses all night. A stock bred in today's water should keep more, which is what the hatch owed after stage 3 does. So the microbes'
-rules stay as they are, and the hatch goes ahead with xenia first.
+- In slow water the oxygen the algae make cannot leave the crown fast enough, and that caps what they fix (about 3.6 % of host carbon a day at 0.044 m/s, 5.9 % at
+  0.173), against 3 to 3.5 % burnt. More light then changes nothing. Pulsing is what keeps such a frag from starving, as in real xeniids (Kremien et al. 2013).
+- The checks' places take the highest rock, and in these half tanks that lies in weak current for most of them. The page asks 0.02 m/s for xenia: enough to
+  live, not to grow. By these runs it takes about 0.06 to 0.1 m/s.
+- Neither phosphate nor the network is the cause: mucus takes 0.1 to 0.2 % a day, and the half-bred new network of generation 27 gains no more than the earlier one.
+  (A first reading here blamed mucus; it had counted the tank's anemones in.)
+- So the microbes' rules stay, and no value of xenia is changed: nothing measured says which one would be wrong.
 
 ## The corals hatched again, with copepods, the crab's nip and the gramma (owed from stage 3)
 
@@ -358,6 +363,7 @@ rules stay as they are, and the hatch goes ahead with xenia first.
 - **The crab's nip:** one crab beside the frag (patch 5c). It had nothing to eat there and bit 7 to 20 times a day, against once a day for a colony in the
   tank above; it is now taken as fed within the hour, as 11 of 12 crabs in the three tanks were. Then 0 to 5 times a day.
 - **The gramma** is there through what it does to corals in the model: its food in the water and fewer copepods. It touches no coral.
+- Xenia is not expected to pass its 1 % with the new stock: its current is the same (known after generation 27, see above).
 - 50 generations of 32 networks, ten days each, seed 1, as before: xenia, then Pocillopora, then Montipora.
 - **Check in the tank, 20 days, seeds 10, 11, 12:** of each species three frags, with the new stock's best network, the earlier stock's best, and an untrained one, in
   three orders so that each has each place once. What counts is the carbon each gained (tissue, symbionts, reserve, skeleton).
