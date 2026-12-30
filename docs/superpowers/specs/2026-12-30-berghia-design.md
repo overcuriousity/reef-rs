@@ -1,6 +1,6 @@
 # The Berghia nudibranch (design)
 
-Date: 2026-12-30. **Status: waiting for the owner's approval; nothing is built.** Everything here is the author's call unless
+Date: 2026-12-30. **Status: approved by the owner on 2026-12-30, learning test first.** Everything here is the author's call unless
 marked **(owner)**, and the owner may overturn it. The owner's standing rule decided the choices: where approaches compete,
 take the one closest to the species' real behaviour.
 

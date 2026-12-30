@@ -251,6 +251,7 @@ mod tests {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
             fish: None,
+            slug: None,
         }
     }
 

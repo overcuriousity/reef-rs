@@ -47,13 +47,13 @@ pub struct Forager {
 
 impl Forager {
     pub(crate) fn upgrade(self) -> crate::animal::Forager {
-        crate::animal::Forager { a: self.a.into(), state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None, fish: None }
+        crate::animal::Forager { a: self.a.into(), state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None, fish: None, slug: None }
     }
 
     /// Current foragers as these formats store them, the crabs left out.
     pub(crate) fn all_from_current(all: Vec<crate::animal::Forager>) -> Vec<Forager> {
         all.into_iter()
-            .filter(|f| f.crab.is_none() && f.fish.is_none())
+            .filter(|f| f.crab.is_none() && f.fish.is_none() && f.slug.is_none())
             .map(|f| Forager { a: f.a.into(), state: f.state, blocked: f.blocked, shell_mol: f.shell_mol })
             .collect()
     }

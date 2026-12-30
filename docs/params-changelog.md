@@ -3552,3 +3552,15 @@ in the two `species.toml` files.
   photons, where it was 58 % for both. Pink goes from 95 to 96 %, purple from 90 to 92 %. The green
   forms may grow faster for it; that was not simulated.
 - The stocks' networks were not made anew. A tank takes the new values at `reef migrate`.
+
+## 2026-12-30: the nudibranch Berghia, parts 1 and 2
+
+Written before any run that uses it. Design: `docs/superpowers/specs/2026-12-30-berghia-design.md`. Not in any release.
+
+- The numbers of `animals/berghia/species.toml`, each with its source; most are assumptions.
+- The sting memory (`animal::sting_memory`), author's calls: small anemones hold under 1e-4 mol C of tissue, large ones 4e-4 or more; harm and carbon
+  remembered halve in 3 days (after *Pleurobranchaea*, which still knew after one to three days); what it expects is `r / (r + 0.003)`, `r` the harm per
+  day's upkeep eaten, with one day's upkeep added to the meal. (First 0.2 days; changed the same day, before any tank run: in a unit test one sting at the first bites of a
+  middle anemone was enough to leave it, while *Pleurobranchaea* took about five tries.)
+- It leaves an anemone when that is above 0.3 + 0.7 x hunger, hunger being the empty share of its reserve: a starved slug attacks any.
+- An anemone at or below a torn piece's size (3.5e-6 mol C) is too small to be found. One eaten down to that size stays with the chance `regrow_chance` of its species (0.3), else it is eaten up.

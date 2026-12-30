@@ -1,0 +1,19 @@
+# The sheet of Berghia: what a keeper reads about it.
+#
+# Every care statement says what the slug does in this simulation, and names what it rests on.
+
+summary = "A small sea slug that eats glass anemones and nothing else. It hides by day and looks for them by smell at night."
+
+origin = "Florida Keys, among mangroves and rubble with glass anemones."
+
+[[care]]
+text = "It needs glass anemones. When they are gone it starves within about a week or two."
+source = "Sellers' and keepers' reports, and two trials (the design 2026-12-30)"
+
+[[care]]
+text = "You will rarely see it by day. Give it weeks: it eats at night, one anemone at a time."
+source = "The design 2026-12-30"
+
+[[care]]
+text = "A large anemone stings it. It remembers for some days which ones hurt and leaves them until it is hungry."
+source = "The design 2026-12-30; that this species learns is an assumption, taken from a larger sea slug"

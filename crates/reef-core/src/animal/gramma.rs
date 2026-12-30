@@ -363,13 +363,13 @@ struct Around {
 }
 
 /// The local hour, 0 to 24.
-fn hour(w: &World) -> f64 {
+pub(crate) fn hour(w: &World) -> f64 {
     f64::from(w.clock.second_of_day(w.step)) / 3600.0
 }
 
 /// How light it is in the open water before the fish, from 0 to 1. (In its hole it is dark all
 /// day.)
-fn light_before(w: &World, at: Cell) -> f32 {
+pub(crate) fn light_before(w: &World, at: Cell) -> f32 {
     let l = front_light(w, at.1 as usize * FINE, at.2 as usize * FINE).max(0.0);
     l / (1.0 + l)
 }

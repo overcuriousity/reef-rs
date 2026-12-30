@@ -23,7 +23,7 @@ pub fn growth_limit(def: &AnimalDef, f: &Forager) -> f64 {
             let stage = def.stages.get(f.a.stage as usize).map_or(f64::INFINITY, |s| s.c_share * def.body.c_adult);
             (c.size_c * cd.moult_growth).min(stage)
         }
-        _ if f.fish.is_some() => crate::animal::gramma::growth_limit(def, f),
+        _ if f.fish.is_some() || f.slug.is_some() => crate::animal::gramma::growth_limit(def, f),
         _ => f64::INFINITY,
     }
 }

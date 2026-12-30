@@ -202,6 +202,19 @@ enum Cmd {
         #[arg(long, default_value_t = 1000)]
         epochs: usize,
     },
+    /// Fit the first slugs' (Berghia) network to the written behaviour, watched in two small tanks, offline
+    SeedBerghia {
+        /// Directory for stock.bin and samples.bin
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days the slugs are watched
+        #[arg(long, default_value_t = 3.0)]
+        days: f64,
+        #[arg(long, default_value_t = 6)]
+        slugs: usize,
+        #[arg(long, default_value_t = 1000)]
+        epochs: usize,
+    },
     /// Fit the first crabs' network to the written behaviour, watched in two small tanks, offline
     SeedCrab {
         /// Directory for stock.bin and samples.bin
@@ -393,6 +406,10 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Cmd::SeedGramma { out, days, fish, epochs } => {
             println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs })?);
+            Ok(())
+        }
+        Cmd::SeedBerghia { out, days, slugs, epochs } => {
+            println!("{}", reef::seed_berghia::run(&out, &reef::seed_berghia::Settings { days, slugs, epochs })?);
             Ok(())
         }
         Cmd::Hatch {

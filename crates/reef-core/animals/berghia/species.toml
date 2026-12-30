@@ -1,0 +1,86 @@
+# The nudibranch Berghia stephanieae: a sea slug that eats glass anemones and nothing else
+# (design docs/superpowers/specs/2026-12-30-berghia-design.md; the numbers in brackets are its sources).
+#
+# Every number is { value, unit, source }. `source` is a citation, the word "assumption", or
+# "author's call". Frozen on 2026-12-30 before any simulation outcome was seen
+# (docs/params-changelog.md). Little was measured on this species.
+
+name = "berghia"
+latin = "Berghia stephanieae"
+origin = "Florida Keys, among mangroves and rubble with glass anemones"
+plan = "Forager"
+represents = { value = 1, unit = "real animals per simulated animal", source = "design: one simulated slug is one real slug" }
+scent = { value = [0.3, -0.5, 0.2, 0.6], unit = "-", source = "author's call (a species' fixed scent)" }
+rule = "Berghia"
+coral_prey = false
+touches_anemones = { value = true, unit = "flag", source = "design: the anemone closes, as at any touch" }
+
+[body]
+c_adult = { value = 6.2e-4, unit = "mol C per head (structure)", source = "derived: 2.6e-4 at 15 mm (60 mg wet, 13 % dry, 40 % of that carbon: assumptions, design), at 20 mm by the cube of its length" }
+c_egg = { value = 1.0e-9, unit = "mol C per egg", source = "assumption; it does not breed yet" }
+reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the crab" }
+resp_25 = { value = 0.05, unit = "mol O2 per mol C per day at 25 degrees C, at rest", source = "assumption: about twice the crab's per carbon for an animal a sixth of its carbon; the one value found for this species has contradictory units (design)" }
+q10 = { value = 2.0, unit = "-", source = "assumption, common for sea slugs" }
+assim = { value = 0.65, unit = "share", source = "assumption, common for slugs that eat animals" }
+clearance = { value = 1.0e-12, unit = "m3 water per head per s", source = "it eats only anemones (the value only has to be above 0)" }
+graze_rate = { value = 1.0e-12, unit = "mol C per head per s at full eating", source = "it does not graze (the value only has to be above 0)" }
+speed_swim = { value = 0.0, unit = "m per s", source = "it does not swim; one that lets go sinks (design)" }
+speed_crawl = { value = 1.0e-3, unit = "m per s", source = "assumption: only relative speeds were found (59 % faster in the dark, design)" }
+tan_tol = { value = 1.0, unit = "mol total ammonia N per m3 at full stress", source = "assumption: keepers call it sensitive; no value was found" }
+no2_tol = { value = 1.8, unit = "mol nitrite N per m3 at full stress", source = "assumption, as the crab; no value was found" }
+stress_floor = { value = 0.05, unit = "share of tan_tol and no2_tol without stress", source = "assumption, as the trochus" }
+o2_min = { value = 0.06, unit = "mol O2 per m3", source = "assumption: about 2 mg per L" }
+temp_min = { value = 16.0, unit = "degrees C", source = "assumption: reared at 20 C without harm (7)" }
+temp_max = { value = 31.0, unit = "degrees C", source = "assumption" }
+lifespan_days = { value = 365.0, unit = "days", source = "the middle of 6 to 18 months (7)" }
+starve_days = { value = 7.0, unit = "days", source = "sellers: 5 to 7 days without food (11); in two trials without food 30 and 60 % died (10)" }
+anoxia_hours = { value = 6.0, unit = "h, mean time to death without oxygen", source = "assumption, as the crab" }
+harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
+heal_per_day = { value = 2.0, unit = "share of the harm per day without stress", source = "assumption: a slug that lives on stinging animals gets over a sting within a day" }
+feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "it eats no keeper food" }
+brood_size = { value = 1.0, unit = "young per adult head and brood", source = "it does not breed yet (the value only has to be above 0)" }
+brood_reserve = { value = 0.3, unit = "share of structural carbon", source = "it does not breed yet" }
+brood_days = { value = 11.5, unit = "days", source = "eggs hatch after 11 to 12 days (8, 9); not used yet" }
+jump_mm = { value = 0.0, unit = "mm", source = "a slug does not jump" }
+sink_speed = { value = 0.02, unit = "m per s", source = "assumption: a soft body little denser than sea water, a sixth of the crab's" }
+
+[forager]
+walks_glass = false
+sold = false
+stocking_l_per_head = { value = 45.0, unit = "litres of tank per real slug", source = "keepers: one per 10 to 12 gallons (12)" }
+rock_chance = { value = 0.0, unit = "chance per new tank", source = "design: none comes with live rock" }
+
+[berghia]
+c_bought = { value = 1.33e-4, unit = "mol C (structure)", source = "derived: 12 mm, as c_adult" }
+option_max_s = { value = 600.0, unit = "s", source = "design: at most ten minutes at one choice" }
+smell_fine = { value = 33.0, unit = "fine cells of 3 mm", source = "design: about 10 cm (assumption)" }
+bite_per_h = { value = 0.1, unit = "share of its structural carbon per hour of eating", source = "assumption: with gut_share and gut_hours at most 0.6 of its body a day, so that a slug of 15 mm eats about the design's middle row (7e-5 mol C a day) in a night" }
+gut_share = { value = 0.15, unit = "share of its structural carbon", source = "assumption, as bite_per_h" }
+gut_hours = { value = 6.0, unit = "h, mean time in the gut", source = "assumption, as bite_per_h" }
+stings_per_h = { value = 4.0, unit = "stings per hour of eating at a wide open anemone", source = "assumption: no rate was found" }
+sting_closed = { value = 0.5, unit = "share of them at a closed one", source = "assumption: a closed anemone still has its stinging threads" }
+sting_harm = { value = 0.002, unit = "harm of a sting of an anemone as heavy as the slug; by the anemone's tissue per slug's carbon to the power 2/3", source = "assumption: a surface against a body; a grown slug lives on anemones for a year, a young one of 3 mm may be killed by a large one (design)" }
+retreat_harm = { value = 0.005, unit = "harm of one sting from which a slug with half its reserve backs off; less when fed, more when hungry", source = "author's call: hungry slugs stand more stinging and retreat less (2)" }
+retreat_s = { value = 600.0, unit = "s", source = "author's call: no time was found" }
+bold_after_days = { value = 2.0, unit = "days without a meal after which it goes out in light", source = "assumption: light no longer holds a starving slug" }
+active_resp_mult = { value = 1.5, unit = "times its resting breathing while out of its shelter", source = "assumption" }
+
+[berghia.seed]
+lr_policy = { value = 0.01, unit = "-", source = "author's call, as the crab" }
+lr_value = { value = 0.05, unit = "-", source = "author's call, as the crab" }
+discount_per_day = { value = 0.37, unit = "-", source = "author's call, as the crab" }
+trace_decay = { value = 0.9, unit = "-", source = "author's call, as the crab" }
+temperature = { value = 1.0, unit = "-", source = "author's call, as the crab" }
+w_harm = { value = 5.0, unit = "-", source = "author's call, as the crab" }
+w_stress = { value = 1.0, unit = "-", source = "author's call, as the crab" }
+w_mate = { value = 0.0, unit = "-", source = "it does not mate yet" }
+
+[[stage]]
+name = "slug"
+days = { value = 50.0, unit = "days", source = "can lay from about day 50 (7, 8), so near its full size then (assumption)" }
+c_share = { value = 1.0, unit = "share of c_adult", source = "by definition" }
+breeds = true
+
+[[food]]
+food = { Species = "aiptasia" }
+weight = { value = 1.0, unit = "preference 0 to 1", source = "it eats glass anemones only (1, 2)" }

@@ -75,6 +75,8 @@ pub enum Rule {
     Crab,
     /// The royal gramma: its network chooses (`animal::gramma`), so it has no dials here.
     Gramma,
+    /// The nudibranch Berghia: its network chooses (`animal::berghia`), so it has no dials here.
+    Berghia,
 }
 
 impl Rule {
@@ -88,7 +90,7 @@ impl Rule {
                 &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]
             }
             Rule::Aiptasia => &["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"],
-            Rule::Crab | Rule::Gramma => &[],
+            Rule::Crab | Rule::Gramma | Rule::Berghia => &[],
         }
     }
 
@@ -100,7 +102,7 @@ impl Rule {
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
             Rule::Amphipod => amphipod(x, d, body),
-            Rule::Aiptasia | Rule::Crab | Rule::Gramma => still(),
+            Rule::Aiptasia | Rule::Crab | Rule::Gramma | Rule::Berghia => still(),
         }
     }
 }

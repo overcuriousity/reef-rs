@@ -2,6 +2,8 @@
 //! `2026-12-08-stage3-swarm-rules-design.md`). Every simulated animal has its own place, body and
 //! dials and stands for a fixed number of real animals of its species.
 
+pub mod berghia;
+pub mod berghia_fit;
 pub mod body;
 pub mod brain;
 pub mod crab;
@@ -23,6 +25,7 @@ pub mod rule;
 pub mod senses;
 pub mod spawn;
 pub mod species;
+pub mod sting_memory;
 
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +118,10 @@ pub struct Forager {
     /// no other has. Format 29.
     #[serde(default)]
     pub fish: Option<Box<gramma::FishState>>,
+    /// A slug's network, memory and what it is doing; every forager on the rule `Berghia` has one, no
+    /// other has. Format 30.
+    #[serde(default)]
+    pub slug: Option<Box<berghia::SlugState>>,
 }
 
 /// An empty aragonite shell left on the substrate when a shelled animal dies.
@@ -342,15 +349,20 @@ impl Forager {
         self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c + c.brood.as_ref().map_or(0.0, crab::Brood::carbon))
     }
 
-    /// The elements of the food in a fish's gut.
+    /// The elements of the food in a fish's or a slug's gut.
     pub fn gut_elements(&self) -> Elements {
-        self.fish.as_ref().map_or_else(Elements::default, |c| crate::food::food_elements(c.gut))
+        crate::food::food_elements(self.gut())
+    }
+
+    /// Carbon, nitrogen and phosphorus in a fish's or a slug's gut, mol.
+    pub fn gut(&self) -> [f64; 3] {
+        self.fish.as_ref().map(|c| c.gut).or(self.slug.as_ref().map(|c| c.gut)).unwrap_or_default()
     }
 
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
     /// structural carbon with no reserve, starting dials and default rule state, at the rock
     /// layer's (0, 0), heading 0, its signature the species' scent, holding on, a crab with the
-    /// starting network, a fish without its state (`gramma::add`). Callers set its place and body.
+    /// starting network, a fish or a slug without its state (`gramma::add`, `berghia::add`). Callers set its place and body.
     pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
@@ -381,6 +393,7 @@ impl Forager {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
             fish: None,
+            slug: None,
         }
     }
 }
@@ -553,6 +566,12 @@ impl Animals {
                 None if !is_fish => {}
                 _ => return Err(at("a fish without its state, or another animal with one")),
             }
+            let is_slug = self.defs[f.a.species as usize].rule == Some(rule::Rule::Berghia);
+            match &f.slug {
+                Some(c) if is_slug => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
+                None if !is_slug => {}
+                _ => return Err(at("a slug without its state, or another animal with one")),
+            }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
             return Err(format!("the water's sperm count is {s}"));
@@ -679,6 +698,7 @@ pub(crate) mod tests {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
             fish: None,
+            slug: None,
         }
     }
 

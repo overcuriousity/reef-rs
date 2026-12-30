@@ -733,6 +733,7 @@ impl Animals {
                         shell_mol: 0.0,
                         crab: None,
                         fish: None,
+                        slug: None,
                     }
                 })
                 .collect(),
@@ -829,6 +830,7 @@ impl Animals {
                     shell_mol,
                     crab: None,
                     fish: None,
+                    slug: None,
                 }
             })
             .collect();

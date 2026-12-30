@@ -406,14 +406,17 @@ pub(crate) fn crab_reward(def: &AnimalDef, drives: &Learning, gained_c: f64, d_h
     (gained_c / upkeep) as f32 - drives.w_harm * d_harm.max(0.0) - drives.w_stress * stress * (dt_s / 86_400.0) as f32
 }
 
-/// How many times its resting breathing the forager `f` breathes: more for a crab or a fish out of
+/// How many times its resting breathing the forager `f` breathes: more for a crab, a fish or a slug out of
 /// its shelter.
 pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
     match (&def.crab, &f.crab) {
         (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
         _ => match (&def.gramma, &f.fish) {
             (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
-            _ => 1.0,
+            _ => match (&def.berghia, &f.slug) {
+                (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
+                _ => 1.0,
+            },
         },
     }
 }
@@ -536,7 +539,7 @@ fn way_home<'a>(w: &World, cache: &'a Cache, slot: u32, a: &Animal) -> Option<(&
 }
 
 /// Where an animal in the shelter `site` stands.
-fn side_of(site: &PoolSite) -> Side {
+pub(crate) fn side_of(site: &PoolSite) -> Side {
     match (site.face, site.layer) {
         (true, _) => Side::Face,
         (_, Layer3::Front) => Side::Front,
@@ -565,7 +568,7 @@ pub(crate) fn nearest_shelter(w: &World, cache: &Cache, a: &Animal, within: usiz
 
 /// After so many steps held back it lets go and falls free (author's call, the trochus's
 /// `blocked_escape_steps`).
-const ESCAPE_STEPS: u32 = 12;
+pub(crate) const ESCAPE_STEPS: u32 = 12;
 /// Harm that rises by more than this in a step makes it drop what it does (author's call).
 const HARM_JUMP: f32 = 0.05;
 /// A choice that finds nothing for so long is over, s (author's call).
@@ -573,11 +576,11 @@ const LACK_S: f64 = 60.0;
 /// Less food than this (`CIN_FOOD_HERE`) is none (author's call).
 const NO_FOOD: f32 = 0.05;
 /// It explores so far before it chooses again, fine cells (author's call: 9 cm).
-const EXPLORE_FINE: f32 = 30.0;
+pub(crate) const EXPLORE_FINE: f32 = 30.0;
 /// It looks for a shelter so far about it, and gives up a home farther than `HOME_FAR` for one
 /// near it, fine cells (author's calls: 12 and 30 cm).
-const SHELTER_WITHIN: usize = 40;
-const HOME_FAR: usize = 100;
+pub(crate) const SHELTER_WITHIN: usize = 40;
+pub(crate) const HOME_FAR: usize = 100;
 /// The spread of its turns while it explores, radians a step (author's call).
 const EXPLORE_TURN: f64 = 0.35;
 /// How often it tries to cross between the front and the rock layer while it explores
@@ -739,12 +742,12 @@ fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT]
     route::follow(w, a, &way)
 }
 
-/// A crab about to walk.
-struct Walker<'a> {
-    w: &'a World,
-    def: &'a AnimalDef,
-    a: &'a Animal,
-    blocked: bool,
+/// A crab or a slug about to walk.
+pub(crate) struct Walker<'a> {
+    pub w: &'a World,
+    pub def: &'a AnimalDef,
+    pub a: &'a Animal,
+    pub blocked: bool,
 }
 
 impl Walker<'_> {
@@ -775,7 +778,7 @@ impl Walker<'_> {
     }
 
     /// On with small turns, now and then trying the other layer. It does not climb the glass.
-    fn explore(&self) -> [f32; S_OUT] {
+    pub(crate) fn explore(&self) -> [f32; S_OUT] {
         let mut rng = Rng::new(self.w.cfg.seed ^ SALT_WALK, self.w.step, self.a.id);
         let mut o = self.ahead((EXPLORE_TURN * rng.gauss()) as f32);
         if rng.unit() < EXPLORE_CROSS {
