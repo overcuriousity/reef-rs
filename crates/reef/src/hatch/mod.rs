@@ -32,6 +32,8 @@ pub struct Generation {
     pub alive: usize,
     pub skeleton_gained: f64,
     pub behaviour: Behaviour,
+    /// How often the crab bit the best frag.
+    pub nips: u32,
     pub stock: Vec<Net>,
 }
 
@@ -120,6 +122,7 @@ pub fn run_from(base: &World, s: &Settings, report: &mut dyn FnMut(&Generation))
             alive: ranked.iter().filter(|f| **f > 0.0).count(),
             skeleton_gained: lived[order[0]].skeleton_gained,
             behaviour: lived[order[0]].did,
+            nips: lived[order[0]].nips,
             stock: stock.clone(),
         });
         if generation == s.generations {
@@ -202,7 +205,7 @@ pub fn hatch(
         last = g.behaviour;
         let mut line = serde_json::json!({
             "generation": g.generation, "best": g.best, "median": g.median, "alive": g.alive,
-            "skeleton_gained": g.skeleton_gained,
+            "skeleton_gained": g.skeleton_gained, "nips": g.nips,
         });
         for (name, value) in Behaviour::NAMES.iter().zip(g.behaviour.values()) {
             line[*name] = serde_json::json!(value);

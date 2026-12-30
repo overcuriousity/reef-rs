@@ -7,6 +7,7 @@ use reef::serve::maintenance::evaluation_meal;
 use reef_core::config::{Layer, STEPS_PER_DAY};
 use reef_core::coral::brain::naive_net;
 use reef_core::coral::place::check_place;
+use reef_core::coral::species::read_stock;
 use reef_core::equipment::Feeder;
 use reef_core::fields::Field;
 use reef_core::world::World;
@@ -31,9 +32,10 @@ fn frags(w: &World, set: &[(u32, String)]) -> Value {
     set.iter().map(row).collect()
 }
 
-/// The saved tank `TANK` with frags set as `FRAGS` says (`species:naive` or `species:stockN`, comma-separated, each at
-/// the check's place) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
-/// day into `OUT`, and the tank itself at the end beside it. The networks of `stockN` are this program's.
+/// The saved tank `TANK` with frags set as `FRAGS` says (`species:naive`, `species:stockN` or `species:oldN`,
+/// comma-separated, each at the check's place) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
+/// day into `OUT`, and the tank itself at the end beside it. The networks of `stockN` are this program's,
+/// those of `oldN` the earlier stock's in `OLD/<species>.bin`.
 #[test]
 #[ignore = "runs whole tank days"]
 fn frags_in_a_full_tank() {
@@ -46,9 +48,13 @@ fn frags_in_a_full_tank() {
     for what in var("FRAGS").split(',') {
         let (name, brain) = what.split_once(':').expect("species:brain");
         let sp = w.corals.species.iter().position(|s| s.name == name).expect("a species of the tank");
-        let net = match brain.strip_prefix("stock") {
-            Some(n) => program.iter().find(|s| s.name == name).expect("a species").stock[n.parse::<usize>().expect("a number")].clone(),
-            None => naive_net(),
+        let net = if let Some(n) = brain.strip_prefix("stock") {
+            program.iter().find(|s| s.name == name).expect("a species").stock[n.parse::<usize>().expect("a number")].clone()
+        } else if let Some(n) = brain.strip_prefix("old") {
+            let bytes = std::fs::read(Path::new(&var("OLD")).join(format!("{name}.bin"))).expect("the earlier stock");
+            read_stock(name, &bytes).expect("a stock")[n.parse::<usize>().expect("a number")].clone()
+        } else {
+            naive_net()
         };
         let (at, flow) = check_place(&w, sp, &taken).expect("a place for the frag");
         let id = w.add_shop_frag_with(sp, 0, net, Layer::Rock, at.0, at.1).expect("a frag");

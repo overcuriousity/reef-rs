@@ -9,6 +9,7 @@ use reef_core::coral::place::{NoonLight, check_place};
 use reef_core::equipment::Equipment;
 use reef_core::fields::{Field, N_FIELDS};
 use reef_core::net::Net;
+use reef_core::dynamics::Event;
 use reef_core::world::HeldWater;
 use reef_core::{Command, Params, World, WorldConfig};
 
@@ -239,9 +240,12 @@ fn side_world_built(seed: u64, water: &HeldWater, tank: Option<&Tank>, copepods:
     let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed };
     let mut params = tank.map_or_else(Params::default_params, |t| t.params.clone());
     // The corals' side worlds hold no animals of their own: their rock brings no copepods, no
-    // young trochus and no pair of crabs. The one crab beside the frag comes with it (`run_frag`).
+    // worms, no amphipods, no young trochus and no pair of crabs (the copepods the corals catch
+    // come with the held water, `HeldWater::prey_c`). The one crab beside the frag comes with it (`run_frag`).
     if !copepods {
         params.animal.copepods_per_l_rock = 0.0;
+        params.animal.worms_per_l_rock = 0.0;
+        params.animal.amphipods_per_l_rock = 0.0;
     }
     let mut world = World::create_without_rock_foragers(cfg, params, 0).expect("the smallest tank can be made");
     if let Some(t) = tank {
@@ -535,6 +539,8 @@ pub struct Lived {
     /// Skeleton laid down since the frag was set, mol CaCO3, by all that lives.
     pub skeleton_gained: f64,
     pub did: Behaviour,
+    /// How often the crab bit coral in the whole run.
+    pub nips: u32,
 }
 
 /// The hatchery's score (spec section 8, ruled by the owner on 2026-12-07): the carbon of all
@@ -564,11 +570,12 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
     }
     // sums of extension and pulsing and the count of patches read: lit, dark
     let mut read = [[0.0f64; 3]; 2];
+    let mut nips = 0;
     for done in 0..steps {
         if s.crab {
             world.keep_hatchery_crab();
-            // its bites are not kept: a run of days would collect thousands
-            world.drain_events();
+            // its events are not kept: a run of days would collect thousands
+            nips += world.drain_events().iter().filter(|e| matches!(e, Event::CoralNipped { .. })).count() as u32;
         }
         match &s.course {
             // the food of this time of the side world's day, as the tank had it
@@ -593,7 +600,7 @@ pub fn run_frag(world: &mut World, site: (usize, usize), steps: u64, s: &Setting
         pulse_dark: mean(read[1], 1),
     };
     let (score, skeleton_gained) = score(world, skeleton_at_start);
-    Lived { score, skeleton_gained, did }
+    Lived { score, skeleton_gained, did, nips }
 }
 
 /// Puts one frag with `net` at `at` into a copy of `base`, runs `steps` with the corals
@@ -677,11 +684,13 @@ pub(crate) mod tests {
         let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
         assert_eq!(World::create(cfg, reef_core::Params::default_params(), 0).unwrap().animals.foragers.len(), 3);
         let side = side_world(7, &s.water);
-        assert!(side.animals.foragers.is_empty() && side.animals.list.is_empty());
+        assert!(side.animals.foragers.is_empty() && side.animals.list.is_empty() && side.animals.pools.is_empty());
         // and its rock keeps the dead material the snail would have been paid from
         let pom = |w: &World| w.pore.f[reef_core::fields::Field::PomC as usize].iter().sum::<f64>();
         let mut bare = reef_core::Params::default_params();
         bare.animal.copepods_per_l_rock = 0.0;
+        bare.animal.worms_per_l_rock = 0.0;
+        bare.animal.amphipods_per_l_rock = 0.0;
         let cfg = reef_core::WorldConfig { length_cells: 75, depth_m: 0.3, seed: 7 };
         let made = World::create(cfg, bare, 0).unwrap();
         assert!(pom(&side) > pom(&made), "nothing was taken out for the snail");
