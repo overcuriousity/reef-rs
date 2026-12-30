@@ -150,3 +150,15 @@ test("before_any_fit_a_soft_corals_grey_frag_is_a_short_stalk", () => {
   assert.deepEqual([height(stony), height(soft)], [17, 5]);
   assert.ok(soft.grey && soft.cells.length === 15);
 });
+
+test("every_colour_of_a_sold_animals_sprite_has_a_tint", async () => {
+  const { CRAB_REFLECTANCE, crabSprite } = await import("../client/js/crab.js");
+  const { trochusSprite } = await import("../client/js/trochus.js");
+  const { CRAB_GHOST_RGB, animalGhostImage } = await import("../client/js/ghost.js");
+  assert.equal(CRAB_GHOST_RGB.length, CRAB_REFLECTANCE.length);
+  // a pixel without a tint is drawn in the plain grey of 200, 200, 200
+  const plain = (img) => Array.from({ length: img.rgba.length / 4 }, (_, i) => img.rgba.subarray(4 * i, 4 * i + 4))
+    .some((c) => c[3] > 0 && c[0] === 200 && c[1] === 200 && c[2] === 200);
+  assert.ok(!plain(animalGhostImage(crabSprite({}), 20, 20, true, CRAB_GHOST_RGB)));
+  for (const view of ["side", "foot"]) assert.ok(!plain(animalGhostImage(trochusSprite(view, 0), 20, 20)), view);
+});

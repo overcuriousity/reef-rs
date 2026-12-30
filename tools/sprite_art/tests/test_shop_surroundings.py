@@ -41,12 +41,13 @@ class SurroundingsTests(unittest.TestCase):
 
 
 class ShopPortraitTests(unittest.TestCase):
-    def test_four_neutral_portraits(self):
+    def test_a_portrait_for_every_coral_sold(self):
         from tools.sprite_art.shop_portraits import create_portraits
         assets = create_portraits()
         self.assertEqual({asset.filename for asset in assets}, {
             "pocillopora_pink_portrait.png", "pocillopora_green_portrait.png", "pocillopora_brown_portrait.png",
-            "xenia_cream_portrait.png",
+            "xenia_cream_portrait.png", "montipora_orange_portrait.png", "montipora_green_portrait.png",
+            "montipora_purple_portrait.png",
         })
         for asset in assets:
             self.assertEqual(asset.frame_size, (96, 96))
@@ -59,11 +60,11 @@ class ShopPieceTests(unittest.TestCase):
     def test_complete_shop_inventory(self):
         from tools.sprite_art.shop import create_assets
         assets = create_assets()
-        self.assertEqual(len(assets), 15)
+        self.assertEqual(len(assets), 19)
         by_name = {asset.filename: asset for asset in assets}
         self.assertEqual(by_name["frag_cannot_stand.png"].frame_size, (8, 8))
-        self.assertEqual(by_name["pocillopora_origin.png"].frame_size, (48, 32))
-        self.assertEqual(by_name["xenia_origin.png"].frame_size, (48, 32))
+        self.assertEqual(by_name["pocillopora_origin.png"].frame_size, (96, 48))
+        self.assertEqual(by_name["xenia_origin.png"].frame_size, (96, 48))
         for prefix in ("pocillopora_pink", "pocillopora_green", "pocillopora_brown", "xenia_cream"):
             self.assertEqual(by_name[f"{prefix}_frag_base.png"].frame_size, (16, 16))
             self.assertEqual(by_name[f"{prefix}_frag_detail.png"].frame_size, (64, 64))

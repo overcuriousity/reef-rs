@@ -3,8 +3,10 @@
 // the simulated ones, and structure is added only as small local changes of brightness around
 // them.
 //
-// - A stony colony (Pocillopora) is drawn from its fine cells of 3 mm by stony.js: a knobbly
-//   bush with verrucae, corallites, paler blunt tips and branches shaded as cylinders. Its
+// - A stony colony (Pocillopora) is drawn from its fine cells of 3 mm by stony.js: a bush of
+//   short overlapping branches, each shaded as a cylinder with a paler blunt end, dotted with
+//   verrucae and corallites. A plating one (Montipora) is drawn by plate.js: thin shelves seen
+//   from a little above, one tier over another. Its
 //   colour per pixel is sampled smoothly from its patches (host over skeleton, symbiont
 //   cover), lit by the patches' face light. With polyps out, the corallites hold pale polyps
 //   and the outline a fine fuzz of tentacles. Living tissue paints a thin crust on the rock
@@ -12,7 +14,7 @@
 // - A soft colony (xenia) is drawn by xenia.js: each stalk one rounded fleshy body along its
 //   grown path, bent smoothly by the current and drooping as its polyps withdraw, the stalks
 //   of a colony merged at their feet, and a bouquet of polyps at each far end, each with eight
-//   feathered tentacles opening and closing with the simulated pulse, not in unison.
+//   feathered arms opening and closing with the simulated pulse, not in unison.
 // - No coral floats: where a colony's cell sits on rock or sand, a foot reaches from it to the
 //   drawn rock or bed (whose rounded outline can lie up to half a cell inside the cells). A
 //   front layer colony whose cells lie over the rock holds on to it: it is drawn on the rock
@@ -46,9 +48,10 @@ import {
 import { grainFactor, rockFactor, linearToBytes } from "./scene.js";
 import { sampleCells } from "./body.js";
 import { lifted, nightReflect } from "./night.js";
+import { plateBody } from "./plate.js";
 import { stonyBody } from "./stony.js";
 import {
-  stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, polypOpenness, drawPolyp, hash,
+  stalkLine, bendOf, bent, lineBuffers, drawTube, drawKnob, crownLayout, polypOpenness, drawPolyp, polypAxis, hash, CROWN_TONE,
 } from "./xenia.js";
 import { DEPTH, FRONT_TO, project, scaleAt } from "./projection.js";
 import { phaseOf, flutter, restShare, closeDepth } from "./motion.js";
@@ -61,6 +64,8 @@ const LONGEST_STEP_MS = 1000;
 // without emptying the water.
 const STING_MOTES = 3;
 const DEATH_MOTES = 12;
+// How far out along its body a polyp's light is looked for, environment cells: its height.
+const POLYP_LIGHT_CELLS = 4;
 const FLAG_PATCH = 1;
 const FLAG_SOFT = 2;
 const FLAG_DEAD = 8;
@@ -84,8 +89,9 @@ const SPRITE_COLOURS = {
 };
 
 // The sprite of the crab at index `i` of the animals picture.
-function crabOf(animals, i, headingRad) {
-  return crabSprite({ ...animals.crab?.get(animals.id[i]), headingRad, young: animals.stage[i] === 0,
+function crabOf(animals, i, headingRad, world) {
+  const foot = footOf(world, animals.layer[i], animals.x[i], animals.y[i]);
+  return crabSprite({ ...animals.crab?.get(animals.id[i]), headingRad, foot, young: animals.stage[i] === 0,
     view: animals.layer[i] === A_FACE ? "above" : "side" });
 }
 
@@ -112,6 +118,8 @@ const GROUND = new Set([3, 4, 5]);
 // - POLYP_SPREAD: how much the polyps of one patch differ in how far out they are (each its
 //   own seeded share of the patch's extension, 1 ± half of this).
 // - POLYP_PALE: the brightness of a polyp on its corallite.
+// - POLYP_SHARE: how much of a polyp's colour lies on its corallite at full extension; half of it on
+//   a plate, whose polyps are the smallest (under 1 mm), with no tuft and no fringe.
 // - TUFT_SHARE: how much of a polyp's colour lies on the four pixels round its corallite at
 //   full extension (the tentacles over the surface).
 // - FUZZ_REACH: art pixels the tentacles of a polyp at the outline reach beyond it at full
@@ -120,10 +128,11 @@ const GROUND = new Set([3, 4, 5]);
 const POLYP_SYM = 0.4;
 const POLYP_SPREAD = 0.5;
 const POLYP_PALE = 1.3;
-const TUFT_SHARE = 0.45;
-const FUZZ_REACH = 2.5;
+const POLYP_SHARE = 0.7;
+const TUFT_SHARE = 0.2;
+const FUZZ_REACH = 1.7;
 const FUZZ_PALE = 1.3;
-const FUZZ_SHARE = 0.75;
+const FUZZ_SHARE = 0.55;
 const NEIGHBOURS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // How far the tissue's colour at a growing tip's end goes toward grey (paler tips).
 const TIP_GREY = 0.45;
@@ -557,8 +566,8 @@ export class CoralScene {
     const spriteOf = (i) => {
       const name = names[animals.species[i]];
       if (name === "capitella") return capitellaSprite(headingOf(i));
-      if (name === "elasmopus") return elasmopusSprite(headingOf(i));
-      if (name === "crab") return crabOf(animals, i, headingOf(i));
+      if (name === "elasmopus") return elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i]));
+      if (name === "crab") return crabOf(animals, i, headingOf(i), world);
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
@@ -624,8 +633,10 @@ export class CoralScene {
         return rgb;
       });
       if (name === "capitella") return { sprite: capitellaSprite(headingOf(i)), colours };
-      if (name === "elasmopus") return { sprite: elasmopusSprite(headingOf(i)), colours };
-      if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i)), colours };
+      if (name === "elasmopus") {
+        return { sprite: elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i])), colours };
+      }
+      if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i), world), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
@@ -777,9 +788,24 @@ export class CoralScene {
     return { px: Math.floor(px), py: Math.floor(py), depth };
   }
 
+  // The environment cell whose light polyp `p` is drawn in: its foot's (cx, cy), or, where that
+  // holds no light, the first lit one out along its body. A polyp's own body fills its foot's cell,
+  // and the light picture has no light inside a filled cell: drawn by it the polyp was black.
+  polypLightCell(p, cx, cy, light) {
+    const W = this.hello.width, H = this.hello.height;
+    const nx = Math.sin(p.normal), ny = -Math.cos(p.normal);
+    for (let k = 0; k <= POLYP_LIGHT_CELLS; k++) {
+      const x = Math.round(cx + k * nx), y = Math.round(cy + k * ny);
+      if (x < 0 || y < 0 || x >= W || y >= H) break;
+      const cell = y * W + x;
+      for (let b = 0; b < NB; b++) if (light[NB * cell + b] > 0) return cell;
+    }
+    return cy * W + cx;
+  }
+
   // The polyps of the rock layer (`layer` 0, drawn over its corals) or the front layer (1):
-  // each its sprite (aiptasia.js) at its place, its palette lit by the light of its foot's
-  // environment cell and hazed by its depth. Its colony's cells are not drawn as coral (the
+  // each its sprite (aiptasia.js) at its place, its palette lit by the light it stands in
+  // (polypLightCell) and hazed by its depth. Its colony's cells are not drawn as coral (the
   // server leaves them out of the shapes).
   drawPolyps(tank, layer) {
     const polyps = tank.polyps;
@@ -798,7 +824,7 @@ export class CoralScene {
       const sprite = aiptasiaSprite("side", p);
       const cx = Math.min(W - 1, Math.max(0, Math.floor(p.x / per)));
       const cy = Math.min(H - 1, Math.max(0, Math.floor(p.y / per)));
-      const cell = cy * W + cx;
+      const cell = this.polypLightCell(p, cx, cy, light);
       const colours = sprite.refl.map((r, k) => {
         if (!r) return null;
         const key = `aiptasia:${cell}:${r[0]}:${r[15]}:${k}`;
@@ -1029,7 +1055,9 @@ export class CoralScene {
     const plate = !!row && ART_OF_SPECIES[this.hello.species?.[row.species]?.name] === "montipora";
     const tips = plate ? [] : this.shapes.tips.filter((t) => t.colony === colony).map((t) => ({ x: t.x - minX, y: t.y - minY, dir: t.dir }));
     const living = cellIndices.some((i) => !(c.flags[i] & FLAG_DEAD));
-    const look = stonyBody(mask, cw, ch, pxPerCell, { tips, feet, seed: this.seed + colony * 131, living, strength: this.shading });
+    const root = [c.x[cellIndices[0]] - minX, c.y[cellIndices[0]] - minY];
+    const make = plate ? plateBody : stonyBody;
+    const look = make(mask, cw, ch, pxPerCell, { tips, feet, root, seed: this.seed + colony * 131, living, strength: this.shading });
     // the picture pixels of the body and of its crust on the rock
     const at = [], from = [];
     for (let y = 0; y < look.h; y++) for (let x = 0; x < look.w; x++) {
@@ -1230,7 +1258,7 @@ export class CoralScene {
     // the body's pixels
     for (let k = 0; k < body.at.length; k++) {
       const o = body.from[k];
-      const x = o % look.w, y = (o - x) / look.w;
+      const [x, y] = drawnFrom(look, o);
       sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
       if (this.sample[KNOWN_AT] < 0.5) continue;
       const p = body.at[k], py = Math.floor(p / this.width);
@@ -1253,7 +1281,7 @@ export class CoralScene {
     // the crust's colour (mixed over the rock each frame)
     for (let k = 0; k < body.crustAt.length; k++) {
       const o = body.crustFrom[k];
-      const x = o % look.w, y = (o - x) / look.w;
+      const [x, y] = drawnFrom(look, o);
       sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, x, y, this.sample);
       if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) continue;
       this.fillLightRefl();
@@ -1266,7 +1294,7 @@ export class CoralScene {
     // the polyps' colour: the tissue at their place with a share POLYP_SYM of its symbionts and
     // nothing under it but the tentacle's own pale flesh, unshaded, with its glow
     body.sites.forEach((s, k) => {
-      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, s.x, s.y, this.sample);
+      sampleCells(body.values, CHANNELS, body.mask, body.cw, body.ch, body.pxPerCell, ...drawnFrom(look, s.y * look.w + s.x), this.sample);
       if (this.sample[KNOWN_AT] < 0.5 || this.sample[LIVING_AT] < 0.5) { body.siteLin[3 * k] = -1; return; }
       this.fillLightRefl();
       hostReflectance(art.pigments, this.sample[HOST_AT], this.host);
@@ -1307,6 +1335,10 @@ export class CoralScene {
       this.shownLin(light, hostOf(info.sym, info.host, info.pigment), this.lin, 0, null);
       s.toneLin[3 * k] = this.lin[0]; s.toneLin[3 * k + 1] = this.lin[1]; s.toneLin[3 * k + 2] = this.lin[2];
     });
+    // the polyps' thin flesh holds a share POLYP_SYM of the symbionts of the far end's tissue
+    const far = this.meanPatches(s.stepCells[s.stepCells.length - 1].filter((i) => c.flags[i] & FLAG_PATCH).map((i) => this.shapes.patchOfCell[i]), -1) || fallback;
+    this.shownLin(light, hostOf(POLYP_SYM * far.sym, far.host, far.pigment), this.lin, 0, null);
+    s.crownLin = Float32Array.from(this.lin.subarray(0, 3));
     s.toneOk = true;
   }
 
@@ -1395,7 +1427,8 @@ export class CoralScene {
       const e = Math.min(1, this.state.ext[s.patch] * (1 + POLYP_SPREAD * (s.chance - 0.5)));
       if (!(e > 0)) continue;
       this.lin2[0] = body.siteLin[3 * k]; this.lin2[1] = body.siteLin[3 * k + 1]; this.lin2[2] = body.siteLin[3 * k + 2];
-      this.putLin(body.left + s.x, body.top + s.y, this.lin2, POLYP_PALE, e, body);
+      this.putLin(body.left + s.x, body.top + s.y, this.lin2, POLYP_PALE, POLYP_SHARE * e * (look.source ? 0.5 : 1), body);
+      if (look.source) continue;
       for (const [i, j] of NEIGHBOURS4) {
         if (inside(s.x + i, s.y + j)) this.putLin(body.left + s.x + i, body.top + s.y + j, this.lin2, POLYP_PALE, TUFT_SHARE * e, body);
       }
@@ -1444,7 +1477,8 @@ export class CoralScene {
         const f = Math.min(n - 1, Math.max(0, tone * (n - 1)));
         const i = Math.floor(f), t = f - i, j = Math.min(n - 1, i + 1);
         const lin = self.lin2;
-        for (let ch = 0; ch < 3; ch++) lin[ch] = s.toneLin[3 * i + ch] * (1 - t) + s.toneLin[3 * j + ch] * t;
+        if (tone >= CROWN_TONE && s.crownLin) lin.set(s.crownLin);
+        else for (let ch = 0; ch < 3; ch++) lin[ch] = s.toneLin[3 * i + ch] * (1 - t) + s.toneLin[3 * j + ch] * t;
         linearToBytes(lin, rolled(lin, factor), self.rgb, 0);
         const c = self.scene.hazed(self.rgb[0], self.rgb[1], self.rgb[2], py, s.depth, self.hz);
         const r = Math.round(c[0]), g = Math.round(c[1]), b = Math.round(c[2]);
@@ -1588,7 +1622,9 @@ export class CoralScene {
     const out = Math.round(ext * 64);
     // a short stalk carries its polyps on shorter stems, so its crown does not hang over its neighbours' feet
     const short = Math.min(1, s.line.length / STEM_FULL_PX);
-    for (let q = 0; q < s.crown.length; q++) {
+    // the hindmost first: each hand shades those behind it
+    const order = s.crown.map((p, q) => [polypAxis(p, wx, wy)[2], q]).sort((a, b) => a[0] - b[0]);
+    for (const [, q] of order) {
       const p = s.crown[q];
       const open = Math.round(polypOpenness(p, beats, rest, depth) * 16);
       const key = (k.turn * 128 + out) * 32 + open;
@@ -1725,6 +1761,13 @@ export class CoralScene {
       }
     }
   }
+}
+
+// The pixel of a stony body whose cells give pixel `o` its light and tissue: itself, or for a
+// plate seen from above, which reaches out before and behind its cells, the cell's it belongs to.
+function drawnFrom(look, o) {
+  const q = look.source ? look.source[o] : o;
+  return [q % look.w, Math.floor(q / look.w)];
 }
 
 function artFor(hello, materials, s, f) {
