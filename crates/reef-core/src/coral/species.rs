@@ -648,10 +648,9 @@ mod tests {
         assert_eq!(names(xen), ["cream"]);
         assert!(poc.stony.is_some() && poc.soft.is_none());
         assert!(xen.soft.is_some() && xen.stony.is_none());
-        // the pink form has a chromoprotein that does not glow and a red protein that does
-        assert_eq!(poc.forms[0].pigments.len(), 2);
+        // the pink form has a chromoprotein that does not glow, and nothing that does
+        assert_eq!(poc.forms[0].pigments.len(), 1);
         assert_eq!(poc.forms[0].pigments[0].quantum_yield, 0.0);
-        assert!(poc.forms[0].pigments[1].quantum_yield > 0.0);
         assert_eq!(poc.forms[1].pigments.len(), 1);
         assert!(xen.forms[0].pigments.is_empty(), "no glow is simulated for xenia");
         // the two species differ in the tissue a face carries

@@ -340,8 +340,8 @@ The design round and the cause search of patch 3's findings (runs not yet done) 
 As listed in the spec, section 12, in this order:
 
 - **Stage 4:** the royal gramma (owner, 2026-12-27, in place of the ocellaris clownfish; design
-  `docs/superpowers/specs/2026-12-27-stage4-royal-gramma-design.md`), learning during life; its two proofs (copepods that
-  evolved alongside the fish survive it better than naive ones; the fish comes to the feeding spot
+  `docs/superpowers/specs/2026-12-27-stage4-royal-gramma-design.md`), learning during life; built and checked 2026-12-30 (`docs/gates-stage4.md`); its two proofs (copepods that
+  live with the fish inherit more hiding, by the owner's choice of 2026-12-30 in place of surviving it better; the fish comes to the feeding spot
   before the food). The keeper at the glass (spec section 6.6) is left to a later patch (owner, 2026-12-28).
 - **Montipora capricornis (plating), added 2026-12-12** ahead of this order at the owner's
   request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock

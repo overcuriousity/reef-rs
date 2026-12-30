@@ -564,7 +564,7 @@ input[type="file"]::file-selector-button:hover {
   font-size: 11px;
 }
 
-/* the shop's pictures in whole pixels: portraits 96 px, origins 48 x 32 shown twice as large */
+/* the shop's pictures in whole pixels: portraits 96 px, origins 96 x 48 */
 .panel.quiet img {
   display: block;
   image-rendering: pixelated;
@@ -578,7 +578,7 @@ input[type="file"]::file-selector-button:hover {
 
 .panel .origin img {
   width: 96px;
-  height: 64px;
+  height: 48px;
   flex: none;
 }
 

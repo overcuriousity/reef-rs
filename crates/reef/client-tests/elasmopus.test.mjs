@@ -30,6 +30,15 @@ test("heading left is the same animal mirrored, not upside down", () => {
   assert.deepEqual(elasmopusSprite(Number.NaN), r);
 });
 
+test("on a wall it clings with its legs to it, its head the way it goes", () => {
+  const eyeY = (s) => Math.floor([...s.px].findIndex((p) => p === EYE) / s.w);
+  for (const foot of [[-1, 0], [1, 0]]) {
+    const up = elasmopusSprite(-Math.PI / 2, foot), down = elasmopusSprite(Math.PI / 2, foot);
+    assert.ok(up.h > up.w, "along the wall");
+    assert.ok(eyeY(up) < up.h / 2 && eyeY(down) > down.h / 2);
+  }
+});
+
 test("every pixel is clear or a colour of the palette", () => {
   for (const h of [0, Math.PI]) for (const p of elasmopusSprite(h).px) assert.ok(p === 0 || ELASMOPUS_REFLECTANCE[p], `${p}`);
   for (const r of ELASMOPUS_REFLECTANCE.slice(1)) {

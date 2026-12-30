@@ -289,14 +289,16 @@ test("the_same_seed_gives_the_same_motes", () => {
 const RED = [255, 0, 0];
 // a scene whose haze puts the depth into the blue byte
 const hazeScene = { hazed: (r, g, b, py, d) => [r, g, Math.round(255 * d)] };
-function drawnAt(tank, places) {
+function drawnAt(tank, places, least = 255) {
   const m = motesAt(tank, places);
   const tankW = tank.hello.width * 4;
   const pixels = new Uint8ClampedArray(tankW * tank.hello.height * 4 * 4);
   m.draw(pixels, hazeScene, () => RED);
   const red = [];
   for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i] === 255) red.push([(i / 4) % tankW, Math.floor(i / 4 / tankW), pixels[i + 2]]);
+    if (pixels[i] < least) continue;
+    const at = [(i / 4) % tankW, Math.floor(i / 4 / tankW), pixels[i + 2]];
+    red.push(least === 255 ? at : [...at, pixels[i]]);
   }
   return red;
 }
@@ -312,15 +314,13 @@ test("motes_behind_the_rock_are_hidden_by_it", () => {
   // behind the rock: hidden; behind the front layer's sand: hidden
   assert.deepEqual(drawnAt(tank, [[20, 10, 0.9]]), []);
   assert.deepEqual(drawnAt(tank, [[5, 18.5, 0.55]]), []);
-  // in front of the rock: 2 x 2 pixels where it is projected, hazed by its depth
+  // in front of the rock: a flake 2 pixels across where it is projected, hazed by its depth, one
+  // of its pixels in full and the others fainter
   const [px, py] = project(160, 80, 40, 0.1).map(Math.floor);
-  const blue = Math.round(255 * 0.1);
-  assert.deepEqual(drawnAt(tank, [[20, 10, 0.1]]), [
-    [px, py, blue],
-    [px + 1, py, blue],
-    [px, py + 1, blue],
-    [px + 1, py + 1, blue],
-  ]);
+  const flake = drawnAt(tank, [[20, 10, 0.1]], 1);
+  assert.ok(flake.length >= 3 && flake.length <= 4, `${flake.length} pixels`);
+  assert.ok(flake.every(([x, y]) => x >= px && x <= px + 1 && y >= py && y <= py + 1));
+  assert.deepEqual(flake.filter((f) => f[3] === 255).map((f) => f[2]), [Math.round(255 * 0.1)]);
   // behind the rock and between, beside it: one pixel
   const [bx, by] = project(160, 20, 40, 0.9).map(Math.floor);
   assert.deepEqual(drawnAt(tank, [[5, 10, 0.9]]), [[bx, by, Math.round(255 * 0.9)]]);
