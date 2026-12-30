@@ -7,6 +7,7 @@ use reef_core::animal::gramma;
 use reef_core::behaviour::HidingSpread;
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::equipment::Command;
+use reef_core::fields::Field;
 use reef_core::rng::Rng;
 use reef_core::world::World;
 use reef_core::{Params, WorldConfig};
@@ -19,6 +20,7 @@ fn number(name: &str, d: f64) -> f64 {
 /// The smallest tank of `SEED` for `DAYS` (20), one JSON line a day into `OUT`. `HUNT`: 0 no fish, 1 a gramma,
 /// 2 one that never fills and never misses. All copepods and amphipods start `SHY` times as shy (1): they come out
 /// that much less and go in that much sooner; `SIGMA` (the tank's) is how much their young differ.
+/// `RATION=1`: a fish is fed 10 % of its carbon a day on top of the two meals of `GRAMS` (0.02).
 #[test]
 #[ignore = "runs whole tank days"]
 fn hiding_under_hunting() {
@@ -38,6 +40,12 @@ fn hiding_under_hunting() {
     if hunt > 0.0 {
         let hole = gramma::holes(&w)[0].0;
         gramma::add(&mut w, hole).expect("a fish");
+    }
+    if number("RATION", 0.0) > 0.0 {
+        // the fish's own share of the food on top, as the page advises: 10 % of its carbon a day
+        let carbon: f64 = w.animals.foragers.iter().filter(|f| f.fish.is_some()).map(|f| f.a.carbon()).sum();
+        let grams = number("GRAMS", 0.02) + 0.1 * carbon / w.params.equipment.food_c / 2.0;
+        w.apply(Command::SetFeeder { times_s: vec![36_000, 57_600], grams }).expect("a feeder");
     }
     if hunt > 1.0 {
         let d = w.animals.defs.iter_mut().find(|d| d.gramma.is_some()).expect("the gramma");
@@ -67,8 +75,13 @@ fn hiding_under_hunting() {
             json!({ "heads": n, "log_out": mean[0], "log_in": mean[1], "var": var, "out_at_noon": noon[k], "by_fish": d.by_fish, "caught": d.caught, "hidden_reserve": r / c, "born": d.born, "died": d.died, "eaten_c": d.eaten_c })
         };
         let fish = w.animals.foragers.iter().find(|f| f.fish.is_some()).map(|f| f.a.carbon());
-        let line = json!({ "seed": seed, "hunt": hunt, "shy": shy, "day": day, "tisbe": of("tisbe", 0), "elasmopus": of("elasmopus", 1), "fish_c": fish, "drift": w.drift_since(start) });
+        let harm = w.animals.foragers.iter().find(|f| f.fish.is_some()).map(|f| f.a.harm);
+        let line = json!({ "seed": seed, "hunt": hunt, "shy": shy, "day": day, "tisbe": of("tisbe", 0), "elasmopus": of("elasmopus", 1), "fish_c": fish, "harm": harm, "tan": w.conc_pool()[Field::Tan as usize], "grams": w.equip.feeder.grams, "drift": w.drift_since(start) });
         writeln!(out, "{line}").expect("written");
+        if day % 20 == 0 {
+            let path = format!("{}.day{day}.reef", std::env::var("OUT").expect("OUT"));
+            reef_core::save::save(&w, std::path::Path::new(&path)).expect("saved");
+        }
     }
     assert!(w.drift_since(start) < 1e-6, "the books close");
 }

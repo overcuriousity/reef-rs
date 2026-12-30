@@ -237,3 +237,21 @@ The fish were at the ring before meals from the second day on, day 30 without fo
   corals, anemones and crabs hunt them too, and take far more of them than the fish does. The share of the fish in it cannot be told apart here.
 - **What it does not say.** A small fish; a grown one eats about four times as much. The tanks were grown in under the faults of the
   copepods outside (above), so their first days are a recovery: copepods rose to 80,000 to 127,000 and fell again.
+
+## Do copepods adapt to a real gramma? 60 days (part 4)
+
+**Written 2026-12-30 before any run of it.** The owner chose on 2026-12-30 to judge the design's copepod proof by the inherited hiding itself, in place of the
+survival of 500 copepods facing a new fish: in the 30-day check the difference a gramma made was at most about 3 %. Seen before: 800 steps of seed 1, to try the program.
+
+- Smallest tank (75 cells, 0.3 m), newly set up, no corals, anemones or crabs, 60 days, seeds 1, 2 and 3, each with a gramma as the shop sells it, on its own
+  network and learning, and without. First differences of 30 %, as in every new tank. Two meals of 0.02 g a day in all; with the fish 10 % of
+  its carbon a day on top, as the page advises.
+- **Hiding** of an animal: its logarithm of "goes in" minus that of "comes out", which sets the share of time it is hidden. Taken over all copepods on day 60.
+- **Adapted**, if in all three seeds the copepods hide more with the fish than without, and the mean difference is at least twice the
+  spread (standard deviation) between the three tanks without a fish. A tank whose copepods or fish die out gives no answer, and then neither does the test.
+- Reported beside it: both dials alone, the same for amphipods, numbers, and the course over time. Three seeds are weak evidence: luck alone makes all three
+  agree one time in eight.
+- **Expected:** a difference of a few per cent, so it may well fail. The strong hunter of the small run made 12 in 20 days. A failed
+  condition goes to the owner before anything is changed.
+
+Run by `crates/reef-core/tests/hiding_check.rs` (`HUNT=1 RATION=1 SPREAD=0.3 DAYS=60`).
