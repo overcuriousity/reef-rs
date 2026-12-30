@@ -273,3 +273,21 @@ The six tanks and the three controls run again from the start. Tanks, seeds and 
 
 **What this does to the runs before.** All that kept differences had the fault. In the small run (20 days) the spread had grown by a tenth to four fifths by day 20 (more without the hunter), so its shifts are uncertain by about as much; in
 the 30-day check the hiding dials, reported only, too. None of the conditions of the 30-day check depends on them.
+
+#### Result, 2026-12-30: adapted, and by the hunting
+
+Data: the project's `gramma/copepods-60/`. Nine runs, books within 4e-13; no fish and no species died out. Hiding on day 60, hundredths of the logarithm (nearly %), seeds 1 / 2 / 3:
+
+| animals | no fish | the fish's food, no fish | gramma | gramma against no fish (needed) | gramma against the food alone (needed) |
+|---|---|---|---|---|---|
+| copepods | 5.7 / 1.8 / -5.3 | 8.4 / 5.6 / 6.5 | 25.8 / 19.0 / 24.0 | 22.2 (11.2) | 16.1 (2.9) |
+| amphipods | -10.1 / -9.1 / -2.6 | -9.2 / 11.6 / -1.3 | 13.4 / 16.5 / 24.6 | 25.5 (8.1) | 17.8 (21.0) |
+
+- **Copepods adapted:** condition met, and the control too, so the hunting did it. They come out 13 to 16 % less and go in 5 to 9 % sooner than at the start. The difference to the tanks without
+  a fish grew steadily: 8 on day 20, 15 on day 40, 22 on day 60. About a quarter of it comes with the food alone.
+- **Amphipods** (reported only) hide more with the fish in all three seeds too, but that is not clearly told from the food's effect.
+- The spread stayed where it began: 0.08 to 0.11 for copepods (0.09 at the start).
+- The fish took 4,500 to 6,300 copepods and 1,000 to 1,300 amphipods in each tank, and grew by 61 to 69 %.
+- **The expectation written before, a few per cent, was wrong** for this tank: it was taken from the 30-day check, whose corals, anemones and crabs hunt copepods with and without the fish.
+- **What it does not say.** Three seeds: all three agree by luck one time in eight. How fast they adapt hangs on the 30 % of first differences, a guess. Whether the shyer
+  copepods survive a new fish better was not tested (owner's choice).
