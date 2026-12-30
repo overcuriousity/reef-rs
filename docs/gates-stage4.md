@@ -254,4 +254,9 @@ survival of 500 copepods facing a new fish: in the 30-day check the difference a
 - **Expected:** a difference of a few per cent, so it may well fail. The strong hunter of the small run made 12 in 20 days. A failed
   condition goes to the owner before anything is changed.
 
+- **Added 2026-12-30, 09:15 UTC,** with the six tanks on day 24 to 27 and the difference on day 24 seen to be 12.8 against 5.7 needed: three more tanks, the same seeds without a
+  fish but with the fish's food (0.0415 g a meal), 60 days. The tanks with the fish hold two to three times the copepods, and without these runs a shift
+  made by the food could not be told from one made by the hunting. The condition above stands as it is. The shift is put down to the hunting only
+  if these tanks too hide less than those with the fish in all three seeds, by at least twice their own spread.
+
 Run by `crates/reef-core/tests/hiding_check.rs` (`HUNT=1 RATION=1 SPREAD=0.3 DAYS=60`).
