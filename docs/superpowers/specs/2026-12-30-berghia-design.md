@@ -141,7 +141,7 @@ Remove has now (0.3; assumption). Several slugs may eat at one anemone.
 
 ### 6. The page and the shop
 
-- Pixel art: 12 mm is about 8 art pixels, 20 mm about 13. White-grey body, rows of brown appendages, orange marks at the head. **The
+- Pixel art: 12 mm is about 8 art pixels, 20 mm about 13. White-grey body, rows of brown appendages, orange marks at the head (from memory; to be checked against photographs). **The
   brown fades within two to three days without food,** so a pale slug is a hungry one. Hidden slugs are not drawn unless the animals layer is on.
 - The inspector shows what it does, how full it is, days since its last meal, and what it expects of small, middle and large anemones.
 - The shop sells it one at a time and advises one for about 45 L (keepers: 1 per 10 to 12 gallons), so ten in the 455 L tank. It says that
