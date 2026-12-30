@@ -206,9 +206,11 @@ fn sold_animal_index(world: &World, name: &str) -> Option<usize> {
     world.animals.defs.iter().position(|d| d.name == name && d.forager.as_ref().is_some_and(|f| f.sold))
 }
 
-fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
+pub(crate) fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
     let f = def.forager.as_ref().filter(|f| f.sold)?;
-    Some((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32)
+    // (grammas are territorial: one a tank)
+    let most = if def.gramma.is_some() { 1 } else { u32::MAX };
+    Some(((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32).min(most))
 }
 
 fn species_list(world: &World) -> Value {
@@ -267,6 +269,9 @@ fn animal_feeds_on(def: &reef_core::animal::species::AnimalDef) -> Vec<&'static 
             Food::Species(_) => push("small animals"),
         }
     }
+    if def.gramma.is_some() {
+        push("small animals");
+    }
     if def.crab.is_some() {
         push("small animals");
         push("coral polyps");
@@ -322,6 +327,17 @@ fn animal_species(world: &World, idx: usize) -> Value {
     let no2_limit = advice.no2_limit.min(0.1 * def.body.no2_tol);
     let o2_safe = 2.0 * def.body.o2_min;
     let food_c = animal_grazeable_c(world, def);
+    // a fish lives on what the feeder gives: half of what the advice names for it keeps it (author's call:
+    // it burns about 4 % of its carbon a day, the advice is 10 %)
+    let food = match &def.gramma {
+        Some(gd) => {
+            let c = gd.c_bought * (1.0 + 0.5 * def.body.reserve_max);
+            let need = 0.5 * def.body.feed_share * c / world.params.equipment.food_c;
+            let fed = world.equip.feeder.grams * world.equip.feeder.times_s.len() as f64;
+            json!({ "need": "food", "met": fed >= need, "value": fed, "limit": need })
+        }
+        None => json!({ "need": "food", "met": food_c > 0.0, "value": food_c }),
+    };
     let suggested = suggested_sim_animals(world, def).unwrap_or(0);
     let current_sim = world.animals.foragers.iter().filter(|x| usize::from(x.a.species) == idx).count() as u32;
     let rep = u32::from(def.represents);
@@ -332,7 +348,7 @@ fn animal_species(world: &World, idx: usize) -> Value {
         json!({ "need": "oxygen", "met": at(Field::O2) >= o2_safe, "value": at(Field::O2), "limit": o2_safe }),
         json!({ "need": "ammonia", "met": at(Field::Tan) <= tan_limit, "value": at(Field::Tan), "limit": tan_limit }),
         json!({ "need": "nitrite", "met": at(Field::No2) <= no2_limit, "value": at(Field::No2), "limit": no2_limit }),
-        json!({ "need": "food", "met": food_c > 0.0, "value": food_c }),
+        food,
         json!({ "need": "stocking", "met": current_sim < suggested, "value": current_heads, "limit": suggested_heads }),
     ];
     json!({
@@ -349,6 +365,7 @@ fn animal_species(world: &World, idx: usize) -> Value {
         "current_heads": current_heads,
         "suggested_heads": suggested_heads,
         "walks_glass": f.walks_glass,
+        "swims": def.gramma.is_some(),
         "needs": {
             "temp_min_c": def.body.temp_min,
             "temp_max_c": def.body.temp_max,
@@ -789,6 +806,16 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         v["shell_mol"] = json!(f.shell_mol);
         if let (Some(cd), Some(c)) = (&def.crab, &f.crab) {
             v["crab"] = crab(world, def, cd, f, c);
+        }
+        if let (Some(gd), Some(c)) = (&def.gramma, &f.fish) {
+            v["fish"] = json!({
+                "doing": format!("{:?}", c.doing).to_lowercase(),
+                "hidden": c.hidden,
+                "startled": c.startled_s > 0.0,
+                "gut": c.gut[0] / (gd.gut_share * f.a.c),
+                "length_mm": reef_core::animal::gramma::length_mm(def, f.a.c),
+                "expects": c.memory.map(),
+            });
         }
     }
     Ok(v)
@@ -1722,6 +1749,7 @@ mod tests {
             young: reef_core::animal::pool::Heads { n: 200.0, c: 1e-6, reserve: 1e-7, harm: 0.0 },
             adult: reef_core::animal::pool::Heads { n: 300.0, c: 2e-6, reserve: 2e-7, harm: 0.0 },
             dials: reef_core::behaviour::Dials([0.0; reef_core::behaviour::N_DIALS]),
+            hiding: Default::default(),
             waiting: 0.0,
         });
         let v = answer(&w, &Question::Layer { name: "animals".into() }, false).unwrap();
@@ -2633,6 +2661,23 @@ mod tests {
     }
 
     #[test]
+    fn a_gramma_answers_what_it_does_and_expects() {
+        let mut w = crate::test_world::small(3, 0);
+        let card = answer(&w, &Question::Species { name: "gramma".into() }, false).unwrap();
+        assert_eq!((card["swims"].as_bool(), card["walks_glass"].as_bool()), (Some(true), Some(false)));
+        assert!(card["suggested"].as_u64().unwrap() <= 1, "one a tank");
+        let hole = reef_core::animal::gramma::holes(&w)[0].0;
+        let id = reef_core::animal::gramma::add(&mut w, hole).unwrap() as u32;
+        w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap().memory.see(0, 10.0, 1.0, 600.0);
+        let v = answer(&w, &Question::Animal { id }, false).unwrap()["fish"].clone();
+        assert_eq!((v["doing"].as_str(), v["hidden"].as_bool(), v["startled"].as_bool()), (Some("hide"), Some(true), Some(false)));
+        assert!((v["length_mm"].as_f64().unwrap() - 50.0).abs() < 1.0 && v["gut"].as_f64() == Some(0.0));
+        let map = v["expects"].as_array().unwrap();
+        assert!(map.iter().all(|c| c.as_array().unwrap().len() == 24));
+        assert!(map[0][10].as_f64().unwrap() > 0.1 && map[0][20].as_f64().unwrap() < 1e-3);
+    }
+
+    #[test]
     fn the_shop_sells_no_aiptasia() {
         let w = crate::test_world::with_polyp(3);
         assert!(w.animals.defs.iter().any(|d| d.name == "aiptasia"), "the tank knows the animal");
@@ -2697,6 +2742,18 @@ mod tests {
         assert_eq!(v["species"][sp]["heads"][at].as_u64(), Some(1));
         let all: u64 = v["species"][sp]["heads"].as_array().unwrap().iter().map(|h| h.as_u64().unwrap()).sum();
         assert_eq!(all, 1);
+    }
+
+    #[test]
+    fn a_fish_needs_a_feeder_that_feeds_enough() {
+        let mut w = crate::test_world::small(3, 0);
+        let mut food = |grams: f64, times_s: Vec<u32>| {
+            w.equip.feeder = reef_core::equipment::Feeder { grams, times_s };
+            let v = answer(&w, &Question::Species { name: "gramma".into() }, false).unwrap();
+            v["checks"].as_array().unwrap().iter().find(|c| c["need"] == "food").unwrap()["met"] == true
+        };
+        assert!(!food(0.05, vec![]) && !food(0.001, vec![36_000]));
+        assert!(food(0.025, vec![36_000, 57_600]));
     }
 
     #[test]

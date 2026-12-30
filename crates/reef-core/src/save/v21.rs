@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
+use super::v28::{Pool, all};
 use crate::animal::rule::RuleState;
 use crate::animal::species::{SCENT_LEN, built_in_animals};
 use crate::animal::{AnimalDay, Layer3, shell_elements};
@@ -617,6 +617,7 @@ impl Animal {
 
     pub(crate) fn upgrade_raw(self) -> crate::animal::Animal {
         crate::animal::Animal {
+            hiding: Default::default(),
             id: self.id,
             species: self.species,
             stage: self.stage,
@@ -731,12 +732,13 @@ impl Animals {
                         blocked: f.blocked,
                         shell_mol: 0.0,
                         crab: None,
+                        fish: None,
                     }
                 })
                 .collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: Vec::new(),
             polyps: Vec::new(),
             today: self.today,
@@ -761,6 +763,7 @@ impl Animals {
                 let adult = def.and_then(|d| d.stages.get(a.stage as usize)).is_some_and(|s| s.breeds);
                 let mated_broods = if female && adult { crate::animal::breed::SPERMATOPHORE_BROODS } else { 0 };
                 crate::animal::Animal {
+                    hiding: Default::default(),
                     id: a.id,
                     species: a.species,
                     stage: a.stage,
@@ -799,6 +802,7 @@ impl Animals {
                 }
                 crate::animal::Forager {
                     a: crate::animal::Animal {
+                        hiding: Default::default(),
                         id: f.a.id,
                         species: f.a.species,
                         stage: f.a.stage,
@@ -824,6 +828,7 @@ impl Animals {
                     blocked: f.blocked,
                     shell_mol,
                     crab: None,
+                    fish: None,
                 }
             })
             .collect();
@@ -847,7 +852,7 @@ impl Animals {
             foragers,
             next_id: self.next_id,
             water,
-            pools,
+            pools: all(pools),
             shells: Vec::new(),
             polyps: Vec::new(),
             today: self.today,
@@ -892,7 +897,7 @@ impl Animals {
                 .collect(),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water.clone()),
-            pools: a.pools.clone(),
+            pools: all(a.pools.clone()),
             today: a.today.clone(),
             yesterday: a.yesterday.clone(),
         }
@@ -971,6 +976,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         (world, vec![NOTE.to_string()])

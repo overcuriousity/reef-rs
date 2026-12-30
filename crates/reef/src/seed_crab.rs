@@ -104,7 +104,7 @@ pub fn run(out: &Path, s: &Settings) -> Result<String, String> {
     if seen.is_empty() || new.is_empty() {
         return Err("no crab was watched".into());
     }
-    let g = fit(&varied(&seen), learn, s.epochs);
+    let g = fit(&varied(&seen), learn, s.epochs, hard);
     let every = new.len().div_ceil(KEPT).max(1);
     let kept: Vec<Sample> = new.iter().copied().step_by(every).collect();
     let of_hard: Vec<Sample> = kept.iter().copied().filter(|(x, _)| hard(x)).collect();

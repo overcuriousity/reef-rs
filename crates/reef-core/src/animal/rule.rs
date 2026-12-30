@@ -49,6 +49,12 @@ pub const AIP_TEAR_PER_H: usize = 5;
 /// swimming amphipod ends its bout and swims down for the window: a bout of about ten minutes
 /// (assumption, 2026-12-11: no bout length of a reef amphipod was found).
 pub const AMP_P_BACK: f32 = 0.1;
+/// The chance per window that a Tisbe carried by the water at night swims down to settle, and that one on a
+/// surface at night lets go: an hour each on average. Copepods leaving a seagrass bed's sand and leaves at night,
+/// *Tisbe furcata* among them, mostly stay in the water for less than two hours, others leaving all night long
+/// (Walters & Bell, "Significance of copepod emergence to benthic, pelagic, and phytal linkages in a subtidal
+/// seagrass bed", full text read 2026-12-29); the hour within that is the author's call.
+pub const TISBE_P_TURN: f32 = 1.0 / 60.0;
 
 /// How much better, as a share of the food-half saturation `f` (food / (food + `food_half`)), the
 /// food of the place in front or behind must be than where it stands for Tisbe to cross there
@@ -67,6 +73,8 @@ pub enum Rule {
     Aiptasia,
     /// The rubble crab: its network chooses (`animal::crab_net`), so it has no dials here.
     Crab,
+    /// The royal gramma: its network chooses (`animal::gramma`), so it has no dials here.
+    Gramma,
 }
 
 impl Rule {
@@ -80,7 +88,7 @@ impl Rule {
                 &["night_light", "food_half", "turn_most", "light_shun", "swim_share", "swim_height"]
             }
             Rule::Aiptasia => &["ext_lit", "ext_dark", "touch_ext", "move_per_h", "hunger_move", "tear_per_h"],
-            Rule::Crab => &[],
+            Rule::Crab | Rule::Gramma => &[],
         }
     }
 
@@ -92,12 +100,12 @@ impl Rule {
             Rule::Trochus => trochus(x, d, body, state),
             Rule::Capitella => capitella(x, d, body),
             Rule::Amphipod => amphipod(x, d, body),
-            Rule::Aiptasia | Rule::Crab => still(),
+            Rule::Aiptasia | Rule::Crab | Rule::Gramma => still(),
         }
     }
 }
 
-/// What a polyp or a crab would answer as a rule: hold on, no move, no meal, no brood. Neither is
+/// What a polyp, a crab or a gramma would answer as a rule: hold on, no move, no meal, no brood. Neither is
 /// run by `decide` (`animal::polyp` and the crab's network do that); this only keeps it total.
 fn still() -> [f32; S_OUT] {
     let mut o = [0.5f32; S_OUT];
@@ -120,8 +128,9 @@ fn still() -> [f32; S_OUT] {
 ///   no harpacticoid source was found; author's call).
 /// - By day in open water it swims down to settle again (author's call: harpacticoids are
 ///   bottom-living, Bergmans 1981).
-/// - Below `night_light` it lets go and swims up at `rise_speed` until it is `rise_height` above
-///   the surface below, then lets the water carry it, eating what drifts (demersal reef
+/// - Below `night_light` it swims in bouts of about an hour (`TISBE_P_TURN` a minute, by its own draw
+///   `SIN_CHANCE`), between them grazing as by day: it lets go and swims up at `rise_speed` until it is
+///   `rise_height` above the surface below, then lets the water carry it, eating what drifts (demersal reef
 ///   zooplankton leave the surfaces at night, copepods dominating: Alldredge & King 1977, Mar.
 ///   Biol. 41:317, abstract read 2026-12-09; at least 85 % of emerging copepods stay within
 ///   30 cm of the bottom: Alldredge & King 1985, Mar. Biol. 84:253, read 2026-12-09).
@@ -169,7 +178,13 @@ fn tisbe(x: &[f32; S_IN], d: &Dials, body: &AnimalBody) -> [f32; S_OUT] {
         }
         return o;
     }
-    if x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] {
+    // (two ranges of the draw, so that one touching down in the window of its return stays)
+    let swims = if x[SIN_TOUCH_SOLID] > 0.5 {
+        (TISBE_P_TURN..2.0 * TISBE_P_TURN).contains(&x[SIN_CHANCE])
+    } else {
+        x[SIN_CHANCE] >= TISBE_P_TURN
+    };
+    if x[SIN_LIGHT] < d[DIAL_NIGHT_LIGHT] && swims {
         // up into the water to its height, holding nothing, then carried
         o[SOUT_HOLD] = 0.0;
         o[SOUT_DIR_X] = 0.5;
@@ -649,6 +664,7 @@ mod tests {
         x[SIN_LIGHT] = 1.0;
         x[SIN_TOUCH_SOLID] = 1.0;
         x[SIN_RESERVE] = 0.2;
+        x[SIN_CHANCE] = 1.5 * TISBE_P_TURN; // (at night it lets go)
         x
     }
 
@@ -697,6 +713,16 @@ mod tests {
         night[SIN_HEIGHT] = 0.2;
         let o = decide(&night, &START);
         assert_eq!((o[SOUT_HOLD], o[SOUT_SPEED], o[SOUT_JUMP]), (0.0, 0.0, 0.5), "high enough: carried");
+        // between its swims it grazes on as by day, and a swim ends downwards
+        night[SIN_CHANCE] = 0.5;
+        assert_eq!(decide(&night, &START)[SOUT_HOLD], 1.0);
+        night[SIN_TOUCH_SOLID] = 0.0;
+        assert_eq!(decide(&night, &START)[SOUT_HOLD], 0.0, "still swimming");
+        night[SIN_CHANCE] = 0.5 * TISBE_P_TURN;
+        let o = decide(&night, &START);
+        assert_eq!((o[SOUT_HOLD], o[SOUT_DIR_Y], o[SOUT_SPEED]), (1.0, 1.0, 1.0));
+        night[SIN_TOUCH_SOLID] = 1.0;
+        assert_eq!(decide(&night, &START)[SOUT_HOLD], 1.0, "and touching down it stays");
         // by day off a surface it swims down to settle
         let mut adrift = day_on_surface();
         adrift[SIN_TOUCH_SOLID] = 0.0;
@@ -719,7 +745,7 @@ mod tests {
         x[SIN_TASTE_FRONT] = 0.22 * half;
         x[SIN_TASTE_BACK] = -half;
         assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5, "not clearly better");
-        // not off a surface, nor at night
+        // not off a surface, nor letting go at night
         x[SIN_TASTE_FRONT] = 4.0 * half;
         x[SIN_TOUCH_SOLID] = 0.0;
         assert_eq!(decide(&x, &START)[SOUT_CROSS], 0.5);

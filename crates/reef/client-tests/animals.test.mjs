@@ -4,17 +4,18 @@ import { COPEPOD_ALPHA } from "../client/js/palette.js";
 import assert from "node:assert/strict";
 
 import {
-  ANIMAL_BYTES, BACK, CRAB_BYTES, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+  ANIMAL_BYTES, BACK, CRAB_BYTES, FISH_BYTES, FRONT, GLASS, PICK_PX, ROCK, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
 } from "../client/js/animals.js";
 import { DEPTH, project } from "../client/js/projection.js";
 import { depthOf } from "../client/js/animalplace.js";
 import { ANIMAL_BANDS } from "../client/js/palette.js";
 
 // A picture of animals given as [id, x tenths, y tenths, species, layer, stage, flags], and of
-// crabs as [id, state].
-function picture(rows, crabs = []) {
+// crabs as [id, state] and fish as [id, state, length].
+function picture(rows, crabs = [], fish = []) {
   const end = 4 + rows.length * ANIMAL_BYTES;
-  const bytes = new Uint8Array(end + 4 + crabs.length * CRAB_BYTES);
+  const fishAt = end + 4 + crabs.length * CRAB_BYTES;
+  const bytes = new Uint8Array(fishAt + 4 + fish.length * FISH_BYTES);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, rows.length, true);
   rows.forEach(([id, x, y, species, layer, stage, flags], i) => {
@@ -28,6 +29,11 @@ function picture(rows, crabs = []) {
   crabs.forEach(([id, state], i) => {
     dv.setUint32(end + 4 + i * CRAB_BYTES, id, true);
     bytes[end + 8 + i * CRAB_BYTES] = state;
+  });
+  dv.setUint32(fishAt, fish.length, true);
+  fish.forEach(([id, state, length], i) => {
+    dv.setUint32(fishAt + 4 + i * FISH_BYTES, id, true);
+    bytes.set([state, length], fishAt + 8 + i * FISH_BYTES);
   });
   return bytes;
 }
@@ -198,4 +204,13 @@ test("sprite_hit_testing_picks_clicks_anywhere_on_the_sprite_and_drawSprite_occl
   // Left pixel (26, 15) drawn; right pixel (32, 15) occluded
   assert.equal(pixels[(15 * tankW + 26) * 4], 180);
   assert.equal(pixels[(15 * tankW + 32) * 4], 0);
+});
+
+test("fish_say_what_they_do_and_one_in_its_hole_is_not_drawn_or_picked", () => {
+  const bytes = picture([[7, 100, 100, 6, ROCK, 0, 0], [8, 100, 100, 6, ROCK, 0, 0]], [], [[7, 8, 50], [8, 3 | 16, 80]]);
+  const a = parseAnimals(bytes);
+  assert.deepEqual(a.fish.get(7), { doing: "hide", hidden: true, startled: false, lengthMm: 50 });
+  assert.deepEqual(a.fish.get(8), { doing: "wait", hidden: false, startled: true, lengthMm: 80 });
+  assert.equal(animalAt(a, () => ({ px: 10, py: 10, depth: DEPTH.rock }), 10, 10), 1);
+  assert.equal(parseAnimals(bytes.subarray(0, bytes.length - 1)), null, "cut short");
 });

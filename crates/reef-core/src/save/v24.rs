@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
+use super::v28::{Pool, all};
 use crate::animal::rule::{Dials, RuleState};
 use crate::animal::species::SCENT_LEN;
 use crate::animal::{AnimalDay, EmptyShell, Layer3};
@@ -153,6 +153,7 @@ pub struct Animal {
 impl Animal {
     pub(crate) fn upgrade(self, on_glass: bool) -> crate::animal::Animal {
         crate::animal::Animal {
+            hiding: Default::default(),
             id: self.id,
             species: self.species,
             stage: self.stage,
@@ -239,11 +240,12 @@ impl Animals {
                     blocked: f.blocked,
                     shell_mol: f.shell_mol,
                     crab: None,
+                    fish: None,
                 })
                 .collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: self.shells,
             today: self.today,
             yesterday: self.yesterday,
@@ -269,7 +271,7 @@ impl Animals {
                 .collect(),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water),
-            pools: a.pools,
+            pools: all(a.pools),
             shells: a.shells,
             today: a.today,
             yesterday: a.yesterday,
@@ -354,6 +356,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         }
     }

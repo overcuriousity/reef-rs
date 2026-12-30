@@ -2,14 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT, ANIMALS, GLASS } from "../client/js/protocol.js";
+import { Tank, PerTank, ProtocolMismatch, parsePictureHeader, withoutGain, KINDS, FILMS, LIGHT, ANIMALS, FOOD, GLASS } from "../client/js/protocol.js";
 import { Pan } from "../client/js/fit.js";
 
 // A tank of 2 × 2 cells: water, rock / water, sand (its kinds come as a picture).
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 14,
+    protocol: 15,
     cell_mm: 6,
     glass_tile: 4,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
@@ -283,7 +283,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 14, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 15, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);
@@ -335,7 +335,7 @@ test("the_animals_picture_is_kept_and_a_bad_one_ignored", () => {
   // nothing kept before hello
   assert.equal(tank.onPicture(ANIMALS, 1n, new Uint8Array(4)), false);
   tank.onText(hello());
-  const one = new Uint8Array(4 + 12 + 4);
+  const one = new Uint8Array(4 + 12 + 4 + 4);
   one[0] = 1;
   one[4] = 9; // id 9
   assert.equal(tank.onPicture(ANIMALS, 1n, one), true);
@@ -401,4 +401,13 @@ test("the_polyps_picture_is_decoded_into_records", async () => {
   tank.onPicture(POLYPS, 4n, bytes);
   tank.onText(hello({ cfg: { length_cells: 2, depth_m: 0.3, seed: 8 } }));
   assert.equal(tank.polyps, null, "another tank drops them");
+});
+
+test("the_food_picture_is_kept_and_a_bad_one_ignored", () => {
+  const tank = new Tank();
+  tank.onText(hello());
+  assert.equal(tank.onPicture(FOOD, 1n, Uint8Array.from([144, 1, 0, 0, 0, 0])), true);
+  assert.deepEqual([tank.food.ring, tank.food.n], [40, 0]);
+  assert.equal(tank.onPicture(FOOD, 2n, new Uint8Array(3)), false);
+  assert.equal(tank.food.ring, 40);
 });

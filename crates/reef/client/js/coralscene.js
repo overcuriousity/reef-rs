@@ -32,16 +32,18 @@
 import { SPRITES } from "./sprites.js";
 import { Motes } from "./motes.js";
 import { animalAt, drawAnimals, drawSprite, rockInFront, solidAt, GLASS as A_GLASS, FACE as A_FACE, PICK_PX } from "./animals.js";
-import { drawPlace, footOf, offsetOf } from "./animalplace.js";
+import { drawPlace, footOf, rockAbove, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
 import { CRAB_REFLECTANCE, crabSprite } from "./crab.js";
+import { FoodMotion } from "./food.js";
+import { GRAMMA_REFLECTANCE, grammaSprite } from "./gramma.js";
 import { aiptasiaSprite } from "./aiptasia.js";
 import { PUMP_REFLECTANCE, turbineSprite, phaseAt, turbinePlace } from "./pumps.js";
 import {
-  REFLECTANCE, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH, SYMBIONT_DEPTH_MAX, HOST_PASSES,
+  REFLECTANCE, ANIMAL_BANDS, COPEPOD_ALPHA, GRAIN, ROCK_TEXTURE, HOST_OVER_SKELETON, SYMBIONT_OPTICAL_DEPTH, SYMBIONT_DEPTH_MAX, HOST_PASSES,
   FLUTTER_SHARE, BUD_BELOW, STALK_LEAN_SLIGHT, STALK_LEAN_STRONG, LEAN_SLIGHT_M_S, LEAN_STRONG_M_S,
   XENIA_BEATS_PER_MIN, XENIA_RATE_SPREAD,
 } from "./palette.js";
@@ -86,7 +88,23 @@ const PIGMENT_AT = 36;
 // The palettes of the animals drawn as sprites, by species.
 const SPRITE_COLOURS = {
   trochus: TROCHUS_REFLECTANCE, capitella: CAPITELLA_REFLECTANCE, elasmopus: ELASMOPUS_REFLECTANCE, crab: CRAB_REFLECTANCE,
+  gramma: GRAMMA_REFLECTANCE,
 };
+
+// The feeding ring is this far across from its middle, fine cells (reef-core food.rs), and this deep in
+// the tank; its colour and the food's (reddish brown pellets), reflectances in the 16 bands.
+const RING_FINE = 10;
+const RING_DEPTH = 0.15;
+const RING_REFLECTANCE = new Array(16).fill(0.6);
+const FOOD_REFLECTANCE = Array.from({ length: 16 }, (_, k) => 0.12 + 0.045 * k);
+
+// The sprite of the fish at index `i` of the animals picture; hovering under a ledge it turns its belly
+// to the rock.
+function fishOf(animals, i, headingRad, world) {
+  const fish = animals.fish?.get(animals.id[i]);
+  const over = fish?.doing === "hover" && rockAbove(world, animals.layer[i], animals.x[i], animals.y[i]);
+  return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over });
+}
 
 // The sprite of the crab at index `i` of the animals picture.
 function crabOf(animals, i, headingRad, world) {
@@ -315,6 +333,7 @@ export class CoralScene {
     this.animalMotion = new AnimalMotion();
     this.seenAnimals = null;
     this.animalMs = 0;
+    this.foodMotion = new FoodMotion();
     // per animal of the last picture: its offset from its plain place by the picture before
     // and by this one (animalplace.js offsetOf)
     this.animalOffFrom = [];
@@ -327,6 +346,7 @@ export class CoralScene {
     return (
       this.motes.count > 0 ||
       this.animalMotion.busy(this.animalMs) ||
+      this.foodMotion.busy(this.animalMs) ||
       (this.pumpsShown && this.pumps.some((t) => t.turnover_per_h > 0))
     );
   }
@@ -451,6 +471,7 @@ export class CoralScene {
     this.drawLayer(1);
     this.drawAdrift(rows, true);
     if (tank) this.drawPolyps(tank, 1);
+    if (tank) this.drawFood(tank);
     if (tank) this.drawAnimals(tank, "front");
     if (tank) this.drawPumps(tank, timeS, true);
   }
@@ -541,6 +562,7 @@ export class CoralScene {
       const from = this.animalOffFrom[i], to = this.animalOffTo[i];
       const off = [from[0] + (to[0] - from[0]) * m.t, from[1] + (to[1] - from[1]) * m.t];
       const p = drawPlace(world, animals, i, view, { x: m.x, y: m.y, depth, off });
+      p.moving = m.t < 1;
       if (m.t > 0 && m.t < 1) p.hideDepth = Math.min(m.depthFrom, m.depthTo);
       return p;
     };
@@ -568,6 +590,7 @@ export class CoralScene {
       if (name === "capitella") return capitellaSprite(headingOf(i));
       if (name === "elasmopus") return elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i]));
       if (name === "crab") return crabOf(animals, i, headingOf(i), world);
+      if (name === "gramma") return fishOf(animals, i, headingOf(i), world);
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
@@ -637,6 +660,7 @@ export class CoralScene {
         return { sprite: elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i])), colours };
       }
       if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i), world), colours };
+      if (name === "gramma") return { sprite: fishOf(animals, i, headingOf(i), world), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
@@ -786,6 +810,31 @@ export class CoralScene {
     const x = Math.floor(p.x * CORAL_PX + 1 - 0.5 * nx), y = Math.floor(p.y * CORAL_PX + 1 - 0.5 * ny);
     const [px, py] = project(this.width, x + 0.5, y + 0.5, depth);
     return { px: Math.floor(px), py: Math.floor(py), depth };
+  }
+
+  // The feeding ring, a pale line afloat at the surface, and the falling food, one art pixel a
+  // morsel (about 1 mg of food), each at a depth of its own in the front layer, lit where it is.
+  drawFood(tank) {
+    const food = tank.food;
+    if (!food || !tank.light) return;
+    this.foodMotion.take(food, this.animalMs, this.animalMotion.msPerStep);
+    const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
+    const W = this.hello.width, H = this.hello.height, per = this.scene.cellPx / 2;
+    const spectrum = new Float32Array(NB), hz = [0, 0, 0];
+    const put = (x, y, depth, refl) => {
+      const cell = Math.min(H - 1, Math.max(0, y >> 1)) * W + Math.min(W - 1, Math.max(0, x >> 1));
+      for (let b = 0; b < NB; b++) spectrum[b] = light[NB * cell + b];
+      this.lit(spectrum, refl, 1, null);
+      const [px, py] = project(this.width, x * per, y * per, depth).map(Math.floor);
+      if (px < 0 || py < 0 || px >= this.width || py >= this.height) return;
+      const rgb = this.scene.hazed(this.rgb[0], this.rgb[1], this.rgb[2], py, depth, hz);
+      for (let k = 0; k < 3; k++) this.pixels[4 * (py * this.width + px) + k] = rgb[k];
+    };
+    for (let i = -2 * RING_FINE; i <= 2 * RING_FINE; i++) put(food.ring + i / 2, 0, RING_DEPTH, RING_REFLECTANCE);
+    const [near, far] = ANIMAL_BANDS[1];
+    this.foodMotion.places(this.animalMs).forEach(([x, y], i) => {
+      put(x, y, near + this.foodMotion.depth[i] * (far - near), FOOD_REFLECTANCE);
+    });
   }
 
   // The environment cell whose light polyp `p` is drawn in: its foot's (cx, cy), or, where that

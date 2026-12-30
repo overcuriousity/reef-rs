@@ -1,10 +1,11 @@
 // Reading the stream (pure: no DOM, no network). The wire format is described in the module
-// docs of crates/reef/src/serve/wire.rs; this page reads protocol 14 only.
+// docs of crates/reef/src/serve/wire.rs; this page reads protocol 15 only.
 
 import { parseShapes, parseState, parseCurrent } from "./corals.js";
 import { parseAnimals } from "./animals.js";
+import { parseFood } from "./food.js";
 
-export const PROTOCOL = 14;
+export const PROTOCOL = 15;
 
 // Hello named a protocol this page does not read. `got` is the number the server sent.
 export class ProtocolMismatch extends Error {
@@ -25,6 +26,7 @@ export const KINDS = 6;
 export const ANIMALS = 7;
 export const GLASS = 8;
 export const POLYPS = 9;
+export const FOOD = 10;
 
 // Bytes per polyp in the polyps picture.
 export const POLYP_BYTES = 16;
@@ -101,6 +103,8 @@ export class Tank {
     this.glass = null;
     // the polyps picture, parsed (parsePolyps), or null until one comes
     this.polyps = null;
+    // the falling food, parsed (food.js: parseFood), or null until it comes
+    this.food = null;
     // true for the first frame after one of a larger step (a rollback)
     this.wentBack = false;
     // per cell of the rock layer, row-major: the cell's slot in the films picture, -1 for
@@ -138,6 +142,7 @@ export class Tank {
         this.animals = null;
         this.glass = null;
         this.polyps = null;
+        this.food = null;
         return "none";
       }
       // checked before anything is kept, so that a malformed hello changes nothing
@@ -163,6 +168,7 @@ export class Tank {
         this.animals = null;
         this.glass = null;
         this.polyps = null;
+        this.food = null;
         this.wentBack = false;
       }
       return "hello";
@@ -262,6 +268,12 @@ export class Tank {
       const polyps = parsePolyps(bytes);
       if (polyps === null) return false;
       this.polyps = polyps;
+      return true;
+    }
+    if (tag === FOOD) {
+      const food = parseFood(bytes);
+      if (food === null) return false;
+      this.food = food;
       return true;
     }
     if (tag === GLASS) {

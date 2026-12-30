@@ -157,9 +157,10 @@ pub struct World {
     /// out at the end of every tank day in which a living colony stands (`crate::plume`), and
     /// held for the next day; nothing before the first such day.
     pub plume: Plume,
-    /// What every colony exchanged with the water so far today, for the plumes. The last
-    /// saved field.
+    /// What every colony exchanged with the water so far today, for the plumes.
     pub(crate) plume_day: PlumeDay,
+    /// The feeding ring and the food in the water. The last saved field. Format 29.
+    pub food: crate::food::Food,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -575,7 +576,7 @@ impl World {
         let faces = FaceShares::compute(&grid, &cfg, params.light.scatter);
         let n = reg.strains.len();
         let corals = Corals::new(&cfg);
-        Ok(World {
+        let mut world = World {
             temp_c: params.equipment.temp_target,
             cfg,
             step: 0,
@@ -607,8 +608,11 @@ impl World {
             plumes: true,
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
+            food: Default::default(),
             cache: None,
-        })
+        };
+        world.food.ring = crate::food::ring_place(&world);
+        Ok(world)
     }
 
     /// The volume of rock in the rock layer, litres: its rock cells times their area times the
@@ -1006,11 +1010,13 @@ impl World {
                 continue;
             }
             let dials = crate::animal::rule::starting_dials(&self.animals.defs[sp].dials);
+            let first = self.animals.defs[sp].pool.as_ref().map_or_else(Default::default, |p| p.first_hiding());
             let add = Heads { n: each, c: each * c, reserve: each * reserve, harm: 0.0 };
             for slot in slots {
                 paid += add.c + add.reserve;
                 match all.iter_mut().find(|p| p.slot == slot && usize::from(p.species) == sp) {
                     Some(p) => {
+                        p.hiding = p.hiding.mixed(p.carbon(), &first, add.carbon());
                         p.adult.n += add.n;
                         p.adult.c += add.c;
                         p.adult.reserve += add.reserve;
@@ -1018,6 +1024,7 @@ impl World {
                     None => {
                         let mut p = Pool::new(sp as u16, slot, dials);
                         p.adult = add.clone();
+                        p.hiding = first;
                         all.push(p);
                     }
                 }
@@ -1318,7 +1325,6 @@ impl World {
         // 1. Bodies, in slot order.
         let mut sp_born = vec![0.0f64; self.animals.defs.len()];
         let mut sp_died = vec![0.0f64; self.animals.defs.len()];
-        let (mut born, mut died) = (0.0, 0.0);
         for (pi, p) in pools.iter_mut().enumerate() {
             let heads = p.heads();
             if heads <= 0.0 {
@@ -1371,6 +1377,9 @@ impl World {
                 o2_share
             };
             let r = pool_body(def, p, [&young, &adult], &env, share, dt_s, extra_m);
+            if r.born > 0.0 && def.pool.as_ref().is_some_and(|d| d.first_spread > 0.0) {
+                p.hiding.births((r.born * def.body.c_egg / p.carbon()).min(1.0), self.params.animal.mutation_sigma);
+            }
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -1393,30 +1402,16 @@ impl World {
             if let Some(slot) = sp_died.get_mut(usize::from(p.species)) {
                 *slot += r.died;
             }
-            born += r.born;
-            died += r.died;
         }
         let mut rng = crate::rng::Rng::new(seed ^ SALT_COUNT, step, 0);
         let mut whole = |x: f64| x.floor() as u64 + u64::from(rng.unit() < x - x.floor());
-        let w_born = whole(born);
-        let w_died = whole(died);
-        self.animals.today.born += w_born;
-        self.animals.today.died += w_died;
-        let active_born: Vec<usize> = sp_born.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
-        if active_born.len() == 1 {
-            self.animals.species_today_mut(active_born[0] as u16).born += w_born;
-        } else {
-            for i in active_born {
-                self.animals.species_today_mut(i as u16).born += sp_born[i].round() as u64;
-            }
-        }
-        let active_died: Vec<usize> = sp_died.iter().enumerate().filter(|&(_, &v)| v > 0.0).map(|(i, _)| i).collect();
-        if active_died.len() == 1 {
-            self.animals.species_today_mut(active_died[0] as u16).died += w_died;
-        } else {
-            for i in active_died {
-                self.animals.species_today_mut(i as u16).died += sp_died[i].round() as u64;
-            }
+        for (sp, (&b, &d)) in sp_born.iter().zip(&sp_died).enumerate() {
+            let (b, d) = (whole(b), whole(d));
+            self.animals.today.born += b;
+            self.animals.today.died += d;
+            let day = self.animals.species_today_mut(sp as u16);
+            day.born += b;
+            day.died += d;
         }
 
         // 2. Crawling between neighbouring pools, per species.
@@ -1445,7 +1440,7 @@ impl World {
                 if light_sense(self, a.layer, a.on_face, fx, fy) < night_lim {
                     return None; // night: out for the rise
                 }
-                let chance = 1.0 - (-pd.hide_per_day * dt_s / DAY_S).exp();
+                let chance = 1.0 - (-pd.hide_per_day * f64::from(a.hiding.0[crate::behaviour::HIDING_IN]) * dt_s / DAY_S).exp();
                 (crate::rng::Rng::new(seed ^ SALT_HIDE, step, a.id).unit() < chance).then_some((i, def))
             })();
             match hides {
@@ -1459,6 +1454,8 @@ impl World {
             (self.params.animal.mutation_sigma as f32, self.params.animal.scent_individual as f32);
         crate::animal::breed::mate_swarm(&self.animals.defs, &mut kept);
         let mut next_id = self.animals.next_id;
+        // what those that come out are bolder than the hidden, and its square, times their carbon, by species
+        let mut excess = vec![[0.0f64; 2]; self.animals.defs.len()];
         for pi in 0..pools.len() {
             let p = &mut pools[pi];
             let Some(def) = self.animals.defs.get(p.species as usize) else { continue };
@@ -1475,7 +1472,7 @@ impl World {
             let (fx, fy) = site.cells[0];
             let night_lim = def.dial_value(&p.dials, "night_light", 0.05);
             let night = light_sense(self, site.layer, site.face, fx as usize, fy as usize) < night_lim;
-            let rate = pd.emerge_per_day * if night { pd.night_emerge } else { 1.0 } / DAY_S;
+            let rate = pd.emerge_per_day * p.hiding.comes_out() * if night { pd.night_emerge } else { 1.0 } / DAY_S;
             // the heads due this step, made whole by chance: crawling spreads the hidden
             // animals thin, and a pool of a few heads must still release its share
             let mut rng = crate::rng::Rng::new(seed ^ SALT_RELEASE, step, u64::from(p.slot) << 16 | u64::from(p.species));
@@ -1498,21 +1495,30 @@ impl World {
                 let stage = if rng.unit() * (y + a) < y { 0 } else { last };
                 let own = if stage == 0 { p.young.n } else { p.adult.n };
                 let head = if own >= 1.0 {
-                    let s = if stage == 0 { &mut p.young } else { &mut p.adult };
-                    let h = crate::animal::pool::Heads { n: 1.0, c: s.c / s.n, reserve: s.reserve / s.n, harm: s.harm };
-                    s.n -= 1.0;
-                    s.c -= h.c;
-                    s.reserve -= h.reserve;
-                    Some(h)
+                    Some(p.take_one(stage))
                 } else {
                     // a thin pool: one whole head from it and its neighbours
                     gather_head(&mut pools, &adj, pi, stage, reach)
                 };
-                let Some(h) = head else { break };
+                let Some((h, hiding)) = head else { break };
                 let p = &pools[pi];
-                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
+                let bolder = hiding.var[crate::behaviour::HIDING_OUT];
+                let e = &mut excess[usize::from(p.species)];
+                *e = [e[0] + h.carbon() * bolder, e[1] + h.carbon() * bolder * bolder];
+                let a = animal_from_head(&h, stage, p.species, &p.dials.clone(), &hiding.bolder(), def, &mut rng, sigma, scent_sigma, next_id, at, site.layer, site.face, mated);
                 next_id += 1;
                 kept.push(a);
+            }
+        }
+        // Those left behind are the shyer for it. A hiding place often holds less than a whole animal, so this is
+        // shared by all of the species rather than by the place it came from; crawling mixes them within days.
+        for (sp, e) in excess.into_iter().enumerate().filter(|(_, e)| e[0] > 0.0) {
+            let of = |p: &&mut crate::animal::pool::Pool| usize::from(p.species) == sp;
+            let (c, differ) = pools.iter().filter(|p| usize::from(p.species) == sp).fold((0.0, 0.0), |(c, d), p| {
+                (c + p.carbon(), d + p.carbon() * p.hiding.var[crate::behaviour::HIDING_OUT])
+            });
+            if c > 0.0 && differ > 0.0 {
+                pools.iter_mut().filter(of).for_each(|p| p.hiding.left_behind(e[0] / c, e[1] / differ));
             }
         }
         self.animals.next_id = next_id;
@@ -1912,6 +1918,7 @@ impl World {
         e.add(field_elements(Field::Opal).scaled(bio_si));
         e.add(self.corals.elements());
         e.add(self.animals.elements());
+        e.add(self.food.elements());
         e.add(self.ledger.exported);
         e.add(self.ledger.imported.scaled(-1.0));
         e.o += self.ledger.water_o;
@@ -1933,6 +1940,7 @@ impl World {
         gross.add(field_elements(Field::Opal).scaled(bio_si));
         gross.add(self.corals.elements());
         gross.add(self.animals.elements());
+        gross.add(self.food.elements());
         gross.add(self.ledger.exported);
         gross.add(self.ledger.imported);
         gross.o += self.ledger.water_o.abs();
@@ -1961,6 +1969,7 @@ impl World {
                 return Err(format!("pore water {} in slot {slot} is {v}", f.name()));
             }
         }
+        self.food.check()?;
         for s in &self.reg.strains {
             if bad(s.pool_c, false) {
                 return Err(format!("strain {} in open water is {}", s.id, s.pool_c));
@@ -2032,6 +2041,9 @@ impl World {
                 "the grid is {} x {} cells, the tank {} x {HEIGHT_CELLS}",
                 g.w, g.h, self.cfg.length_cells
             ));
+        }
+        for c in self.animals.foragers.iter().filter_map(|f| f.fish.as_ref()) {
+            c.memory.check(g.w * FINE, g.h * FINE)?;
         }
         g.check()?;
         self.front.check().map_err(|e| format!("front layer: {e}"))?;
@@ -2115,7 +2127,7 @@ impl World {
                 | Command::SetMoonlight { .. }
         );
         match cmd {
-            Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.ledger, &self.params),
+            Command::Feed { grams } => feed(grams, &mut self.pool, &mut self.food, self.cfg.seed, self.step, &mut self.ledger, &self.params),
             Command::SetLampLevelCap { channel, cap } => self.equip.lamp_caps[channel] = cap,
             Command::SetLampStrength { surface_par } => self.equip.lamp.set_strength(surface_par),
             Command::SetSchedule(schedule) => self.equip.schedule = schedule,
@@ -2195,6 +2207,7 @@ impl World {
             }
             Command::Disturb { layer, x, y, radius_cells } => {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
+                crate::animal::gramma::startle(self, x as f32, y as f32, radius_cells as f32);
             }
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
@@ -2217,6 +2230,7 @@ impl World {
                 let f = self.animals.foragers.remove(k);
                 self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.carbon()));
                 self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
+                self.ledger.exported.add(f.gut_elements());
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
         }
@@ -2262,6 +2276,9 @@ impl World {
         let max = self.params.animal.max_foragers;
         if self.animals.foragers.len() >= max {
             return Err(format!("the tank holds {max} foragers, the most it takes"));
+        }
+        if def.gramma.is_some() {
+            return crate::animal::gramma::buy(self, sp, layer, x, y);
         }
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {
@@ -3783,6 +3800,13 @@ impl World {
         let moved: Vec<([f32; S_OUT], Moved)> = foragers
             .par_iter_mut()
             .map(|f| {
+                if let Some(def) = world.animals.defs.get(f.a.species as usize).filter(|d| d.gramma.is_some()) {
+                    // a fish swims its own way, not as a crawler
+                    crate::animal::gramma::fish_turn(world, cache, def, f, DT_S);
+                    f.a.age_s += DT_S;
+                    f.a.since_meal_s += DT_S;
+                    return (crate::animal::crab::standing(), Moved::Stayed);
+                }
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
@@ -3828,6 +3852,7 @@ impl World {
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
+        crate::animal::gramma::fish_eat(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3897,7 +3922,15 @@ impl World {
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let taste = crate::animal::crab::with_own_taste(def, f);
         let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
-        let mut ate = if f.a.on_glass {
+        let mut ate = if let (Some(gd), Some(c)) = (&def.gramma, f.fish.as_deref_mut()) {
+            // a fish digests the food in its gut: it passes through the open water's particles, from
+            // which an animal's meals are booked
+            let food = crate::animal::gramma::digested(gd, c, dt_s);
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(food) {
+                self.pool[field as usize] += v;
+            }
+            Intake { particles: vec![(None, food)], ..Intake::default() }
+        } else if f.a.on_glass {
             let scale = intake_scale(f.a.c, def.body.c_adult);
             match glass_slot(self, fx, fy) {
                 Some(slot) => graze_slot_scaled(self, cache, &taste, slot, eat, dt_s, scale),
@@ -3923,6 +3956,10 @@ impl World {
             c.mind.reward += reward;
             c.reward_today += f64::from(reward);
         }
+        if let Some(c) = f.fish.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -3941,6 +3978,9 @@ impl World {
             self.pool[Field::PomC as usize] += eggs;
             self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
             self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.fish.as_ref().map_or([0.0; 3], |c| c.gut)) {
+                self.pool[field as usize] += v;
+            }
             return false;
         }
         f.a.c += r.d_c;
@@ -3956,7 +3996,7 @@ impl World {
             self.crab_brood(f, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
-        } else if r.ate_c > 0.0 {
+        } else if r.ate_c > 0.0 && f.fish.is_none() {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];
@@ -5374,6 +5414,8 @@ impl World {
             &self.clock,
             &self.equip,
             &mut self.pool,
+            &mut self.food,
+            self.cfg.seed,
             &mut self.reg,
             &mut self.temp_c,
             &mut self.volume_factor,
@@ -5381,6 +5423,7 @@ impl World {
             &mut self.ledger,
             &self.params,
         );
+        self.food_turn();
         if !self.animals.water.cohorts.is_empty() {
             let share = self.drifting_share_taken();
             if share > 0.0 {
@@ -5723,6 +5766,7 @@ mod tests {
     /// Re-pinned on 2026-12-10 (format 22, species audit fixes): diatom silica stored in microbial biomass (`Strain::{pool_si, pore_si}`), Trochus CaCO3 shells and empty shells, sexual Tisbe mating, animal stress floor and smooth healing, swimmer flow resampling, coral Alk demand and non-aggressive Xenia, and 1-cell Pocillopora recruits.
     /// Re-pinned on 2026-12-11 (format 23): the current carries its eddy viscosity (`Current::nu_t`, a longer file); written without it (as format 22) the bytes are the earlier pin's, so the step is unchanged.
     /// Re-pinned on 2026-12-11 (format 24, stage 3 patch 3a): the grazers' stand-in death is removed everywhere (`microbe.graze_crowding` gone, 8 bytes less), so grazer strains in rock insides, deep sand and on the glass no longer die of their own crowding. The worms' parameter and pools did not move the pin: the animals' parameters are cut out, and the small world seeds no worms.
+    /// Re-pinned on 2026-12-28 (format 29): the meal at step 20 sinks from the feeding ring and crumbles over minutes (`food`), where it was mixed into the open water at once; the night's pin above, without a meal, is unchanged.
     #[test]
     fn the_daytime_step_is_unchanged() {
         let mut w = crate::testutil::small_world(3);
@@ -5735,7 +5779,7 @@ mod tests {
         }
         assert!(w.light.cell.iter().any(|bands| bands.iter().any(|v| *v > 0.0)), "the lamp is on");
         let bytes = bytes_without_corals(&w);
-        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_602, 3_590_333_851));
+        assert_eq!((bytes.len(), crc32fast::hash(&bytes)), (2_095_602, 4_257_787_401));
     }
 
     #[test]
@@ -6134,8 +6178,8 @@ mod tests {
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
         tail.extend(postcard::to_allocvec(&w.animals).unwrap());
-        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day)).unwrap());
-        assert!(bytes.ends_with(&tail), "the corals, the animals and the plumes are the last saved fields");
+        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food)).unwrap());
+        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes and the food are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
         // the corals' and the plumes' parameters, then the water's (kept), then the animals'
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();
@@ -6851,6 +6895,79 @@ mod tests {
     }
 
     #[test]
+    fn shy_animals_come_out_less_and_go_in_sooner() {
+        let out = |shy: f64| {
+            let (mut w, cache, i) = pool_world(3, false, 1.0e6);
+            w.animals.list.clear();
+            let pd = w.animals.defs[0].pool.as_mut().unwrap();
+            (pd.diffuse_per_day, pd.hide_per_day) = (0.0, 0.0);
+            w.animals.pools[i].hiding.mean[crate::behaviour::HIDING_OUT] = shy.ln();
+            w.pools_turn(&cache);
+            w.animals.list.len() as f64
+        };
+        let (some, few) = (out(1.0), out(0.25));
+        assert!((few - 0.25 * some).abs() < 0.05 * some, "{few} against {some}");
+        let hid = |k: f32| {
+            let (mut w, cache, i) = pool_world(3, false, 10.0);
+            let site = cache.pool_sites.iter().find(|s| s.slot == w.animals.pools[i].slot).unwrap();
+            let (fx, fy) = site.cells[0];
+            let mut one = crate::animal::tests::animal(0, fx as f32 + 0.5, fy as f32 + 0.5);
+            (one.on_surface, one.dials, one.layer, one.on_face) = (true, w.animals.pools[i].dials, site.layer, site.face);
+            one.hiding.0[crate::behaviour::HIDING_IN] = k;
+            w.animals.list = (0..20_000u64).map(|id| crate::animal::Animal { id, ..one.clone() }).collect();
+            w.animals.next_id = 20_000;
+            w.pools_turn(&cache);
+            20_000.0 - w.animals.list.len() as f64
+        };
+        // with differences between them the bolder come out, and the mean of all stays
+        let (mut w, cache, i) = pool_world(3, false, 1000.0);
+        w.animals.list.clear();
+        let pd = w.animals.defs[0].pool.as_mut().unwrap();
+        (pd.diffuse_per_day, pd.hide_per_day, pd.emerge_per_day) = (0.0, 0.0, 400.0);
+        w.animals.pools[i].hiding.var = [0.09; 2];
+        w.pools_turn(&cache);
+        let ln = |a: &crate::animal::Animal| f64::from(a.hiding.0[crate::behaviour::HIDING_OUT]).ln();
+        let (n, c) = (w.animals.list.len() as f64, w.animals.list.iter().map(|a| a.carbon()).sum::<f64>());
+        let bold = w.animals.list.iter().map(ln).sum::<f64>() / n;
+        let sp0: Vec<_> = w.animals.pools.iter().filter(|p| p.species == 0).collect();
+        let left = sp0.iter().map(|p| p.hiding.mean[crate::behaviour::HIDING_OUT] * p.carbon()).sum::<f64>();
+        assert!(n > 100.0 && (bold - 0.09).abs() < 4.0 * 0.3 / n.sqrt(), "{n} out, {bold}");
+        assert!((left + 0.09 * c).abs() < 1e-9 * c, "{left} against {c}");
+        let (slow, quick) = (hid(1.0), hid(4.0));
+        assert!(quick > 3.3 * slow && quick < 4.3 * slow, "{quick} against {slow}");
+    }
+
+    #[test]
+    fn coming_out_and_going_in_keeps_the_differences() {
+        // nobody is born, eats or dies here: all copepods together must stay as different as they were
+        let (mut w, cache, i) = pool_world(3, false, 1000.0);
+        w.animals.list.clear();
+        let pd = w.animals.defs[0].pool.as_mut().unwrap();
+        (pd.diffuse_per_day, pd.hide_per_day, pd.emerge_per_day) = (0.0, 0.0, 80.0);
+        for p in w.animals.pools.iter_mut() {
+            p.hiding = crate::behaviour::HidingSpread { mean: [0.0; 2], var: [0.5; 2] };
+        }
+        let all = |w: &World| {
+            let hidden = w.animals.pools.iter().filter(|p| p.species == 0).map(|p| (p.carbon(), p.hiding));
+            let out = w.animals.list.iter().filter(|a| a.species == 0).map(|a| (a.carbon(), crate::behaviour::HidingSpread::of(&a.hiding)));
+            hidden.chain(out).fold((crate::behaviour::HidingSpread::default(), 0.0), |(s, m), (c, h)| (s.mixed(m, &h, c), m + c)).0
+        };
+        let mut came = 0;
+        for _ in 0..60 {
+            w.pools_turn(&cache);
+            w.step += 1;
+            let def = w.animals.defs[0].clone();
+            came += w.animals.list.len();
+            for a in std::mem::take(&mut w.animals.list) {
+                crate::animal::pool::hide(&mut w.animals.pools[i], &a, &def);
+            }
+        }
+        let (mean, var) = (all(&w).mean[crate::behaviour::HIDING_OUT], all(&w).var[crate::behaviour::HIDING_OUT]);
+        assert!(came > 500, "{came} came out");
+        assert!(mean.abs() < 0.1 && (var - 0.5).abs() < 0.1, "mean {mean}, var {var}");
+    }
+
+    #[test]
     fn a_copepod_on_the_glass_grazes_its_tile() {
         let mut w = crate::testutil::small_world(7);
         w.animals.list.clear();
@@ -6913,6 +7030,30 @@ mod tests {
         let change = (w.animals.today.born - born) as f64 - (w.animals.today.died - died) as f64;
         assert!((w.animals.heads_of(sp) - heads - change).abs() < 2.0, "{} against {heads} and {change}", w.animals.heads_of(sp));
         assert!(w.drift_since(before) < 1e-12, "drift {}", w.drift_since(before));
+    }
+
+    #[test]
+    fn births_in_the_rock_count_for_each_species() {
+        // far less than one birth a step and species, which rounding each step would lose
+        let mut w = crate::testutil::small_world(3);
+        let cache = Box::new(w.build_cache());
+        w.sync_pools(&cache);
+        w.animals.list.clear();
+        for (sp, n) in [("tisbe", 20.0), ("elasmopus", 20.0)] {
+            let sp = w.animals.defs.iter().position(|d| d.name == sp).unwrap();
+            let body = w.animals.defs[sp].body.clone();
+            let p = w.animals.pools.iter_mut().find(|p| usize::from(p.species) == sp).unwrap();
+            let c = n * body.c_adult;
+            p.adult = crate::animal::pool::Heads { n, c, reserve: body.reserve_max * c, harm: 0.0 };
+            w.animals.defs[sp].body.brood_days = 1.0;
+        }
+        for _ in 0..200 {
+            w.pools_turn(&cache);
+            w.step += 1;
+        }
+        let born: Vec<_> = ["tisbe", "elasmopus"].iter().map(|n| w.animals.today_by_species[w.animals.defs.iter().position(|d| d.name == *n).unwrap()].born).collect();
+        assert!(born.iter().all(|&b| (1..60).contains(&b)), "{born:?}"); // well under a third a step
+        assert_eq!(w.animals.today.born, w.animals.today_by_species.iter().map(|d| d.born).sum::<u64>());
     }
 
     #[test]
@@ -12605,17 +12746,18 @@ mod tests {
         let base = crate::testutil::small_world(3);
         let ((rx, ry), _) = above_rock(&base);
         let start = crate::animal::rule::starting_dials(&base.animals.defs[0].dials);
-        // a copepod for whom everything is night lets go of the rock
+        // of copepods for whom everything is night, some let go of the rock at any time (`TISBE_P_TURN` a minute)
         let mut night = base.clone();
         let mut a = crate::animal::tests::animal(0, rx as f32 + 0.5, ry as f32 + 0.5);
         a.on_surface = true;
         a.dials = start;
         a.dials.0[DIAL_NIGHT_LIGHT] = 1.0e9;
-        night.animals = crate::animal::tests::animals(vec![a]);
+        night.animals = crate::animal::tests::animals((0..1000).map(|id| crate::animal::Animal { id, ..a.clone() }).collect());
         for _ in 0..3 {
             night.step();
         }
-        assert!(!night.animals.list[0].on_surface, "it left the surface at night");
+        let off = night.animals.list.iter().filter(|a| !a.on_surface).count();
+        assert!((5..80).contains(&off), "{off} of 1000 left the surface at night");
         // in still open water, one for whom everything is day swims down to settle and one for
         // whom it is night swims up
         use crate::animal::senses::{Spot, where_is};

@@ -3439,6 +3439,88 @@ Entered before the third 30-day check. A fault put right, no number of the speci
   as he smells her.
 - A crab that has nothing to hold on to takes hold of the rock behind it, or sinks.
 
+## 2026-12-28: food falls at a place (stage 4, part 1)
+
+Entered before any tank ran with it. No parameter of the file changed; these are constants of `food.rs`.
+
+- **A meal floats in a feeding ring, sinks and crumbles**: one morsel a milligram of dry food, 1 to 200
+  (design); afloat for an exponential time of mean 120 s, at most 600 s (assumption: food soaks first);
+  sinking at 1 cm/s (assumption, small soaked pellets); half crumbled in 600 s (design). One fifth of a meal
+  still dissolves at once.
+- **The ring** (author's call): 6 cm wide, over the calmest front surface water, 10 cm from both walls and a
+  fifth of the tank's length from the overflow. Without it the current carries loose food round a half
+  tank in about 20 s, and no place would be a feeding place.
+
+## 2026-12-28: a simple royal gramma (stage 4, part 2)
+
+Entered before any tank ran with it. The body's numbers and their sources are in
+`animals/gramma/species.toml`; hardly anything was measured on this species. Constants of the code:
+
+- **Memory** (`animal/food_memory.rs`): places about 10 cm long and three heights, 24 hours that overlap by
+  a spread of 0.6 h, a rate of 0.2 per ten minutes of looking (all from the toy test); food seen counts as
+  1 - exp(-c / 2.5e-4 mol C), half a day's need of a 5 cm fish (author's call).
+- **Reading the memory**: an expectation `v` is read as v / (v + 0.05), because a meal is in sight for some minutes
+  of an hour only (author's call). The written behaviour waits from 0.3 on, with a gut at most 0.6 full.
+- **Written behaviour** (author's calls): food in sight with a gut at most 0.9 full: forage; after a quarter of
+  a day unfed, every second choice is to explore; else hover.
+- **It grows only from more than half of its fullest reserve** (author's call), so that growing does not starve it.
+- **Dark** is the crab's `SEED_DAY_LIGHT`, read in the front layer before its place, not in its hole.
+- It holds its place against the current, and swims the shortest open way (author's calls).
+
+## 2026-12-28: the gramma remembers where food came from (stage 4, part 2)
+
+Entered after the first learning test passed with a weak sense of place, and before any run with the change (owner:
+"Sharpen its sense of place first").
+
+- **Cause, measured** on five half tanks: a meal lies at the ring for about two minutes, then drifts for more
+  than half an hour. Averaged over all that time the ring's place held 12 to 23 % of the food in sight, three or four
+  other places at the surface as much.
+- **Only new food is remembered** (author's calls): food is new after ten minutes without any in sight; its
+  first 30 s count as ten minutes of looking; then the memory rests until there has been none for ten minutes. No other
+  number is changed, and the first network is the same.
+
+## 2026-12-28: the gramma hunts and startles (stage 4, part 3)
+
+Entered before any simulation with them; the numbers and their sources stand in `animals/gramma/species.toml` and
+in the plan `superpowers/plans/2026-12-28-stage4-part3-whole-fish.md`.
+
+- **Prey**: copepods, amphipods and worms outside the rock, seen from 20 cm, struck at from 6 cm, one strike in five
+  seconds; chances 0.5, 0.5 and 0.9 (assumptions). One copepod in sight is worth going for, five count as much (author's calls).
+- **Startling**: by a change of the lamp's light by a fifth of its scale in a step, sharp new harm, or the keeper's hand
+  within its sight; it darts at five times its cruising speed and hides for 180 s (assumptions).
+- **A better hole**: one that has only a place on the rock's face takes a free crevice after exploring (author's call).
+- **Its first network is fitted again**, to the written behaviour with prey in it, under the same gate: it agrees in
+  97.6 % of 3,988 samples of another tank and in 97.6 % of the 3,160 hard ones (90 and 80 % needed).
+
+## 2026-12-29: how readily copepods and amphipods hide is inherited (stage 4, part 4)
+
+Written before any run that uses it.
+
+- `[pool] evolves = true` for `tisbe` and `elasmopus`: each line carries two multiples, of `emerge_per_day` and of
+  `hide_per_day`. Both start at 1, so the rates stay as they were. The bristle worm's stay fixed.
+- They mutate at each brood and at each coming out like the other dials, with `animal.mutation_sigma` = 0.05, and stay within 0.1 to
+  10 (author's call: a tenth to ten times the start). A hiding place holds the mean of its animals, by carbon.
+- Same day, after the small run (`docs/gates-stage4.md`): a hiding place holds the mean and the variance of its animals' logarithms. They
+  mutate at birth only, inside and outside; one that comes out is drawn from the place's animals. New tanks started without differences until the evening of that day (below).
+
+## 2026-12-29: copepods and amphipods outside feed as real ones do (two faults, one new number)
+
+Written before any multi-day run with it. The owner's rule, 2026-12-29: choose what follows the species' real behaviour most accurately.
+In the three grown-in tanks of the crab's third check 98 % of the copepods outside stood on the bare side panes, where nothing grows, and lost
+half their carbon a day while the hidden ones gained; under moonlight they never left. Most amphipods outside were stuck beside one coral.
+
+- An animal on a bare side pane goes on down it to the sand or rock at its foot (`senses::sense_rule`).
+- An escape jump is made at once, not against ten seconds of current (`motion::move_animal`).
+- `rule::TISBE_P_TURN` = 1/60 a minute: a copepod swims at night in bouts of about an hour and grazes between them, instead of drifting all
+  night. Copepods leaving a seagrass bed at night, *Tisbe furcata* among them, mostly stay in the water for less than two hours (Walters & Bell, full text
+  read 2026-12-29); the hour is the author's call.
+- Not changed: hidden animals still eat as well as those outside. Real amphipods eat clearly less in shelter near a fish (Beermann et al. 2018, Oecologia,
+  *Echinogammarus marinus*, read 2026-12-29), but the text gives no number, and nothing was found for *Tisbe*.
+- `[pool] first_spread` = 0.3 for `tisbe` and `elasmopus`, in place of `evolves`: the first animals of a new tank, those added later from outside, and
+  those of a tank carried over from format 28 differ by it (author's call: a guess, see the species files). The dials are now saved (format 29).
+- Correction, 2026-12-30, no number changed: animals that come out of a hiding place now take their part of the differences with them; before, coming out and going in
+  made the differences in `first_spread` grow without limit within about 50 days.
+
 ## 2026-12-29: measured values for the corals' pigments
 
 Not set against the gates. The owner asked for real values in place of the assumed ones. Sources are

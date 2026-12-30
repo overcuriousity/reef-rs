@@ -295,6 +295,11 @@ pub fn glass_slot(w: &World, fx: usize, fy: usize) -> Option<usize> {
     Some(w.glass_base() + crate::glass::tile_of(fx / FINE, fy / FINE, w.front.w))
 }
 
+/// How light it is at a fine cell of the front layer's open water, as an animal reads it.
+pub(crate) fn front_light(w: &World, fx: usize, fy: usize) -> f32 {
+    log_scaled(par_at(w, Layer3::Front, fx, fy), 100.0)
+}
+
 /// Photosynthetically active light at a fine cell of a layer, µmol photons per m² per s: the
 /// layer's light, or in the back layer the unshadowed light of the row.
 fn par_at(w: &World, layer: Layer3, fx: usize, fy: usize) -> f64 {
@@ -429,7 +434,7 @@ pub(crate) fn away_from_eater(w: &World, def: &AnimalDef, g: &Animal) -> Option<
     let (before, behind) = (layer_of(true), layer_of(false));
     // its own place in depth: on the face it is the rock layer's front
     // (a crab in its shelter is out of sight)
-    let out = |f: &&Forager| !f.crab.as_ref().is_some_and(|c| c.hidden);
+    let out = |f: &&Forager| !f.crab.as_ref().is_some_and(|c| c.hidden) && !f.fish.as_ref().is_some_and(|c| c.hidden);
     let all = w.animals.list.iter().chain(w.animals.foragers.iter().filter(out).map(|f| &f.a));
     let near = all
         .filter(|a| a.id != g.id && eaters.contains(&a.species))
@@ -527,7 +532,7 @@ pub(crate) fn away_from_coral(coral: [bool; 4], free: [bool; 4]) -> (f32, f32) {
 pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) -> [f32; S_IN] {
     let mut x = [0.0f32; S_IN];
     match def.rule {
-        None | Some(Rule::Trochus | Rule::Aiptasia | Rule::Crab) => {}
+        None | Some(Rule::Trochus | Rule::Aiptasia | Rule::Crab | Rule::Gramma) => {}
         Some(Rule::Tisbe | Rule::Capitella | Rule::Amphipod) => {
             let (fx, fy) = fine_cell(w, g.x, g.y);
             let (sx, sy) = (fx as i64, fy as i64);
@@ -566,7 +571,10 @@ pub(crate) fn sense_rule(w: &World, cache: &Cache, def: &AnimalDef, g: &Animal) 
                     where_is(w, g.layer, nx as usize, ny as usize)
                 }
             };
-            x[SIN_TOUCH_SOLID] = matches!(spot_of_animal(w, g), Spot::Surface { .. }) as u8 as f32;
+            // (a bare side pane, `usize::MAX`, has nothing to eat and no hiding place: an animal on it goes on down
+            // as from open water, to the sand or rock at its foot)
+            x[SIN_TOUCH_SOLID] =
+                matches!(spot_of_animal(w, g), Spot::Surface { slot } if slot != usize::MAX) as u8 as f32;
             let coral = [(0, 1), (-1, 0), (1, 0), (0, -1)].map(|(dx, dy)| spot_of(dx, dy) == Spot::Coral);
             let diag_coral = [(-1, -1), (1, -1), (-1, 1), (1, 1), (0, 0)]
                 .iter()
@@ -1182,6 +1190,24 @@ pub(crate) mod tests {
         let ((fx, fy), _) = above_rock(&w);
         let s = tisbe_senses(&w, &animal(1, fx as f32 + 0.5, fy as f32 + 0.5));
         assert_eq!((s[SIN_TOUCH_CORAL], s[SIN_CORAL_X], s[SIN_CORAL_Y]), (0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_copepod_on_a_bare_side_pane_goes_down_it() {
+        let w = crate::testutil::small_world_with_copepods(3);
+        let x = (w.grid.w * FINE) as f32 - 0.5;
+        let y = (0..w.grid.h * FINE)
+            .find(|&y| where_is(&w, Layer3::Rock, x as usize, y) == Spot::Surface { slot: usize::MAX })
+            .expect("a pane in open water");
+        let mut a = animal(1, x, y as f32 + 0.5);
+        a.on_surface = true;
+        let mut s = tisbe_senses(&w, &a);
+        assert_eq!(s[SIN_TOUCH_SOLID], 0.0);
+        s[SIN_LIGHT] = 1.0;
+        let def = &w.animals.defs[0];
+        let out = Rule::Tisbe.decide(&s, &a.dials, &def.body, &mut crate::animal::rule::RuleState::default());
+        crate::animal::crawl::move_swarm(&w, &mut a, &out, 60.0);
+        assert!(a.y > y as f32 + 5.0 && a.x == x, "{} from {y}", a.y);
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub struct Animals {
     pub foragers: Vec<Forager>,
     pub next_id: u64,
     pub water: SpawnWater,
-    pub pools: Vec<crate::animal::pool::Pool>,
+    pub pools: Vec<super::v28::Pool>,
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
 }
@@ -54,7 +54,7 @@ impl Animals {
             yesterday: self.yesterday,
         };
         let mut out = as17.upgrade(defs);
-        out.pools = self.pools;
+        out.pools = super::v28::all(self.pools);
         out
     }
 
@@ -69,7 +69,7 @@ impl Animals {
             foragers: as17.foragers,
             next_id: as17.next_id,
             water: as17.water,
-            pools,
+            pools: super::v28::all(pools),
             today: as17.today,
             yesterday: as17.yesterday,
         }
@@ -176,6 +176,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         (world, vec![NOTE.to_string()])

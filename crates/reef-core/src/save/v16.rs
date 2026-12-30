@@ -65,6 +65,7 @@ impl Animals {
                     blocked: f.blocked,
                     shell_mol: 0.0,
                     crab: None,
+                    fish: None,
                 }
             })
             .collect();
@@ -167,6 +168,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         (world, vec![NOTE.to_string()])

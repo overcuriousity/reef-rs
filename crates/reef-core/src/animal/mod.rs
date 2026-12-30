@@ -5,6 +5,9 @@
 pub mod body;
 pub mod brain;
 pub mod crab;
+pub mod food_memory;
+pub mod gramma;
+pub mod gramma_fit;
 pub mod crab_fit;
 pub mod crab_life;
 pub mod crab_net;
@@ -36,7 +39,7 @@ pub enum Stage {
 
 /// The three layers of depth. `config::Layer` covers the two with cells; the back layer has no
 /// grid: an animal there is in open water, its place kept in the rock layer's coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Layer3 {
     Front,
     Rock,
@@ -89,6 +92,8 @@ pub struct Animal {
     /// `Forager` in format 25, when copepods and amphipods came to climb the glass as the snails
     /// do (owner, 2026-12-11).
     pub on_glass: bool,
+    /// How readily it hides, inherited with mutation (stage 4, part 4). Format 29.
+    pub hiding: crate::behaviour::Hiding,
 }
 
 /// One forager: a single animal, its body and place those of the swarm's animals (`a`), run by
@@ -106,6 +111,10 @@ pub struct Forager {
     /// `Crab` has one, no other has. Format 28.
     #[serde(default)]
     pub crab: Option<Box<crab::CrabState>>,
+    /// A gramma's network, memory and what it is doing; every forager on the rule `Gramma` has one,
+    /// no other has. Format 29.
+    #[serde(default)]
+    pub fish: Option<Box<gramma::FishState>>,
 }
 
 /// An empty aragonite shell left on the substrate when a shelled animal dies.
@@ -259,6 +268,9 @@ pub struct AnimalSpeciesDay {
     /// anemones).
     pub by_crabs: u64,
     pub by_crabs_c: f64,
+    /// The same for what fish took.
+    pub by_fish: u64,
+    pub by_fish_c: f64,
     /// Reserve its foragers gave off as more than they hold, mol C.
     pub over_c: f64,
 }
@@ -269,6 +281,13 @@ impl AnimalSpeciesDay {
         self.caught += heads;
         self.by_crabs += heads;
         self.by_crabs_c += c;
+    }
+
+    /// Counts `heads` of `c` mol C all together that a fish took.
+    pub(crate) fn fish_took(&mut self, heads: u64, c: f64) {
+        self.caught += heads;
+        self.by_fish += heads;
+        self.by_fish_c += c;
     }
 }
 
@@ -317,18 +336,25 @@ impl Animal {
 }
 
 impl Forager {
-    /// Carbon of the forager, structure, reserve, and a crab's gut and eggs, mol C.
+    /// Carbon of the forager, structure, reserve, and a crab's gut and eggs, mol C. The food in a
+    /// fish's gut is not of the biomass ratios and is counted apart (`gut_elements`).
     pub fn carbon(&self) -> f64 {
         self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c + c.brood.as_ref().map_or(0.0, crab::Brood::carbon))
+    }
+
+    /// The elements of the food in a fish's gut.
+    pub fn gut_elements(&self) -> Elements {
+        self.fish.as_ref().map_or_else(Elements::default, |c| crate::food::food_elements(c.gut))
     }
 
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
     /// structural carbon with no reserve, starting dials and default rule state, at the rock
     /// layer's (0, 0), heading 0, its signature the species' scent, holding on, a crab with the
-    /// starting network. Callers set its place and body.
+    /// starting network, a fish without its state (`gramma::add`). Callers set its place and body.
     pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
+                hiding: Default::default(),
                 id,
                 species,
                 stage: def.stages.len().saturating_sub(1) as u8,
@@ -354,6 +380,7 @@ impl Forager {
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
+            fish: None,
         }
     }
 }
@@ -405,6 +432,21 @@ impl Animals {
         }
     }
 
+    /// Gives the copepods and amphipods of a tank that comes from an older format their first differences in how
+    /// readily they hide (`PoolDef::first_spread`), as a new tank's have.
+    pub fn first_differences(&mut self, seed: u64) {
+        let of = |defs: &[AnimalDef], sp: u16| {
+            defs.get(usize::from(sp)).and_then(|d| d.pool.as_ref()).map_or_else(Default::default, |p| p.first_hiding())
+        };
+        for p in &mut self.pools {
+            p.hiding = of(&self.defs, p.species);
+        }
+        let rng = crate::rng::Rng::new(seed ^ 0xF154_0011, 0, 0);
+        for a in &mut self.list {
+            a.hiding = of(&self.defs, a.species).one(&rng, a.id);
+        }
+    }
+
     /// The carbon of every species' animals, mol C, in the order of `defs` (at least as many
     /// entries as `defs`, more if an animal names a species beyond them).
     pub fn carbon_by_species(&self) -> Vec<f64> {
@@ -452,6 +494,7 @@ impl Animals {
         let shell: f64 = self.foragers.iter().map(|f| f.shell_mol).sum::<f64>()
             + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
         e.add(shell_elements(shell));
+        self.foragers.iter().for_each(|f| e.add(f.gut_elements()));
         e
     }
 
@@ -503,6 +546,12 @@ impl Animals {
                 Some(c) if is_crab => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
                 None if !is_crab => {}
                 _ => return Err(at("a crab without its network, or another animal with one")),
+            }
+            let is_fish = self.defs[f.a.species as usize].rule == Some(rule::Rule::Gramma);
+            match &f.fish {
+                Some(c) if is_fish => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
+                None if !is_fish => {}
+                _ => return Err(at("a fish without its state, or another animal with one")),
             }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
@@ -586,6 +635,7 @@ pub(crate) mod tests {
     pub(crate) fn animal(id: u64, x: f32, y: f32) -> Animal {
         let def = &species::built_in_animals()[0];
         Animal {
+            hiding: Default::default(),
             id,
             species: 0,
             stage: Stage::Adult as u8,
@@ -628,6 +678,7 @@ pub(crate) mod tests {
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
+            fish: None,
         }
     }
 
@@ -700,7 +751,7 @@ pub(crate) mod tests {
         assert!(many.elements().rel_diff(each.scaled(40.0)) < 1e-12);
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
-        assert_eq!(Animals::new().carbon_by_species(), [0.0; 6]);
+        assert_eq!(Animals::new().carbon_by_species(), [0.0; 7]);
     }
 
     #[test]

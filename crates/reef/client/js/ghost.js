@@ -219,6 +219,19 @@ export const CRAB_GHOST_RGB = [
   [186, 160, 128],
 ];
 
+// The same for a gramma's (gramma.js indices 1..8).
+export const GRAMMA_GHOST_RGB = [
+  null,
+  [146, 84, 190],
+  [96, 52, 140],
+  [240, 200, 60],
+  [204, 158, 40],
+  [24, 20, 28],
+  [236, 232, 224],
+  [126, 74, 170],
+  [232, 190, 70],
+];
+
 // Translucent ghost image of an animal sprite (`{ w, h, px, ax, ay }`) anchored at picture art
 // pixel (`px`, `py`): in `tints` (by default the trochus's) when `valid`, grey when `!valid`.
 export function animalGhostImage(sprite, px, py, valid = true, tints = ANIMAL_VALID_RGB) {

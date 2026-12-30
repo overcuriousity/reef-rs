@@ -1243,7 +1243,8 @@ does not. How stage 3 is built:
   Its speed gate (owner): the fresh tank's run-in with the full cast takes at most
   1.5 times stage 2's wall time on the same 2 cores.
 
-**Stage 4: the ocellaris clownfish.** Learning during life.
+**Stage 4: the royal gramma.** Learning during life. (Owner, 2026-12-27, in place of the ocellaris
+clownfish; design `2026-12-27-stage4-royal-gramma-design.md`.)
 
 **Later patches, the rest of the cast**
 
@@ -1256,7 +1257,7 @@ does not. How stage 3 is built:
   *Asterina* stars, *Ophiactis* brittle stars, *Stomatella* snails, chitons,
   vermetid snails, *Convolutriloba* flatworms, tunicates.
 - Fish: blue-green chromis, yellow tang, mandarin dragonet, yellow watchman
-  goby, royal gramma, sixline wrasse, lawnmower blenny, Banggai cardinalfish,
+  goby, sixline wrasse, lawnmower blenny, Banggai cardinalfish,
   flame hawkfish.
 
 **Roadmap after that:** conditions under which more species breed, other tank

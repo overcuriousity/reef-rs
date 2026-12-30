@@ -406,12 +406,15 @@ pub(crate) fn crab_reward(def: &AnimalDef, drives: &Learning, gained_c: f64, d_h
     (gained_c / upkeep) as f32 - drives.w_harm * d_harm.max(0.0) - drives.w_stress * stress * (dt_s / 86_400.0) as f32
 }
 
-/// How many times its resting breathing the forager `f` breathes: more for a crab out of its
-/// shelter.
+/// How many times its resting breathing the forager `f` breathes: more for a crab or a fish out of
+/// its shelter.
 pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
     match (&def.crab, &f.crab) {
         (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
-        _ => 1.0,
+        _ => match (&def.gramma, &f.fish) {
+            (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
+            _ => 1.0,
+        },
     }
 }
 

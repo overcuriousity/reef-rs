@@ -259,6 +259,7 @@ pub fn world_part(world: &World, fast_forward: bool) -> Value {
     json!({
         "feeding": {
             "suggested_g_day": crate::serve::maintenance::suggested_feed_g(world),
+            "times_s": crate::serve::maintenance::meal_times(world),
             "cap_g_day": crate::serve::maintenance::feed_cap_g(world),
             "groups": groups,
         },

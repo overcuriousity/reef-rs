@@ -20,8 +20,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
-use crate::animal::{Animal, AnimalDay, EmptyShell};
+use super::v28::{Animal, Pool, all};
+use crate::animal::{AnimalDay, EmptyShell};
 use crate::save::v27::SpawnWater;
 use crate::behaviour::DialDef;
 use crate::config::WorldConfig;
@@ -209,11 +209,11 @@ impl Animals {
     /// `World::from_bytes` fills them.
     pub(crate) fn upgrade(self) -> crate::animal::Animals {
         crate::animal::Animals {
-            list: self.list,
+            list: all(self.list),
             foragers: self.foragers.into_iter().map(Forager::upgrade).collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: self.shells,
             polyps: Vec::new(),
             today: self.today,
@@ -226,11 +226,11 @@ impl Animals {
     /// 27 knew one).
     pub(crate) fn from_current(a: crate::animal::Animals) -> Animals {
         Animals {
-            list: a.list,
+            list: all(a.list),
             foragers: Forager::all_from_current(a.foragers),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water),
-            pools: a.pools,
+            pools: all(a.pools),
             shells: a.shells,
             today: a.today,
             yesterday: a.yesterday,
@@ -321,6 +321,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         }
     }

@@ -186,6 +186,7 @@ pub struct Animal {
 impl Animal {
     pub(crate) fn upgrade(self) -> crate::animal::Animal {
         crate::animal::Animal {
+            hiding: Default::default(),
             id: self.id,
             species: self.species,
             stage: self.stage,
@@ -268,6 +269,7 @@ impl Animals {
                     blocked: f.blocked,
                     shell_mol: 0.0,
                     crab: None,
+                    fish: None,
                 }
             })
             .collect();
@@ -368,6 +370,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         };
         let turbines = world.equip.pumps.iter().filter(|p| p.kind == crate::flow::PumpKind::Turbine).count();

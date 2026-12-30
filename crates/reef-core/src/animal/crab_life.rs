@@ -23,6 +23,7 @@ pub fn growth_limit(def: &AnimalDef, f: &Forager) -> f64 {
             let stage = def.stages.get(f.a.stage as usize).map_or(f64::INFINITY, |s| s.c_share * def.body.c_adult);
             (c.size_c * cd.moult_growth).min(stage)
         }
+        _ if f.fish.is_some() => crate::animal::gramma::growth_limit(def, f),
         _ => f64::INFINITY,
     }
 }
@@ -66,10 +67,11 @@ fn drives_out(me: &Animal, holder: &Forager) -> bool {
     me.c > holder.a.c && (me.female || !soft_female)
 }
 
-/// The shelters held by crabs that the crab `me` would not drive out.
+/// The shelters held by crabs that the crab `me` would not drive out, and the holes of fish.
 pub(crate) fn held_against(w: &World, me: &Animal) -> Vec<u32> {
     let others = w.animals.foragers.iter().filter(|f| f.a.id != me.id);
-    others.filter(|f| !drives_out(me, f)).filter_map(shelter_of).collect()
+    let holes = w.animals.foragers.iter().filter_map(|f| f.fish.as_ref()?.home);
+    others.filter(|f| !drives_out(me, f)).filter_map(shelter_of).chain(holes).collect()
 }
 
 /// The shelter the crab `f` hides in.

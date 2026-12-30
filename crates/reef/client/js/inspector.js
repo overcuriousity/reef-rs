@@ -70,6 +70,12 @@ const CRAB_DOING = {
 };
 const CRAB_CHOICE = { shelter: "shelter", graze: "graze", hunt: "hunt", nip: "nip at a coral", explore: "explore", mate: "seek a mate" };
 
+// The same for a fish (animals.js FISH_DOING).
+const FISH_DOING = {
+  hide: "going to its hole", hover: "hovering near its hole", forage: "after food", wait: "waiting where it expects food",
+  explore: "exploring",
+};
+
 export class Inspector {
   // `helloNow()` gives the tank's hello or null (the coral forms' names and the light's bands).
   constructor(root, api, frameNow, isLive = () => true, helloNow = () => null) {
@@ -233,14 +239,14 @@ export class Inspector {
         ["reserve", pct(a.reserve_share)],
         ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],
         // a forager has a sex and spawns into the water; a swarm animal carries its eggs
-        ...(a.crab ? [["sex", a.sex], ...this.crabFacts(a)]
+        ...(a.fish ? this.fishFacts(a.fish) : a.crab ? [["sex", a.sex], ...this.crabFacts(a)]
           : a.sex ? [["sex", a.sex], ["resting after spawning", (a.resting ?? a.brooding) ? "yes" : "no"]]
           : [["carrying eggs", a.brooding ? "yes" : "no"]]),
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
-        ...(a.rule && !a.crab ? [["rule", String(a.rule)]] : []),
-        ...(typeof a.blocked_steps === "number" ? [["blocked steps", String(a.blocked_steps)]] : []),
+        ...(a.rule && !a.crab && !a.fish ? [["rule", String(a.rule)]] : []),
+        ...(typeof a.blocked_steps === "number" && !a.fish ? [["blocked steps", String(a.blocked_steps)]] : []),
         ...(a.crab ? [] : a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
         ...brain,
       ]),
@@ -262,6 +268,7 @@ export class Inspector {
       parts.push(this.el("h3", "What it tends to do now"),
         this.facts(a.crab.choices.map((c) => [CRAB_CHOICE[c.name] ?? c.name, `${share(c.now)} (at first ${share(c.at_first)})`])));
     }
+    if (a.fish) parts.push(this.el("h3", "Food expected, by hour and place"), ...this.memoryMap(a.fish.expects));
     parts.push(this.stamp());
     // a forager (it has a brain or sex) can be taken out singly; a swarm animal cannot
     if ((a.brain || a.sex) && this.keyNow() !== null) {
@@ -273,6 +280,36 @@ export class Inspector {
       parts.push(out);
     }
     this.part("body").replaceChildren(...parts);
+  }
+
+  // What a fish does and how it is, in plain words.
+  fishFacts(f) {
+    return [
+      ["doing", f.hidden ? (f.startled ? "hidden, startled" : "hidden in its hole") : f.startled ? "darting to its hole" : FISH_DOING[f.doing] ?? f.doing],
+      ["length", `${(f.length_mm / 10).toFixed(1)} cm`],
+      ["full", `${Math.round(100 * f.gut)} %`],
+    ];
+  }
+
+  // A fish's memory as a small map: a row for each stretch of the tank, the left end first, a
+  // column for each hour of the day; the brighter, the more food it expects there, against the most it
+  // expects anywhere.
+  memoryMap(expects) {
+    const most = Math.max(0, ...expects.flat());
+    if (!(most > 0.01)) return [this.facts([["so far", "nothing"]])];
+    const map = this.el("div");
+    map.className = "memory-map";
+    map.setAttribute("role", "img");
+    let best = [0, 0];
+    expects.forEach((row, k) => row.forEach((v, h) => {
+      if (v > expects[best[0]][best[1]]) best = [k, h];
+      const cell = this.el("span");
+      cell.title = `${h}:00, ${k + 1} of ${expects.length}: ${Math.round(100 * v)} %`;
+      cell.style.opacity = String(0.08 + (0.92 * v) / most);
+      map.append(cell);
+    }));
+    map.setAttribute("aria-label", "food expected");
+    return [map, this.facts([["most at", `${best[1]}:00`], ["place from the left", `${best[0] + 1} of ${expects.length}`]])];
   }
 
   // What a crab does and how it is, in plain words.

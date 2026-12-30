@@ -14,6 +14,9 @@ export const ANIMAL_BYTES = 12;
 // Bytes per crab in its tail, and what a crab may be doing, by the tail's number.
 export const CRAB_BYTES = 5;
 export const DOING = ["shelter", "graze", "hunt", "nip", "explore", "mate"];
+// The same for a fish.
+export const FISH_BYTES = 6;
+export const FISH_DOING = ["hide", "hover", "forage", "wait", "explore"];
 // The layers as the picture numbers them.
 export const ROCK = 0;
 export const FRONT = 1;
@@ -28,7 +31,8 @@ export const PICK_PX = 2;
 
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
 // rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
-// 1 to 4 in 16 steps), and `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`.
+// 1 to 4 in 16 steps), `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`, and `fish`,
+// one from a fish's id to `{ doing, hidden, startled, lengthMm }`.
 // Null when the length does not fit.
 export function parseAnimals(bytes) {
   if (bytes.length < 4) return null;
@@ -37,7 +41,10 @@ export function parseAnimals(bytes) {
   const end = 4 + n * ANIMAL_BYTES;
   if (bytes.length < end + 4) return null;
   const crabs = dv.getUint32(end, true);
-  if (bytes.length !== end + 4 + crabs * CRAB_BYTES) return null;
+  const fishAt = end + 4 + crabs * CRAB_BYTES;
+  if (bytes.length < fishAt + 4) return null;
+  const fish = dv.getUint32(fishAt, true);
+  if (bytes.length !== fishAt + 4 + fish * FISH_BYTES) return null;
   const out = {
     n,
     id: new Uint32Array(n),
@@ -49,7 +56,14 @@ export function parseAnimals(bytes) {
     flags: new Uint8Array(n),
     heading: new Float32Array(n),
     crab: new Map(),
+    fish: new Map(),
   };
+  for (let i = 0; i < fish; i++) {
+    const at = fishAt + 4 + i * FISH_BYTES;
+    const s = bytes[at + 4];
+    out.fish.set(dv.getUint32(at, true),
+      { doing: FISH_DOING[s & 7] ?? "hide", hidden: (s & 8) !== 0, startled: (s & 16) !== 0, lengthMm: bytes[at + 5] });
+  }
   for (let i = 0; i < crabs; i++) {
     const at = end + 4 + i * CRAB_BYTES;
     const s = bytes[at + 4];
@@ -79,8 +93,11 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
   return [p.px, p.py, p.depth];
 }
 
-// Whether animal `i` is a crab out of sight in its shelter.
-const concealed = (animals, i) => animals.crab?.get(animals.id[i])?.hidden === true;
+// Whether animal `i`, drawn at `p`, is a fish on its way into its hole: it is seen until it is there.
+const entering = (animals, i, p) => p.moving === true && animals.fish?.has(animals.id[i]) === true;
+
+// Whether animal `i` is a crab out of sight in its shelter or a fish in its hole.
+const concealed = (animals, i) => (animals.crab?.get(animals.id[i]) ?? animals.fish?.get(animals.id[i]))?.hidden === true;
 
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
 // first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
@@ -94,8 +111,8 @@ export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden =
   let bestKey = Infinity;
   const maxD2 = PICK_PX * PICK_PX;
   for (let i = 0; i < animals.n; i++) {
-    if (!showHidden && concealed(animals, i)) continue;
     const p = placeAt(i);
+    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const sp = spriteOf ? spriteOf(i) : null;
     const sprite = sp && sp.sprite ? sp.sprite : sp;
     let d2;
@@ -157,8 +174,8 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
     return { px, py, depth };
   });
   for (let i = 0; i < animals.n; i++) {
-    if (!showHidden && concealed(animals, i)) continue;
     const p = at(i);
+    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const d = p.depth;
     const nearer = animals.layer[i] === GLASS || d < FRONT_TO;
     if (nearer !== (pass === "front")) continue;

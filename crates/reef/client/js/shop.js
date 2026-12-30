@@ -6,11 +6,12 @@
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
-import { CRAB_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
+import { CRAB_GHOST_RGB, GRAMMA_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
 import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
 import { fitRows, sheetRows } from "./sheets.js";
 import { crabSprite } from "./crab.js";
+import { grammaSprite } from "./gramma.js";
 import { trochusSprite } from "./trochus.js";
 
 const MARK = { true: "met now", false: "not met now", null: "not known" };
@@ -41,6 +42,7 @@ export function cardsOf(answers) {
         fitLine: stockLine,
         represents: a.represents ?? 1,
         walksGlass: Boolean(a.walks_glass),
+        swims: Boolean(a.swims),
         stock: typeof a.stock === "number" ? a.stock : 0,
         soft: false,
         portrait: null,
@@ -152,6 +154,18 @@ export function placeUnder(scene, tankW, px, py, options = {}) {
   const [x, y] = unproject(tankW, px, py, DEPTH.front);
   if (face === "bed") return { layer: "front", x: fx(x), y: fy(Math.ceil(scene.bedY(x) / FINE_PX) * FINE_PX - 1) };
   return { layer: "front", x: fx(x), y: fy(y) };
+}
+
+// Where a fish dropped at the picture's art pixel (px, py) comes into the water of `layer`, and
+// whether there is water.
+export function waterUnder(scene, tankW, px, py, layer) {
+  const front = layer === "front";
+  const [x, y] = unproject(tankW, px, py, front ? DEPTH.front : DEPTH.rock).map((v) => Math.floor(v / FINE_PX));
+  const kinds = front ? scene.frontKinds ?? scene.kinds : scene.kinds;
+  const w = scene.cellsWide, h = scene.cellsHigh;
+  const inside = x >= 0 && y >= 0 && x < 2 * w && y < 2 * h;
+  const open = inside && (!kinds || kinds[(y >> 1) * w + (x >> 1)] === 0);
+  return { layer: front ? "front" : "rock", x: Math.min(2 * w - 1, Math.max(0, x)), y: Math.min(2 * h - 1, Math.max(0, y)), open };
 }
 
 // Whether an animal dropped at fine cell `(fx, fy)` of `layer` has a surface within 4 fine cells.
@@ -643,6 +657,7 @@ export class Shop {
     const art = tank && tank.artAt(x, y);
     if (!art) return null;
     const card = this.drag && this.drag.card;
+    if (card && card.swims) return { ...waterUnder(tank.scene, tank.scene.width, art.x, art.y, this.layer), art };
     const glass = this.layer === "front" && (!card || card.walksGlass !== false);
     const place = placeUnder(tank.scene, tank.scene.width, art.x, art.y, { snail: true, glass });
     return place ? { ...place, art } : null;
@@ -660,14 +675,15 @@ export class Shop {
         this.label.hidden = true;
         return;
       }
-      const valid = animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
+      const valid = d.card.swims ? place.open : animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
       const viewKind = place.layer === "glass" ? "foot" : "side";
       const crab = d.card.species === "crab";
-      const sprite = crab ? crabSprite({}) : trochusSprite(viewKind, 0);
-      const img = animalGhostImage(sprite, place.art.x, place.art.y, valid, crab ? CRAB_GHOST_RGB : undefined);
+      const sprite = d.card.swims ? grammaSprite({}) : crab ? crabSprite({}) : trochusSprite(viewKind, 0);
+      const tints = d.card.swims ? GRAMMA_GHOST_RGB : crab ? CRAB_GHOST_RGB : undefined;
+      const img = animalGhostImage(sprite, place.art.x, place.art.y, valid, tints);
       d.drawn = `${place.layer}:${Math.round(place.art.x)}:${Math.round(place.art.y)}:${valid}`;
       if (tank) tank.ghost(img, "__raw__");
-      this.label.textContent = valid ? LAYER_NAME[place.layer] : "no surface nearby";
+      this.label.textContent = valid ? LAYER_NAME[place.layer] : d.card.swims ? "no open water" : "no surface nearby";
       this.label.hidden = false;
       return;
     }
@@ -778,14 +794,14 @@ export class Shop {
     const tank = this.tankNow();
     const top = this.doc.elementFromPoint ? this.doc.elementFromPoint(x, y) : null;
     const over = place && !(top && top.closest && top.closest(".panel"));
-    const valid = over && animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
+    const valid = over && (card.swims ? place.open : animalSurfaceNearby(tank.scene, place.layer, place.x, place.y));
     this.finish();
     if (!over) {
       this.dropLabel();
       return;
     }
     if (!valid) {
-      this.keepLabel("no surface nearby");
+      this.keepLabel(card.swims ? "no open water" : "no surface nearby");
       return;
     }
     const key = this.keyNow();

@@ -14,10 +14,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::animal::pool::Pool;
 use crate::animal::rule::RuleState;
 use crate::animal::species::SCENT_LEN;
-use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnDay, polyp::Polyp};
+use super::v28::{Animal, Pool, all};
+use crate::animal::{AnimalDay, EmptyShell, SpawnDay, polyp::Polyp};
 use crate::behaviour::Dials;
 use crate::config::WorldConfig;
 use crate::coral::Corals;
@@ -47,14 +47,14 @@ pub struct Forager {
 
 impl Forager {
     pub(crate) fn upgrade(self) -> crate::animal::Forager {
-        crate::animal::Forager { a: self.a, state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None }
+        crate::animal::Forager { a: self.a.into(), state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None, fish: None }
     }
 
     /// Current foragers as these formats store them, the crabs left out.
     pub(crate) fn all_from_current(all: Vec<crate::animal::Forager>) -> Vec<Forager> {
         all.into_iter()
-            .filter(|f| f.crab.is_none())
-            .map(|f| Forager { a: f.a, state: f.state, blocked: f.blocked, shell_mol: f.shell_mol })
+            .filter(|f| f.crab.is_none() && f.fish.is_none())
+            .map(|f| Forager { a: f.a.into(), state: f.state, blocked: f.blocked, shell_mol: f.shell_mol })
             .collect()
     }
 }
@@ -145,11 +145,11 @@ impl Animals {
     /// fills them.
     fn upgrade(self) -> crate::animal::Animals {
         crate::animal::Animals {
-            list: self.list,
+            list: all(self.list),
             foragers: self.foragers.into_iter().map(Forager::upgrade).collect(),
             next_id: self.next_id,
             water: self.water.upgrade(),
-            pools: self.pools,
+            pools: all(self.pools),
             shells: self.shells,
             polyps: self.polyps,
             today: self.today,
@@ -160,11 +160,11 @@ impl Animals {
 
     fn from_current(a: crate::animal::Animals) -> Animals {
         Animals {
-            list: a.list,
+            list: all(a.list),
             foragers: Forager::all_from_current(a.foragers),
             next_id: a.next_id,
             water: SpawnWater::from_current(a.water),
-            pools: a.pools,
+            pools: all(a.pools),
             shells: a.shells,
             polyps: a.polyps,
             today: a.today,
@@ -249,6 +249,7 @@ impl World {
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,
+            food: Default::default(),
             cache: None,
         }
     }

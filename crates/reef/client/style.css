@@ -256,6 +256,18 @@ input[type="file"]::file-selector-button:hover {
   margin: 4px 0;
 }
 
+/* A fish's memory (inspector.js: memoryMap): 24 hours across. */
+.memory-map {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 1px;
+}
+
+.memory-map span {
+  height: 8px;
+  background: #f0c83c;
+}
+
 .panel dl {
   display: grid;
   grid-template-columns: auto auto;
