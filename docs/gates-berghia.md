@@ -15,3 +15,22 @@ Counted over days 4 to 10 together, in all three seeds:
 
 A slug with the memory that dies fails its seed. A twin that dies counts with the days it completed, and the other slug with the same days; if these are fewer than three
 from day 4 on, the seed is replaced by the next one (16, 17). Also recorded, without a condition: stings, size, reserve, hours outside, the memory.
+
+**Result, 2026-12-30: passed in all three tanks**, first run, nothing changed in between. Days 4 to 10:
+
+| seed | harm per carbon eaten, share of the twin's (at most 0.8) | carbon eaten, share of the twin's (at least 0.9) | eaten from small / middle / large, with memory | the twin |
+|---|---|---|---|---|
+| 13 | 0.25 | 1.00 | 91 / 9 / 0 % | 9 / 78 / 13 % |
+| 14 | 0.30 | 1.04 | 92 / 8 / 0 % | 0 / 100 / 0 % |
+| 15 | 0.25 | 1.01 | 91 / 9 / 0 % | 0 / 100 / 0 % |
+
+The slugs with the memory turned to small anemones on day 3 or 4. All six lived and grew alike, from 1.3e-4 to 2.5e-4 mol C. They were out in lamp light for less than six minutes a day on average.
+
+What it does not show:
+
+- That learning pays: no slug without memory died or grew less. It was stung harder, no more.
+- What happens when small anemones run out: here three new ones came every noon.
+- How much hangs on the place: without memory a slug ate at whatever was nearest to its shelter, in all three tanks mostly a middle one.
+- In a tank, slugs that leave the large anemones until they are hungry spare the ones that breed, so clearing it may take longer than the design's sum says.
+
+Data and the script that judges them: `berghia/learning-test/` in the project's files.
