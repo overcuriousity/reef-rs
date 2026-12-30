@@ -1,0 +1,86 @@
+//! The coral checks owed by stage 3 (`docs/gates-stage4.md`), on demand only; never part of the normal suite.
+
+use std::io::Write;
+use std::path::Path;
+
+use reef::serve::maintenance::evaluation_meal;
+use reef_core::config::{Layer, STEPS_PER_DAY};
+use reef_core::coral::brain::naive_net;
+use reef_core::coral::place::check_place;
+use reef_core::equipment::Feeder;
+use reef_core::fields::Field;
+use reef_core::world::World;
+use serde_json::{Value, json};
+
+fn number(name: &str, d: u64) -> u64 {
+    std::env::var(name).map_or(d, |v| v.parse().unwrap_or_else(|_| panic!("{name} is a number")))
+}
+
+/// The colonies set for the check, by id: what lives of each and what it is made of.
+fn frags(w: &World, set: &[(u32, String)]) -> Value {
+    let row = |(id, what): &(u32, String)| {
+        let Some(c) = w.corals.colonies.iter().find(|c| c.id == *id) else { return json!({ "id": id, "what": what, "alive": false }) };
+        let sum = |of: &dyn Fn(&reef_core::coral::CoralCell) -> f64| c.cells.iter().map(of).sum::<f64>();
+        let n = c.cells.len().max(1) as f64;
+        json!({
+            "id": id, "what": what, "alive": c.alive, "cells": c.cells.len(), "stalks": c.stalks.len(),
+            "host": sum(&|k| k.host_c), "sym": sum(&|k| k.sym_c), "reserve": c.reserve_c, "skeleton": c.skeleton_mol,
+            "stress": sum(&|k| f64::from(k.stress)) / n, "ext": sum(&|k| f64::from(k.ext)) / n, "pulse": sum(&|k| f64::from(k.pulse)) / n,
+        })
+    };
+    set.iter().map(row).collect()
+}
+
+/// The saved tank `TANK` with frags set as `FRAGS` says (`species:naive` or `species:stockN`, comma-separated, each at
+/// the check's place) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
+/// day into `OUT`, and the tank itself at the end beside it. The networks of `stockN` are this program's.
+#[test]
+#[ignore = "runs whole tank days"]
+fn frags_in_a_full_tank() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+    let (days, day_steps) = (number("DAYS", 10), number("DAY_STEPS", STEPS_PER_DAY));
+    let mut out = std::fs::File::create(var("OUT")).expect("a file to write");
+    let (mut w, _) = reef_core::save::load_any(Path::new(&var("TANK"))).expect("a tank");
+    let program = reef_core::coral::species::built_in();
+    let (mut set, mut taken) = (Vec::new(), Vec::new());
+    for what in var("FRAGS").split(',') {
+        let (name, brain) = what.split_once(':').expect("species:brain");
+        let sp = w.corals.species.iter().position(|s| s.name == name).expect("a species of the tank");
+        let net = match brain.strip_prefix("stock") {
+            Some(n) => program.iter().find(|s| s.name == name).expect("a species").stock[n.parse::<usize>().expect("a number")].clone(),
+            None => naive_net(),
+        };
+        let (at, flow) = check_place(&w, sp, &taken).expect("a place for the frag");
+        let id = w.add_shop_frag_with(sp, 0, net, Layer::Rock, at.0, at.1).expect("a frag");
+        println!("{what}: colony {id} at {at:?}, {flow:.3} m/s");
+        taken.push(at);
+        set.push((id, what.to_string()));
+    }
+    let (start, own) = (w.inventory(), Feeder { times_s: Vec::new(), grams: 0.0 });
+    for day in 0..=days {
+        let begun = std::time::Instant::now();
+        // the day's mean phosphate, as it swings with the light and the meals
+        let (mut po4, mut reads) = (0.0, 0u32);
+        if day > 0 {
+            evaluation_meal(&mut w, &own);
+            for step in 0..day_steps {
+                w.step();
+                if step % 60 == 0 {
+                    po4 += w.conc_pool()[Field::Po4 as usize];
+                    reads += 1;
+                }
+            }
+            w.drain_events();
+        }
+        let conc = w.conc_pool();
+        let of = |f: Field| conc[f as usize];
+        let line = json!({
+            "day": day, "grams": w.equip.feeder.grams * w.equip.feeder.times_s.len() as f64, "drift": w.drift_since(start),
+            "wall_s": begun.elapsed().as_secs_f64(), "frags": frags(&w, &set), "po4_mean": po4 / f64::from(reads.max(1)),
+            "water": { "tan": of(Field::Tan), "no3": of(Field::No3), "po4": of(Field::Po4), "doc": of(Field::DomLC) },
+        });
+        writeln!(out, "{line}").expect("written");
+    }
+    reef_core::save::save(&w, Path::new(&format!("{}.end.reef", var("OUT")))).expect("saved");
+    assert!(w.drift_since(start) < 1e-6, "the books close");
+}

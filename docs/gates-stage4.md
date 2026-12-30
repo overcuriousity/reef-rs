@@ -291,3 +291,17 @@ Data: the project's `gramma/copepods-60/`. Nine runs, books within 4e-13; no fis
 - **The expectation written before, a few per cent, was wrong** for this tank: it was taken from the 30-day check, whose corals, anemones and crabs hunt copepods with and without the fish.
 - **What it does not say.** Three seeds: all three agree by luck one time in eight. How fast they adapt hangs on the 30 % of first differences, a guess. Whether the shyer
   copepods survive a new fish better was not tested (owner's choice).
+
+## Does xenia build tissue now? (owed from stage 3)
+
+**Written 2026-12-30 while the runs were under way, before any of their numbers were read** (seen before: 60 steps of each tank, to try the program).
+
+- Tanks: the three saved half tanks of the whole-fish check, day 30, with the gramma (seeds 10, 11, 12; crabs, copepods, amphipods, bristle worms,
+  anemones, three snails, Pocillopora). Into each, three shop frags of xenia at the checks' places: stock network 0, stock network 1, untrained. Ten days, fed as
+  the page advises.
+- **Xenia builds tissue** if in every tank the two stock frags together gain at least 1 % of host carbon a day on the mean of days 5 to 10. That is the author's
+  call: five times the 0.2 % a day the roadmap named as the fault, and still a doubling in 70 days, slow for an aquarium. Two studies of *X. umbellata*
+  (Klinke et al. 2022, doi 10.1038/s41598-022-26325-5; PMC9537297) count new polyps, not carbon, so they give no number to hold this to.
+- Reported beside it: phosphate (0.005 umol/L when xenia did not grow), reserve, cells and stalks, the untrained frag.
+
+Run by `frags_in_a_full_tank` in `crates/reef/tests/coral_check.rs`. Data: the project's `corals/xenia/`.

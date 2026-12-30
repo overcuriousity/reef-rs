@@ -385,12 +385,14 @@ pub const COURSE_PARTS: usize = 144;
 
 /// The course of the food over a tank day (spec section 8, decided by the owner on
 /// 2026-12-07): for each ten minutes of the local day, the particles of the open water
-/// (carbon, nitrogen, phosphorus; mol per m³) and the drifting cells as a share of those the
-/// held water has. In the tank the food is a pulse at the feeder's hour, not a level.
+/// (carbon, nitrogen, phosphorus; mol per m³), the drifting cells as a share of those the
+/// held water has, and the animals the corals catch (`World::coral_prey_c_m3`; mol C per m³ at
+/// their polyps, with their own rhythm: copepods come out at night). In the tank the food is a pulse at the feeder's hour, not a level.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DayCourse {
     pub pom: Vec<[f64; 3]>,
     pub drift: Vec<f64>,
+    pub prey: Vec<f64>,
 }
 
 const POM: [Field; 3] = [Field::PomC, Field::PomN, Field::PomP];
@@ -405,12 +407,18 @@ impl DayCourse {
             water.conc[*f as usize] = v;
         }
         water.drift_c = held.drift_c * self.drift[part];
+        water.prey_c = self.prey[part];
         water
     }
 
     /// The mean over the day of the particles' carbon, mol per m³.
     pub fn mean_pom_c(&self) -> f64 {
         self.pom.iter().map(|p| p[0]).sum::<f64>() / self.pom.len() as f64
+    }
+
+    /// The mean over the day of the prey, mol C per m³.
+    pub fn mean_prey_c(&self) -> f64 {
+        self.prey.iter().sum::<f64>() / self.prey.len() as f64
     }
 }
 
@@ -420,16 +428,19 @@ impl DayCourse {
 /// drifting cells (the sum of their `pool_c`) as a share of the day's last such row, which is
 /// the nearest to the water the log's run ended with. A part of the day without a row takes
 /// the part before it (the last one's, for the first); a log without strains rows gives the
-/// held drifting cells at all hours.
+/// held drifting cells at all hours. The prey is the mean of the coral_prey rows of each hour,
+/// as single animals make each row uneven; a log without such rows gives none.
 pub fn day_course_of_log(dir: &Path, clock: &reef_core::light::TankClock) -> Result<DayCourse, String> {
     let (day, _) = last_full_day(dir)?;
     let at = |path: &Path, why: String| format!("{}: {why}", path.display());
     let mut pom = vec![([0.0f64; 3], 0u32); COURSE_PARTS];
     let mut drift = vec![(0.0f64, 0u32); COURSE_PARTS];
     let mut last_drift: Option<(u64, f64)> = None;
+    const PER_HOUR: usize = COURSE_PARTS / 24;
+    let mut prey = vec![(0.0f64, 0u32); 24];
     for path in &log_files(dir)? {
         let text = std::fs::read_to_string(path).map_err(|e| at(path, e.to_string()))?;
-        for (n, line) in text.lines().enumerate().filter(|(_, l)| l.contains("\"chem\"") || l.contains("\"strains\"")) {
+        for (n, line) in text.lines().enumerate().filter(|(_, l)| ["\"chem\"", "\"strains\"", "\"coral_prey\""].iter().any(|k| l.contains(k))) {
             let here = |why: String| at(path, format!("line {}: {why}", n + 1));
             let row: serde_json::Value = serde_json::from_str(line).map_err(|e| here(e.to_string()))?;
             let Some(step) = row["step"].as_u64().filter(|s| s / STEPS_PER_DAY == day) else { continue };
@@ -440,6 +451,10 @@ pub fn day_course_of_log(dir: &Path, clock: &reef_core::light::TankClock) -> Res
                     pom[part].0[k] += v.ok_or_else(|| here(format!("a chem row without a number for {}", f.name())))?;
                 }
                 pom[part].1 += 1;
+            } else if row["kind"] == "coral_prey" {
+                let v = row["c_m3"].as_f64().filter(|v| v.is_finite());
+                prey[part / PER_HOUR].0 += v.ok_or_else(|| here("a coral_prey row without its number".into()))?;
+                prey[part / PER_HOUR].1 += 1;
             } else if row["kind"] == "strains" {
                 let rows = row["strains"].as_array().ok_or_else(|| here("a strains row without strains".into()))?;
                 let total: f64 = rows.iter().filter_map(|s| s["pool_c"].as_f64()).sum();
@@ -473,7 +488,9 @@ pub fn day_course_of_log(dir: &Path, clock: &reef_core::light::TankClock) -> Res
             .map(|v| v.into_iter().map(|x| x[0]).collect())
             .unwrap_or_else(|| vec![1.0; COURSE_PARTS]),
     };
-    Ok(DayCourse { pom, drift })
+    let prey = filled(prey.iter().map(|(sum, n)| (*n > 0).then(|| [sum / *n as f64; 3])).collect())
+        .map_or_else(|| vec![0.0; COURSE_PARTS], |hours| (0..COURSE_PARTS).map(|part| hours[part / PER_HOUR][0]).collect());
+    Ok(DayCourse { pom, drift, prey })
 }
 
 /// The water the hatchery holds its frags in: the open water of `world`, with the
@@ -744,6 +761,7 @@ pub(crate) mod tests {
             serde_json::json!({ "step": step, "kind": "strains", "strains": [{ "pool_c": pool_c }, { "pool_c": pool_c }] })
                 .to_string()
         };
+        let prey = |step: u64, c: f64| serde_json::json!({ "step": step, "kind": "coral_prey", "c_m3": c }).to_string();
         // day 3, two rows a day: nothing in its first half, a pulse of 6 in its second
         write_day(&dir, 2, &[chem_row(2 * DAY, 9.0, 50.0), chem_row(2 * DAY + DAY / 2, 9.0, 70.0)]);
         write_day(
@@ -752,6 +770,9 @@ pub(crate) mod tests {
             &[
                 chem_row(3 * DAY, 1.0, 0.0),
                 strains(3 * DAY, 1.0),
+                prey(3 * DAY, 1.0),
+                prey(3 * DAY + 6, 3.0),
+                prey(3 * DAY + DAY / 2, 8.0),
                 chem_row(3 * DAY + DAY / 2, 1.0, 6.0),
                 strains(3 * DAY + DAY / 2, 0.5),
             ],
@@ -778,6 +799,7 @@ pub(crate) mod tests {
         assert_eq!(noon.conc[Field::PomC as usize], 0.0);
         assert_eq!(night.conc[Field::PomC as usize], 6.0);
         assert_eq!((noon.drift_c, night.drift_c), (2.0 * held.drift_c, held.drift_c));
+        assert_eq!((noon.prey_c, night.prey_c, course.mean_prey_c()), (2.0, 8.0, 5.0), "each hour's mean");
         for f in Field::ALL {
             if !POM.contains(&f) {
                 assert_eq!(noon.conc[f as usize], held.conc[f as usize], "{} stays as held", f.name());
@@ -786,7 +808,8 @@ pub(crate) mod tests {
         assert_eq!(noon.temp_c, held.temp_c);
         // a log without strains rows: the held drifting cells at all hours
         write_day(&dir, 3, &[chem_row(3 * DAY, 1.0, 0.0), chem_row(3 * DAY + DAY / 2, 1.0, 6.0)]);
-        assert!(day_course_of_log(&dir, &clock).unwrap().drift.iter().all(|d| *d == 1.0));
+        let bare = day_course_of_log(&dir, &clock).unwrap();
+        assert!(bare.drift.iter().all(|d| *d == 1.0) && bare.mean_prey_c() == 0.0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -809,7 +832,7 @@ pub(crate) mod tests {
             for part in &mut pom[hour * COURSE_PARTS / 24..(hour + 1) * COURSE_PARTS / 24] {
                 *part = [0.05, 0.0075, 0.0005];
             }
-            DayCourse { pom, drift: vec![0.0; COURSE_PARTS] }
+            DayCourse { pom, drift: vec![0.0; COURSE_PARTS], prey: vec![0.0; COURSE_PARTS] }
         };
         s.course = Some(fed_at((hour + 12) % 24));
         assert_eq!(eaten(&s), 0.0, "the food comes twelve hours later");

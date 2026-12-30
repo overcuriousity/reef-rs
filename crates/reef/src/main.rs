@@ -429,9 +429,10 @@ fn run(cli: Cli) -> Result<(), String> {
                         let found = reef::hatch::side_world::day_course_of_log(dir, &world.clock)?;
                         let peak = found.pom.iter().map(|p| p[0]).fold(0.0, f64::max);
                         println!(
-                            "the food follows the tank's day: particles {:.1} µmol C/L at their peak, {:.1} in the mean",
+                            "the food follows the tank's day: particles {:.1} µmol C/L at their peak, {:.1} in the mean; prey {:.1} µmol C/L in the mean",
                             peak * 1e3,
-                            found.mean_pom_c() * 1e3
+                            found.mean_pom_c() * 1e3,
+                            found.mean_prey_c() * 1e3
                         );
                         course = Some(found);
                     }
