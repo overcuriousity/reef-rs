@@ -371,3 +371,8 @@ Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. P
   - Each new stock gains more than the untrained network in every tank. This is also Montipora's outstanding check.
   - A new stock replaces the earlier one only if it gains more in at least two of three tanks.
   - Xenia with the new stock gains at least 1 % of host carbon a day on the mean of days 15 to 20, in every tank.
+
+**Changed 2026-12-31 before it was run:** nine frags in one tank would stand in currents from 0.013 to 0.089 m/s (seen while setting them), and by the finding
+above the current decides growth, so that check would compare places, not networks. Instead each tank is run three times from the same state, with one frag of
+each species at the same three places, once with the new stock's best, once with the earlier stock's best, once untrained; ten days, as in the hatchery. The
+first two conditions stay. Xenia's 1 % a day is then read on days 5 to 10.
