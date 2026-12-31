@@ -200,7 +200,7 @@ impl SpeciesDef {
             fixed >= burnt
         };
         // Tissue is built from what the day leaves over, and building it burns carbon too.
-        let tissue: f64 = piece(self).0.cells.iter().map(|c| c.host_c as f64).sum();
+        let tissue: f64 = piece(self).0.cells.iter().map(|c| c.host_c).sum();
         let growth = GROW_A_DAY * tissue * (1.0 + b.cost_tissue_kj / BURN_KJ);
         let grows = |flow: f64| {
             let (fixed, burnt, _) = day_balance(self, p.equipment.surface_par, flow, p);
