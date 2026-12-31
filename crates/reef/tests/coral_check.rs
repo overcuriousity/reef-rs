@@ -7,9 +7,12 @@ use reef::serve::maintenance::evaluation_meal;
 use reef_core::config::{Layer, STEPS_PER_DAY};
 use reef_core::coral::brain::naive_net;
 use reef_core::coral::place::{CHECK_APART, Level, NoonLight, check_place, fit, places_and_spots};
+use reef_core::coral::Corals;
+use reef_core::coral::frag::Frag;
 use reef_core::coral::species::read_stock;
 use reef_core::equipment::Feeder;
 use reef_core::fields::Field;
+use reef_core::light::LightField;
 use reef_core::world::World;
 use serde_json::{Value, json};
 
@@ -32,12 +35,38 @@ fn frags(w: &World, set: &[(u32, String)]) -> Value {
     set.iter().map(row).collect()
 }
 
+/// The mean noon light on the tissue of a frag of `sp` at a place, PAR: a cell under another of the frag gets the
+/// scattered light only, a cell with no water beside it none, as once the frag stands there.
+fn light_on_frag(w: &World, noon: &NoonLight, sp: usize, layer: Layer, (x, y): (usize, usize)) -> f64 {
+    let fine = w.fine(layer);
+    let behind = (layer == Layer::Front).then_some(&w.grid);
+    let Ok(shape) = Corals::shape_of(&fine, behind, &w.corals.species[sp], x, y, Frag::Shop) else { return 0.0 };
+    let (width, field) = (fine.occ.w, &noon.light[layer as usize].cell);
+    let par = |x: usize, y: usize| LightField::par(&field[y * width + x]);
+    let water = |x: usize, y: usize| fine.is_water(x, y) && !shape.cells.contains(&(x, y));
+    let on = |(x, y): &(usize, usize)| {
+        let (x, y) = (*x, *y);
+        if y == 0 || water(x, y - 1) {
+            par(x, y)
+        } else if (x > 0 && water(x - 1, y)) || (x + 1 < width && water(x + 1, y)) || (y + 1 < fine.occ.h && water(x, y + 1)) {
+            // the open water of its row, unshaded, times the scattered share
+            let open = (0..width).map(|x| par(x, y)).fold(0.0, f64::max);
+            par(x, y).min(open * w.params.light.scatter)
+        } else {
+            0.0
+        }
+    };
+    shape.cells.iter().map(on).sum::<f64>() / shape.cells.len().max(1) as f64
+}
+
 /// Where a keeper who follows the page sets the frag: of the places with light and current enough (light enough, if
 /// no place has both) the one in the fastest current, apart from the frags already set. With its current, m/s.
+/// With `LIT` set, only places where the light on the whole frag (`light_on_frag`) is enough, not just at its brightest cell.
 fn keepers_place(w: &World, sp: usize, taken: &[(usize, usize)]) -> Option<(Layer, (usize, usize), f64)> {
     let (needs, noon, speeds) = (w.corals.species[sp].needs(&w.params), NoonLight::of(w), w.speeds());
     let (count, spots) = places_and_spots(w, &noon, &speeds, &needs, sp);
     println!("{}: lives from {:?} m/s, grows from {:?}; {count:?}", w.corals.species[sp].name, needs.flow_min, needs.flow_grow);
+    let lit = std::env::var("LIT").is_ok();
     let far = |x: usize, y: usize| taken.iter().all(|(a, b)| a.abs_diff(x) + b.abs_diff(y) >= CHECK_APART);
     spots
         .iter()
@@ -46,6 +75,7 @@ fn keepers_place(w: &World, sp: usize, taken: &[(usize, usize)]) -> Option<(Laye
             let at = (s.x as usize, s.y as usize);
             (s.layer, at, fit(w, &noon, &speeds, &needs, sp, s.layer, at.0, at.1).flow_m_s)
         })
+        .filter(|(layer, at, _)| !lit || light_on_frag(w, &noon, sp, *layer, *at) >= needs.par_min.unwrap_or(f64::INFINITY))
         .max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
@@ -83,8 +113,9 @@ fn frags_in_a_full_tank() {
             check_place(&w, sp, &taken).map(|(at, flow)| (Layer::Rock, at, flow))
         }
         .expect("a place for the frag");
+        let light = light_on_frag(&w, &NoonLight::of(&w), sp, layer, at);
         let id = w.add_shop_frag_with(sp, 0, net, layer, at.0, at.1).expect("a frag");
-        println!("{what}: colony {id} at {at:?} of the {layer:?} layer, {flow:.3} m/s");
+        println!("{what}: colony {id} at {at:?} of the {layer:?} layer, {flow:.3} m/s, {light:.0} PAR on its tissue at noon");
         taken.push(at);
         set.push((id, what.to_string()));
     }
