@@ -376,3 +376,7 @@ Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. P
 above the current decides growth, so that check would compare places, not networks. Instead each tank is run three times from the same state, with one frag of
 each species at the same three places, once with the new stock's best, once with the earlier stock's best, once untrained; ten days, as in the hatchery. The
 first two conditions stay. Xenia's 1 % a day is then read on days 5 to 10.
+
+The places: not the check's own rule, which puts frags on the highest rock and there, in these tanks, in 0.04 to 0.09 m/s, below what Pocillopora (0.06) and
+Montipora (0.10) need to live, but where a keeper who follows the page would set them: of the places the page marks as good in light and current, the one in the
+fastest current (0.30 to 0.50 m/s; half or more of all places are good for every species). So xenia is also seen where the page says it grows.

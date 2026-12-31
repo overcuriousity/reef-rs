@@ -6,7 +6,7 @@ use std::path::Path;
 use reef::serve::maintenance::evaluation_meal;
 use reef_core::config::{Layer, STEPS_PER_DAY};
 use reef_core::coral::brain::naive_net;
-use reef_core::coral::place::check_place;
+use reef_core::coral::place::{CHECK_APART, Level, NoonLight, check_place, fit, places_and_spots};
 use reef_core::coral::species::read_stock;
 use reef_core::equipment::Feeder;
 use reef_core::fields::Field;
@@ -32,8 +32,25 @@ fn frags(w: &World, set: &[(u32, String)]) -> Value {
     set.iter().map(row).collect()
 }
 
+/// Where a keeper who follows the page sets the frag: of the places with light and current enough (light enough, if
+/// no place has both) the one in the fastest current, apart from the frags already set. With its current, m/s.
+fn keepers_place(w: &World, sp: usize, taken: &[(usize, usize)]) -> Option<(Layer, (usize, usize), f64)> {
+    let (needs, noon, speeds) = (w.corals.species[sp].needs(&w.params), NoonLight::of(w), w.speeds());
+    let (count, spots) = places_and_spots(w, &noon, &speeds, &needs, sp);
+    println!("{}: lives from {:?} m/s, grows from {:?}; {count:?}", w.corals.species[sp].name, needs.flow_min, needs.flow_grow);
+    let far = |x: usize, y: usize| taken.iter().all(|(a, b)| a.abs_diff(x) + b.abs_diff(y) >= CHECK_APART);
+    spots
+        .iter()
+        .filter(|s| s.light == Level::Ok && far(s.x as usize, s.y as usize))
+        .map(|s| {
+            let at = (s.x as usize, s.y as usize);
+            (s.layer, at, fit(w, &noon, &speeds, &needs, sp, s.layer, at.0, at.1).flow_m_s)
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+}
+
 /// The saved tank `TANK` with frags set as `FRAGS` says (`species:naive`, `species:stockN` or `species:oldN`,
-/// comma-separated, each at the check's place; `name:colonyID` follows a colony the tank already has) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
+/// comma-separated, each at the check's place, or with `KEEPER` set at the page's best (`keepers_place`); `name:colonyID` follows a colony the tank already has) for `DAYS` (10), fed as the page advises. One JSON line before the start and after each
 /// day into `OUT`, and the tank itself at the end beside it. The networks of `stockN` are this program's,
 /// those of `oldN` the earlier stock's in `OLD/<species>.bin`.
 #[test]
@@ -60,9 +77,14 @@ fn frags_in_a_full_tank() {
         } else {
             naive_net()
         };
-        let (at, flow) = check_place(&w, sp, &taken).expect("a place for the frag");
-        let id = w.add_shop_frag_with(sp, 0, net, Layer::Rock, at.0, at.1).expect("a frag");
-        println!("{what}: colony {id} at {at:?}, {flow:.3} m/s");
+        let (layer, at, flow) = if std::env::var("KEEPER").is_ok() {
+            keepers_place(&w, sp, &taken)
+        } else {
+            check_place(&w, sp, &taken).map(|(at, flow)| (Layer::Rock, at, flow))
+        }
+        .expect("a place for the frag");
+        let id = w.add_shop_frag_with(sp, 0, net, layer, at.0, at.1).expect("a frag");
+        println!("{what}: colony {id} at {at:?} of the {layer:?} layer, {flow:.3} m/s");
         taken.push(at);
         set.push((id, what.to_string()));
     }
