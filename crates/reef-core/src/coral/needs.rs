@@ -3,7 +3,7 @@
 //! Nothing here is a parameter; a species sheet shows these numbers.
 
 use crate::config::Layer;
-use crate::coral::body::{PatchEnv, Share, budget};
+use crate::coral::body::{BURN_KJ, PatchEnv, Share, budget};
 use crate::coral::brain::{COUT_EXTEND, NAIVE, naive_net};
 use crate::coral::species::SpeciesDef;
 use crate::coral::{Colony, CoralCell, Stalk, soft};
@@ -21,6 +21,9 @@ pub struct Needs {
     pub par_stress: Option<f64>,
     /// The slowest current at which the patch still breaks even under the default lamp, m/s.
     pub flow_min: Option<f64>,
+    /// The slowest current at which the patch grows its tissue by `GROW_A_DAY` under the default
+    /// lamp, m/s. `None`: no current is enough.
+    pub flow_grow: Option<f64>,
     pub temp_max_c: f64,
     /// Aragonite saturation below which a stony coral lays down nothing; `None` for a soft coral.
     pub omega_min: Option<f64>,
@@ -34,6 +37,10 @@ const FLOW_M_S: f64 = 0.18;
 /// The brightest light and the fastest current the searches try.
 const PAR_MOST: f64 = 5000.0;
 const FLOW_MOST: f64 = 1.0;
+/// The growth `flow_grow` asks for, of the piece's own tissue a day: it doubles in five weeks.
+/// This is in full light and with the polyps always out, so frags in a tank grow slower: at
+/// 0.15 to 0.18 m/s xenia gained 0.9 to 1.6 % a day, at 0.04 m/s nothing (docs/gates-stage4.md).
+const GROW_A_DAY: f64 = 0.02;
 /// The day is walked in steps of ten minutes.
 const STEP_S: f64 = 600.0;
 const STEPS: u32 = 144;
@@ -192,6 +199,13 @@ impl SpeciesDef {
             let (fixed, burnt, _) = day_balance(self, par, flow, p);
             fixed >= burnt
         };
+        // Tissue is built from what the day leaves over, and building it burns carbon too.
+        let tissue: f64 = piece(self).0.cells.iter().map(|c| c.host_c as f64).sum();
+        let growth = GROW_A_DAY * tissue * (1.0 + b.cost_tissue_kj / BURN_KJ);
+        let grows = |flow: f64| {
+            let (fixed, burnt, _) = day_balance(self, p.equipment.surface_par, flow, p);
+            fixed - burnt >= growth
+        };
         let mut feeds_on = Vec::new();
         if b.clearance > 0.0 {
             feeds_on.push("particles");
@@ -209,6 +223,7 @@ impl SpeciesDef {
                 b.ros_k * day_balance(self, par, FLOW_M_S, p).2 >= b.repair * b.bleach_at
             }),
             flow_min: least(0.0, FLOW_MOST, |flow| pays(p.equipment.surface_par, flow)),
+            flow_grow: least(0.0, FLOW_MOST, grows),
             temp_max_c: b.temp_max,
             omega_min: self.stony.as_ref().map(|_| 1.0),
             feeds_on,
@@ -228,10 +243,19 @@ mod tests {
             let (lo, hi) = (n.par_min.unwrap(), n.par_stress.unwrap_or(f64::INFINITY));
             assert!(lo > 0.0 && lo < 300.0 && lo < hi, "{}: {lo} {hi}", sp.name);
             assert!(n.flow_min.unwrap() < 0.37, "the reference tank's current is enough");
+            assert!(n.flow_grow.unwrap() > n.flow_min.unwrap(), "{}: growing takes more than living", sp.name);
             assert_eq!(n.temp_max_c, sp.body.temp_max);
             assert_eq!(n.omega_min.is_some(), sp.stony.is_some());
             assert!(n.feeds_on.contains(&"particles") && n.feeds_on.contains(&"drifting microbes"));
         }
+    }
+
+    #[test]
+    fn xenia_lives_in_a_current_too_slow_to_grow_in() {
+        // in full tanks its frags gained nothing at 0.04 m/s and grew at 0.15 (gates-stage4.md)
+        let n = built_in()[1].needs(&Params::default_params());
+        assert!(n.flow_min.unwrap() < 0.04, "{n:?}");
+        assert!((0.08..0.15).contains(&n.flow_grow.unwrap()), "{n:?}");
     }
 
     #[test]
@@ -271,7 +295,7 @@ mod tests {
         let mut sp = built_in().remove(0);
         sp.body.maint_host *= 1000.0;
         let n = sp.needs(&Params::default_params());
-        assert_eq!((n.par_min, n.flow_min), (None, None));
+        assert_eq!((n.par_min, n.flow_min, n.flow_grow), (None, None, None));
     }
 
     #[test]

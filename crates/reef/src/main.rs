@@ -721,9 +721,10 @@ fn needs_text(n: &reef_core::coral::needs::Needs) -> String {
         (Some(lo), None) => format!("light from {lo:.0} µmol photons"),
         (Some(lo), Some(hi)) => format!("light from {lo:.0} µmol photons (stress above {hi:.0})"),
     };
-    let current = match n.flow_min {
-        None => "no current is enough".to_string(),
-        Some(v) => format!("current from {v:.2} m/s"),
+    let current = match (n.flow_min, n.flow_grow) {
+        (None, _) => "no current is enough".to_string(),
+        (Some(live), None) => format!("current from {live:.2} m/s"),
+        (Some(live), Some(grow)) => format!("current from {live:.2} m/s (grows from {grow:.2})"),
     };
     let saturation = n.omega_min.map_or(String::new(), |v| format!(", saturation above {v:.1}"));
     format!("needs: {light}, {current}, up to {:.0} °C{saturation}; feeds on {}", n.temp_max_c, n.feeds_on.join(", "))

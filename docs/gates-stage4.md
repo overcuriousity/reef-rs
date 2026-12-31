@@ -347,7 +347,8 @@ Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. P
 - In slow water the oxygen the algae make cannot leave the crown fast enough, and that caps what they fix (about 3.6 % of host carbon a day at 0.044 m/s, 5.9 % at
   0.173), against 3 to 3.5 % burnt. More light then changes nothing. Pulsing is what keeps such a frag from starving, as in real xeniids (Kremien et al. 2013).
 - The checks' places take the highest rock, and in these half tanks that lies in weak current for most of them. The page asks 0.02 m/s for xenia: enough to
-  live, not to grow. By these runs it takes about 0.06 to 0.1 m/s.
+  live, not to grow. By these runs it takes about 0.06 to 0.1 m/s. The page now names a second current, from which a coral grows 2 % a day in full light
+  (`Needs::flow_grow`; xenia 0.12 m/s), and says "slow growth" where a place stays below it. Frags in a tank reach about half of that.
 - Neither phosphate nor the network is the cause: mucus takes 0.1 to 0.2 % a day, and the half-bred new network of generation 27 gains no more than the earlier one.
   (A first reading here blamed mucus; it had counted the tank's anemones in.)
 - So the microbes' rules stay, and no value of xenia is changed: nothing measured says which one would be wrong.

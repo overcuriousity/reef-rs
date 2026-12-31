@@ -71,9 +71,9 @@ test("what_the_panels_say_of_the_tank_is_short", () => {
     eventText({ CoralAttacked: { attacker: 21, victim: 2, step: 10 } }, new Map([[21, 4]])),
     modeText({ mode: "Live" }), modeText({ mode: { FastForward: { done: 8640, total: 86400 } } }),
   ];
-  const needs = { par_min: 104, par_stress: 314, flow_min: 0.12, temp_max_c: 30, omega_min: 2.5, feeds_on: ["particles"] };
+  const needs = { par_min: 104, par_stress: 314, flow_min: 0.12, flow_grow: 0.13, temp_max_c: 30, omega_min: 2.5, feeds_on: ["particles"] };
   const checks = ["light", "current", "temperature", "saturation", "food"].map((need) => ({ need, met: true, value: 1.5, places: 10 }));
   for (const r of sheetRows({ needs, checks, places: { standable: 6354 } })) said.push(r.value, r.note);
-  for (const [label, value] of fitRows({ can_place: true, par_noon: 240, light: "ok", flow_m_s: 0.2, flow: "ok" })) said.push(label, value);
+  for (const [label, value] of fitRows({ can_place: true, par_noon: 240, light: "ok", flow_m_s: 0.2, flow_grow: 0.3, flow: "ok" })) said.push(label, value);
   for (const text of said) assert.ok(words(String(text)) <= MOST_WORDS, `"${text}"`);
 });

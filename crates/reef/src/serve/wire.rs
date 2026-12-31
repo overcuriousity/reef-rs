@@ -449,13 +449,14 @@
 //! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
 //!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
 //!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
-//!   "source"}]},"needs":{"par_min","par_stress","flow_min","temp_max_c","omega_min",
-//!   "feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
+//!   "source"}]},"needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
+//!   "omega_min","feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
 //!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
 //!   statement's `source` is the publication it rests on, with the date it was read. `needs`
 //!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
 //!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
-//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s,
+//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s
+//!   it breaks even in, `flow_grow` the slowest it grows 2 % a day in (both in full light),
 //!   `temp_max_c` in °C, `omega_min` the aragonite saturation below which it lays down nothing;
 //!   each `null` where none exists (no light is enough, no light is too much, a soft coral).
 //!   `checks` holds, in this order, `light`, `current`, `temperature`, `saturation` (stony
@@ -487,7 +488,7 @@
 //!   shapes picture gives them),"can_place","reason" (why it cannot stand there, or null),
 //!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
 //!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
-//!   `par_stress` inclusive),"flow_m_s","flow_min","flow" ("too little" or "ok"; ok at or above
+//!   `par_stress` inclusive),"flow_m_s","flow_min","flow_grow","flow" ("too little" or "ok"; ok at or above
 //!   `flow_min`)}`. The verdict (`can_place` to `flow`) is the snapped place's, or (X, Y)'s
 //!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
 //!   species or outside the tank, 400 for a missing or malformed number or layer.

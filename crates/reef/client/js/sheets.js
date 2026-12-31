@@ -52,7 +52,8 @@ export function sheetRows(answer) {
         row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; brightest ${light(c.value)} µmol` : "");
         break;
       case "current":
-        row.value = needs.flow_min == null ? "none is enough" : `≥ ${speed(needs.flow_min)} m/s`;
+        row.value = needs.flow_min == null ? "none is enough" : `≥ ${speed(needs.flow_min)} m/s` +
+          (needs.flow_grow == null ? "" : `; grows from ${speed(needs.flow_grow)}`);
         row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; fastest ${speed(c.value)} m/s` : "");
         break;
       case "temperature":
@@ -98,10 +99,12 @@ export function sheetRows(answer) {
 // The fit of a frag at a place as rows of label and value.
 export function fitRows(fit) {
   if (!fit.can_place) return [["Fits", fit.reason ? `no (${fit.reason})` : "no"]];
+  // a current it lives in can still be too slow to grow in
+  const slow = fit.flow === "ok" && typeof fit.flow_grow === "number" && fit.flow_m_s < fit.flow_grow;
   return [
     ["Fits", "yes"],
     ["Noon light", typeof fit.par_noon === "number" ? `${light(fit.par_noon)} µmol (${fit.light})` : `none (${fit.light})`],
-    ["Current", typeof fit.flow_m_s === "number" ? `${speed(fit.flow_m_s)} m/s (${fit.flow})` : `none (${fit.flow})`],
+    ["Current", typeof fit.flow_m_s === "number" ? `${speed(fit.flow_m_s)} m/s (${fit.flow}${slow ? ", slow growth" : ""})` : `none (${fit.flow})`],
   ];
 }
 
