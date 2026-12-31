@@ -386,3 +386,28 @@ its tissue in ten days). The page calls their light good because the brightest s
 against the rock's face and stands in its own shade, and the mean on its tissue is 47 to 96. No place in the three tanks gives a xenia frag 230 PAR in the mean and
 more than 0.06 m/s. So its networks are compared once more at the check's own places on top of the rock (about 250 PAR, 0.06 to 0.09 m/s), alone in the tank,
 again ten days, the same start and place for each network. The conditions stay.
+
+### Result (2026-12-31)
+
+Hatch, best score of generation 1 and 50, mol C: xenia 0.0269, 0.0287; Pocillopora 0.0690, 0.0766; Montipora 0.0475, 0.0528.
+
+Carbon gained in ten days in the tank, 1e-3 mol (Pocillopora and Montipora where the page advises, xenia on top of the rock):
+
+| species, network | seed 10 | seed 11 | seed 12 |
+|---|---|---|---|
+| Pocillopora, new | 32.4 | 33.4 | 34.0 |
+| Pocillopora, earlier | 32.2 | 33.1 | 33.6 |
+| Pocillopora, untrained | 11.9 | 11.6 | 13.2 |
+| Montipora, new | 6.01 | 6.28 | 5.29 |
+| Montipora, earlier | 5.99 | 6.25 | 5.21 |
+| Montipora, untrained | 2.12 | 2.47 | -2.92 |
+| xenia, new | 1.27 | 4.30 | 4.92 |
+| xenia, earlier | 1.26 | 4.13 | 4.92 |
+| xenia, untrained | -1.27 | 0.60 | 1.74 |
+
+- **New against untrained: met** for all three species in every tank, Montipora's outstanding check included. At the first places, where xenia starved, its three networks
+  did not differ in seed 10 and hardly in seed 12.
+- **New against earlier: met** (Pocillopora and Montipora 3 of 3, xenia 2 of 3, in seed 12 behind by 0.1 %), so the new stocks go in. The gain is small, 0 to 4 %: the earlier
+  networks already did nearly as well with copepods and crabs about.
+- **Xenia 1 % a day: not met** in any tank: 0.00, 0.86 and 0.89 % on days 5 to 10 (earlier stock 0.00, 0.71, 0.90). The cause is the place, as above.
+- The books close within 4e-13. Data: `corals/compare` in the project's files.
