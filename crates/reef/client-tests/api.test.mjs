@@ -98,6 +98,7 @@ test("a_command_carries_the_key_as_bearer", async () => {
   const refused = harness(() => ({ ok: false, status: 401, text: async () => '{"error":"wrong key"}' }));
   await assert.rejects(refused.api.post("api/command", { Feed: { grams: 1 } }, "x"),
     (e) => e instanceof ApiError && e.status === 401 && e.text === "wrong key");
+  assert.equal(new ApiError(422, "refused: no room").message, "no room (status 422)");
   // questions are not sent a key
   await h.api.get("api/copies");
   assert.equal(h.calls[1].init.headers, undefined);
@@ -154,10 +155,10 @@ test("a_failed_change_says_whether_anything_was_changed", async () => {
   const { failureText } = await import("../client/js/api.js");
   // the server refused: nothing was touched
   assert.equal(failureText({ status: 409, text: "the aquarium is being replaced" }),
-    "the aquarium is being replaced; nothing was changed");
-  assert.equal(failureText({ status: 400, text: "this is not a tank file" }), "this is not a tank file; nothing was changed");
+    "the aquarium is being replaced; nothing changed");
+  assert.equal(failureText({ status: 400, text: "this is not a tank file" }), "this is not a tank file; nothing changed");
   // no answer, or the server failed half way: the old aquarium may already be archived
-  assert.equal(failureText({ status: 0, text: "no answer" }), "no answer; it may have been done in part: see the state and the list");
-  assert.equal(failureText({ status: 500, text: "cannot save" }), "cannot save; it may have been done in part: see the state and the list");
-  assert.equal(failureText(new Error("boom")), "boom; it may have been done in part: see the state and the list");
+  assert.equal(failureText({ status: 0, text: "no answer" }), "no answer; may be partly done");
+  assert.equal(failureText({ status: 500, text: "cannot save" }), "cannot save; may be partly done");
+  assert.equal(failureText(new Error("boom")), "boom; may be partly done");
 });

@@ -208,7 +208,7 @@ fn sold_animal_index(world: &World, name: &str) -> Option<usize> {
 
 pub(crate) fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
     let f = def.forager.as_ref().filter(|f| f.sold)?;
-    // (grammas are territorial: one a tank)
+    // (grammas are territorial: one a tank is advised, more can be bought)
     let most = if def.gramma.is_some() { 1 } else { u32::MAX };
     Some(((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32).min(most))
 }
@@ -2221,7 +2221,8 @@ mod tests {
         w.pool[Field::Alk as usize] *= 0.2;
         let known = Known::of(&w);
         let poc = sheet(&w, &known, "pocillopora_damicornis");
-        assert!(poc["sheet"]["summary"].as_str().unwrap().contains("cauliflower coral"));
+        assert!(poc["sheet"]["summary"].as_str().unwrap().contains("Cauliflower coral"));
+        assert!(poc["sheet"]["care"][0]["source"].is_null(), "a source is for the sheet's file only");
         assert!(!poc["sheet"]["care"].as_array().unwrap().is_empty());
         assert_eq!(poc["stress_light_conditions"], STRESS_LIGHT_CONDITIONS);
         assert_eq!(poc["forms"][0]["name"], "pink");
@@ -2690,6 +2691,17 @@ mod tests {
         assert_eq!(tro["kind"], "animal");
         assert!(tro["represents"].as_u64().unwrap() >= 1);
         assert!(arr.iter().all(|s| s["name"] != "tisbe"), "unsold tisbe not listed");
+    }
+
+    #[test]
+    fn every_animal_in_the_shop_has_a_picture() {
+        let w = crate::test_world::small(3, 0);
+        let list = answer(&w, &Question::SpeciesList, false).unwrap();
+        for s in list.as_array().unwrap().iter().filter(|s| s["kind"] == "animal") {
+            // the name the page asks for (client/js/shop.js cardsOf)
+            let file = format!("{}/client/shop/{}_portrait.png", env!("CARGO_MANIFEST_DIR"), s["name"].as_str().unwrap());
+            assert!(std::path::Path::new(&file).is_file(), "{file}");
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::animal::body::{o2_stress, tan_stress};
 use crate::animal::brain::{S_OUT, SOUT_HOLD};
-use crate::animal::crab::{ESCAPE_STEPS, EXPLORE_FINE, SEED_DAY_LIGHT, SHELTER_WITHIN, Walker, appetite, nearest_shelter, shelter, side_of, standing};
+use crate::animal::crab::{ESCAPE_STEPS, EXPLORE_FINE, SEED_DAY_LIGHT, SHELTER_WITHIN, Walker, appetite, nearest_shelter, shelter_for, side_of, standing};
 use crate::animal::crab_life::held_against;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
 use crate::animal::gramma::{hour, light_before};
@@ -523,19 +523,28 @@ fn moves(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, c: &mut Slu
     }
 }
 
-/// The way to its shelter over the surfaces, and hiding in it: the one it knows, else the nearest that no
-/// crab or fish holds; several slugs can share one. Where there is none it crawls on.
+/// It feels a hole in the rock from so near, fine cells (author's call: 2 cm; it is nearly blind).
+const FEELS_FINE: usize = 7;
+
+/// How wide and how high a slug of `c` mol structural carbon is with its appendages, mm (author's call: a share of its
+/// length, by the drawn body).
+pub(crate) fn girth(def: &AnimalDef, c: f64) -> (f64, f64) {
+    (0.3 * length_mm(def, c), 0.3 * length_mm(def, c))
+}
+
+/// The way to its hole in the rock over the surfaces, and hiding in it: the one it knows (back along its own slime), else the nearest it feels and fits into that no
+/// crab or fish holds; several slugs can share one. Where it feels none it crawls on.
 fn to_shelter(cache: &Cache, c: &mut SlugState, walker: &Walker) -> [f32; S_OUT] {
     let (w, a) = (walker.w, walker.a);
     let held = held_against(w, a);
     let known = c.home.filter(|slot| !held.contains(slot)).and_then(|slot| {
-        let site = shelter(cache, slot)?;
+        let site = shelter_for(cache, slot, girth(walker.def, a.c))?;
         let there = |p: Place| p.side == side_of(site) && site.cells.contains(&(p.x, p.y));
         // (one far off is given up for one near)
         route::way(w, Place::of(w, a)?, SHELTER_WITHIN, there)
     });
     let way = known.or_else(|| {
-        let (slot, way) = nearest_shelter(w, cache, a, SHELTER_WITHIN, &held).unzip();
+        let (slot, way) = nearest_shelter(w, cache, a, FEELS_FINE, &held).unzip();
         c.home = slot;
         way
     });
@@ -754,13 +763,8 @@ pub fn brown(since_meal_s: f64) -> f64 {
 }
 
 /// `Command::AddAnimal` of a slug: set down at the fine cell (x, y) of `layer`, where it has something to stand on.
-/// Refused while ammonia or nitrite is above what its species bears without stress; a tank without anemones is the
-/// keeper's affair (design).
-pub(crate) fn buy(w: &mut World, sp: usize, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
-    let def = &w.animals.defs[sp];
-    if let Some(what) = crate::animal::gramma::unfit_water(w, def) {
-        return Err(format!("there is too much {what} in the water for a {}", def.name));
-    }
+/// Foul water and a tank without anemones are the keeper's affair.
+pub(crate) fn buy(w: &mut World, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
     add(w, layer, false, x as u16, y as u16).ok_or_else(|| "it is no slug".into())
 }
 
@@ -822,7 +826,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_shop_sells_slugs_into_clean_water_with_or_without_anemones() {
+    fn the_shop_sells_slugs_with_or_without_anemones() {
         use crate::equipment::{BrainChoice, Command};
         let mut w = crate::testutil::small_world(3);
         w.animals.foragers.clear();
@@ -831,10 +835,6 @@ pub(crate) mod tests {
             let species = "berghia".into();
             w.apply(Command::AddAnimal { species, brain: BrainChoice::Naive, layer: Layer3::Rock, glass: false, x, y })
         };
-        let no2 = w.pool[Field::No2 as usize];
-        w.pool[Field::No2 as usize] = 1.0e3;
-        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("nitrite"));
-        w.pool[Field::No2 as usize] = no2;
         let before = w.inventory();
         buy(&mut w).unwrap();
         buy(&mut w).unwrap();

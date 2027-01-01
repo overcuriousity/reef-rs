@@ -91,9 +91,9 @@ test("a_soft_coral_has_no_saturation_row", () => {
   assert.ok(sheetRows(stony()).some((r) => r.label === "saturation"));
 });
 
-test("the_light_row_states_its_conditions", () => {
+test("the_light_row_gives_its_numbers", () => {
   const light = sheetRows(stony())[0];
-  assert.equal(light.value, "≥ 104 µmol; stress > 314 (a fully extended patch in even light at 0.18 m/s)");
+  assert.equal(light.value, "≥ 104 µmol; stress > 314");
   assert.match(light.note, /^places 6137\/6354/);
   // the brightest place's light, as the server's value says
   assert.match(light.note, /310 µmol/);
@@ -101,9 +101,6 @@ test("the_light_row_states_its_conditions", () => {
   const a = stony();
   a.needs.par_stress = null;
   assert.match(sheetRows(a)[0].value, /no stress/);
-  // without the conditions of the stress light, no empty brackets
-  delete a.stress_light_conditions;
-  assert.doesNotMatch(sheetRows(a)[0].value, /\(|undefined/);
 });
 
 test("the_fit_gives_the_servers_reason", () => {

@@ -3604,3 +3604,15 @@ Written before any run that uses it. It replaces the section above: the owner wa
 - **Changed the same day after an outcome was seen:** the discharge counted as harm to the crab's body, and harm is also its chance to die (`animal::body`), so one sting of 0.1 killed
   a crab one time in five. In the first three to four days of the third run a crab died in two of three tanks, none without slugs. No source says such slugs kill crabs. Now a sting
   hurts (the crab lets go and learns as before) but does no lasting harm: `crab_pain` in place of `crab_harm`, the same number.
+
+## 2027-01-01: the keeper can always overstock
+
+No value changed. `animal.max_foragers` (200) no longer stops the keeper from buying; it still stops
+young from settling and live rock from bringing crabs. A second gramma, and a gramma in water with
+ammonia or nitrite, are sold too. The stocking numbers of the species files are advice only.
+
+## 2027-01-01: Berghia in the rock's holes
+
+Written before any run that uses it. The slug rests and lays only in the rock's holes (`rock_holes`), as the crab: in one it fits into, as wide and high as 0.3 of its length (author's call, by the
+drawn body). It is nearly blind and feels a hole from 2 cm (author's call; before, it knew every crevice within 12 cm), remembers the one it used, and crawls about while it has none. Its larvae
+still settle in any crevice. As for the other animals, foul water no longer stops the keeper from buying one.

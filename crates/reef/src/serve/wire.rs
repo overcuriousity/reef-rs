@@ -302,6 +302,8 @@
 //!   layer's 20 % in two (`[0.1, 0.1, 0.1, 0.1667, 0.1667, 0.1667, 0.1, 0.1]`).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `glass_tile`: the edge of a tile of the film on the front glass, in cells (4).
+//! - `holes`: the holes in the rock's face, each `[x, y, wide, high]`: the cell it is centred on and its size,
+//!   mm. A hidden crab, slug or fish is in the one at its cell.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
@@ -462,11 +464,11 @@
 //!   ("StonyBranching", "StonyPlating" or "SoftStalked"),"forms":[names]}]`.
 //! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
 //!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
-//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
-//!   "source"}]},"needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
+//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text"}]},
+//!   "needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
 //!   "omega_min","feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
-//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
-//!   statement's `source` is the publication it rests on, with the date it was read. `needs`
+//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is short text for a
+//!   keeper; where its statements come from stays in the sheet's file. `needs`
 //!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
 //!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
 //!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s
@@ -643,8 +645,8 @@
 //!   for client compatibility but is ignored: the animal receives its species' starting rule dials.
 //!   Refused (422) for an unknown species (`there is no
 //!   animal species`), one not sold (`NAME is not sold in the shop`), `glass` outside the
-//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`), a tank holding
-//!   `animal.max_foragers` foragers (200);
+//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`); never for how many
+//!   animals the tank holds;
 //!   `{"RemoveAnimal":{"id":n}}` takes forager n out: all it is made of leaves the tank.
 //!   Refused (422) for a swarm animal (`animal N is one of a swarm ...`) and an unknown id
 //!   (`there is no animal N`).

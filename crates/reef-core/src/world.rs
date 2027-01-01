@@ -234,6 +234,8 @@ pub(crate) struct Cache {
     /// The pool sites in slot order, and the neighbouring sites hidden animals crawl between,
     /// as slot pairs (`World::pool_sites`).
     pub(crate) pool_sites: Vec<PoolSite>,
+    /// The holes in the rock, in slot order (`World::rock_holes`).
+    pub(crate) rock_holes: Vec<crate::rock_holes::RockHole>,
     pub(crate) pool_pairs: Vec<(u32, u32)>,
     /// The pairs only burrowing species crawl along besides `pool_pairs`: neighbouring rock and
     /// sand slots, each rock slot with its inside, the face with its inside, and the insides of
@@ -1192,6 +1194,11 @@ impl World {
         (sites.into_values().collect(), pairs.into_iter().collect(), burrow_pairs)
     }
 
+    /// The holes in the tank's rock (`rock_holes`), in slot order.
+    pub fn rock_holes(&self) -> Vec<crate::rock_holes::RockHole> {
+        crate::rock_holes::rock_holes(&self.grid, &self.front, self.cfg.seed)
+    }
+
     /// Gives every pool site of `cache` a pool of every species that hides in pools (empty, with
     /// the species' starting dials), and drops pools with fewer than `pool::EMPTY_HEADS` heads
     /// whose site has no cell any more, their carbon left given off to the open water as
@@ -1596,7 +1603,7 @@ impl World {
     }
 
     /// The pair of crabs live rock always brings (owner, 2026-12-20): of the first crab species, one
-    /// grown female and one grown male, each hidden in its own shelter (`crab::is_rock`) drawn by
+    /// grown female and one grown male, each hidden in its own hole in the rock (`crab::open_holes`) drawn by
     /// the seed (`SALT_ROCK_CRABS`), with half its greatest reserve, at the start of its adult
     /// stage and at a drawn time of its moult cycle. Their bodies are taken from the pores' dead
     /// material at the biomass ratios, from each slot in proportion to what it can give, at most
@@ -1610,9 +1617,9 @@ impl World {
         let def = self.animals.defs[sp].clone();
         let Some(cd) = &def.crab else { return false };
         let held: Vec<u32> = self.animals.foragers.iter().filter_map(crab_life::shelter_of).collect();
-        let (all, _, _) = self.pool_sites();
-        let mut sites: Vec<_> =
-            all.into_iter().filter(|s| crab::is_rock(self, s.slot) && !s.cells.is_empty() && !held.contains(&s.slot)).collect();
+        let girth = crab::girth(&def, Forager::of(&def, sp as u16, 0).a.c);
+        let free = |h: &crate::rock_holes::RockHole| h.fits(girth) && !held.contains(&h.slot);
+        let mut sites: Vec<_> = crab::open_holes(self).into_iter().filter(|(h, _)| free(h)).map(|(_, s)| s).collect();
         if sites.len() < 2 || self.animals.foragers.len() + 2 > self.params.animal.max_foragers {
             return false;
         }
@@ -2230,7 +2237,7 @@ impl World {
             Command::RemoveAnimal { id } => {
                 let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
                     let why = if self.animals.list.iter().any(|a| a.id == id) {
-                        format!("animal {id} is one of a swarm and is not taken out singly")
+                        "animals of a swarm cannot be taken out".to_string()
                     } else {
                         format!("there is no animal {id}")
                     };
@@ -2255,7 +2262,8 @@ impl World {
     /// (x, y), ties to the first row by row, where it can stand: a surface of `layer` (rock or
     /// front), or with `glass` (front only) the inside of the front glass (`glass_slot`). It has
     /// the adult's carbon and half its greatest reserve, a signature drawn by the seed, the
-    /// step and its id, and is booked as imported. Its id, or why it was refused.
+    /// step and its id, and is booked as imported. Its id, or why it was refused: never for how many
+    /// animals the tank holds (the keeper decides, and the tank shows what comes of it).
     fn buy_forager(
         &mut self,
         species: &str,
@@ -2280,14 +2288,10 @@ impl World {
             return Err(format!("a {species} cannot stand on the glass"));
         }
         if glass && layer != Layer3::Front {
-            return Err("only an animal in the front layer can be set on the glass".into());
-        }
-        let max = self.params.animal.max_foragers;
-        if self.animals.foragers.len() >= max {
-            return Err(format!("the tank holds {max} foragers, the most it takes"));
+            return Err("the glass belongs to the front layer".into());
         }
         if def.gramma.is_some() {
-            return crate::animal::gramma::buy(self, sp, layer, x, y);
+            return crate::animal::gramma::buy(self, layer, x, y);
         }
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {
@@ -2310,10 +2314,10 @@ impl World {
         }
         let Some((_, fx, fy)) = best else {
             let what = if glass { "glass" } else { "surface" };
-            return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
+            return Err(format!("no {what} here to stand on"));
         };
         if def.berghia.is_some() {
-            return crate::animal::berghia::buy(self, sp, layer, fx, fy);
+            return crate::animal::berghia::buy(self, layer, fx, fy);
         }
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
@@ -2400,6 +2404,7 @@ impl World {
         let (pool_sites, pool_pairs, burrow_pairs) = self.pool_sites();
         let mut cache = Cache {
             pool_sites,
+            rock_holes: self.rock_holes(),
             pool_pairs,
             burrow_pairs,
             full_pool_m3: self.full_pool_m3(),
@@ -3602,7 +3607,7 @@ impl World {
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
     /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
     /// by draw and the mother's signature with `animal.scent_individual` noise. A crab settles at
-    /// one of the rock's shelters (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
+    /// one of the rock's holes (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
     /// hard skin of its size without a shell yet. Returns false, and changes nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};
@@ -3883,6 +3888,7 @@ impl World {
             }
         }
         crate::animal::crab_life::crabs_contest(&mut kept, &held);
+        crate::animal::gramma::one_fish_a_hole(&mut kept);
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
@@ -8959,7 +8965,7 @@ mod tests {
         let (x2, y2) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
         w.params.coral.max_patches = patches;
         let marks = w.corals.occ.clone();
-        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("as many coral patches as it may"));
+        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("tank full of corals"));
         assert_eq!(w.corals.occ, marks, "a refused frag leaves no mark");
     }
 
@@ -10158,7 +10164,7 @@ mod tests {
                 && can(&w, 0, Layer::Front, x, y)
         });
         let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)));
-        assert!(why.contains("needs rock to hold on to, or rock behind it"), "{why}");
+        assert!(why.contains("needs rock below or behind it"), "{why}");
         w.apply(add_coral(0, &w, Layer::Front, bed.0, bed.1)).unwrap();
         // in front of rock, with open water under it: a xenia is accepted
         let wall = place(&|x, y| {
@@ -10252,7 +10258,7 @@ mod tests {
         let r = crate::testutil::pocillopora_radius(&w).ceil() as usize;
         let x = 11 - 2 * r;
         let err = corals.can_place([&grid, &front], 0, Layer::Rock, x, r, p).unwrap_err();
-        assert!(err.contains("surface row"), "{err}");
+        assert!(err.contains("too close to the surface"), "{err}");
         let lower = (0..10).any(|x| corals.can_place([&grid, &front], 0, Layer::Rock, x, r + 1, p).is_ok());
         assert!(lower, "one row lower it stands");
         // on the slice's sand alone: no; on the front bed above the same sand: yes
@@ -13422,13 +13428,20 @@ mod keeper_animals {
             let e = w.apply(add(species, layer, glass, x, y)).unwrap_err();
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
-        // the tank full of foragers
-        w.params.animal.max_foragers = 2;
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        let e = w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap_err();
-        assert!(e.to_string().contains("2 foragers"), "{e}");
-        assert_eq!(w.animals.foragers.len(), 2);
+    }
+
+    #[test]
+    fn the_keeper_can_buy_beyond_max_foragers() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        w.params.animal.max_foragers = 1;
+        for _ in 0..3 {
+            w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        }
+        assert_eq!(w.animals.foragers.len(), 3);
+        w.step();
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.animals.foragers.len(), 3);
     }
 
     #[test]

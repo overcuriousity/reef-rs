@@ -58,6 +58,7 @@ test("a_card_per_species_and_colour_form_and_sold_animals", () => {
   assert.equal(cards[0].title, "Pocillopora damicornis, pink");
   assert.equal(cards[0].portrait, "pocillopora_pink_portrait.png");
   assert.equal(cards[2].portrait, "xenia_cream_portrait.png");
+  assert.equal(cards[3].portrait, "trochus_portrait.png");
   assert.equal(cards[0].checks.length, 3);
   assert.equal(cards[0].summary, "Fast-growing branching coral.");
   assert.equal(cards[0].fitLine, "Places: 212");
@@ -290,8 +291,7 @@ function shopOn({ key = "k".repeat(24), frame = (fn) => fn(), cards = [CARD], sc
     ["p", { "data-shop": "note" }],
     ["div", { "data-shop": "layer" },
       ["button", { "data-layer": "front", "aria-pressed": "false" }, "Front"],
-      ["button", { "data-layer": "rock", "aria-pressed": "true" }, "Middle"],
-      ["span", { "data-shop": "layer-cue", class: "layer-cue" }, "Middle (rock)"]],
+      ["button", { "data-layer": "rock", "aria-pressed": "true" }, "Middle"]],
     ["div", { "data-shop": "cards" }]]);
   doc.body.append(root);
   const api = {
@@ -746,21 +746,24 @@ test("accordion_cards_are_retracted_by_default_and_single_open", () => {
   assert.equal(t.root.querySelector(".card-body"), null);
 });
 
-test("readonly_banner_and_layer_cue_follow_key_and_layer", () => {
+test("readonly_banner_follows_the_key", () => {
   const t = shopOn({ key: null });
   const ro = t.root.querySelector('[data-shop="readonly"]');
   const toggle = t.root.querySelector('[data-shop="layer"]');
-  const cue = t.root.querySelector('[data-shop="layer-cue"]');
   assert.equal(ro.hidden, false);
   assert.equal(toggle.hidden, true);
 
   t.setKey("k".repeat(24));
   assert.equal(ro.hidden, true);
   assert.equal(toggle.hidden, false);
-  assert.equal(cue.textContent, "Middle (rock)");
+});
 
-  t.button("front").dispatch({ type: "click" });
-  assert.equal(cue.textContent, "Front (foreground / glass)");
+test("a_card_gives_the_care_without_its_source", () => {
+  const t = shopOn();
+  t.root.querySelector(".card-head").dispatch({ type: "click" });
+  const text = t.root.querySelector(".card-body").textContent;
+  assert.match(text, /Strong light/);
+  assert.doesNotMatch(text, /Veron/);
 });
 
 test("check_place_toggle_queries_fit_only_when_active", async () => {

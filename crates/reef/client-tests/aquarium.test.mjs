@@ -14,9 +14,9 @@ test("copies_and_archive_are_one_list_newest_first", () => {
   });
   assert.deepEqual(rows.map((r) => r.kind), ["copy", "copy", "archive", "archive"]);
   assert.deepEqual(rows.map((r) => r.body), [{ copy: 5 }, { copy: 3 }, { archive: "b" }, { archive: "a" }]);
-  assert.equal(rows[0].label, "Daily copy, tank day 5");
+  assert.equal(rows[0].label, "Day 5");
   assert.equal(rows[2].label, "2027-01-15 09:00 UTC: abandoned run-in; day 9; 97 L (run-in unfinished)");
-  assert.equal(rows[3].label, "2027-01-15 08:00 UTC: replaced by a new aquarium; day 124; 455 L");
+  assert.equal(rows[3].label, "2027-01-15 08:00 UTC: before a new aquarium; day 124; 455 L");
   assert.deepEqual(rows.map((r) => r.day), [5, 3, 9, 124]);
 });
 

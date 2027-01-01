@@ -67,3 +67,6 @@ conditions. The runs without slugs are not touched by the change and go on.
 
 **Third run, broken off on day 3 to 4.** No slug was lost, but the stings killed crabs: one of four in two of the three tanks, none in the tanks without slugs. No condition covers that; it was a fault
 (a sting's pain was booked as injury; `docs/params-changelog.md`). Fourth run with slugs under the same conditions.
+
+**Fourth run, stopped on day 3 to 4** with all slugs and all crabs alive in every tank: crabs and slugs now hide in the rock's holes, which changes where they meet. Fifth run: all six tanks, with
+and without slugs, from the same saved tanks (whose crabs and fish look for a hole first) and under the same conditions.

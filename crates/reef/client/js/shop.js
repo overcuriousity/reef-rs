@@ -10,12 +10,13 @@ import { berghiaSprite } from "./berghia.js";
 import { BERGHIA_GHOST_RGB, CRAB_GHOST_RGB, GRAMMA_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
 import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
+import { latinName } from "./readouts.js";
 import { fitRows, sheetRows } from "./sheets.js";
 import { crabSprite } from "./crab.js";
 import { grammaSprite } from "./gramma.js";
 import { trochusSprite } from "./trochus.js";
 
-const MARK = { true: "met now", false: "not met now", null: "not known" };
+const MARK = { true: "met", false: "not met", null: "unknown" };
 
 // Builds catalog cards from `api/species/{name}` answers (both corals and sold animals).
 export function cardsOf(answers) {
@@ -33,7 +34,7 @@ export function cardsOf(answers) {
         animal: true,
         kind: "animal",
         form: "",
-        title: a.latin,
+        title: latinName(a.latin),
         latin: a.latin,
         origin: sheet.origin || a.origin || "",
         originImage: null,
@@ -46,7 +47,7 @@ export function cardsOf(answers) {
         swims: Boolean(a.swims),
         stock: typeof a.stock === "number" ? a.stock : 0,
         soft: false,
-        portrait: null,
+        portrait: `${a.name}_portrait.png`,
         searchText: [a.name, a.latin, "animal", a.origin || "", sheet.summary || "",
           ...((a.needs && a.needs.feeds_on) || [])].join(" ").toLowerCase(),
       }];
@@ -63,7 +64,7 @@ export function cardsOf(answers) {
       animal: false,
       kind: "coral",
       form: f.name,
-      title: `${a.latin}, ${f.name}`,
+      title: `${latinName(a.latin)}, ${f.name}`,
       latin: a.latin,
       origin: sheet.origin || a.origin || "",
       originImage: art ? `${art}_origin.png` : null,
@@ -98,7 +99,7 @@ export function animalCardsOf(hello) {
     animal: true,
     kind: "animal",
     form: "",
-    title: a.latin,
+    title: latinName(a.latin),
     latin: a.latin,
     origin: "",
     originImage: null,
@@ -107,7 +108,7 @@ export function animalCardsOf(hello) {
     checks: [],
     fitLine: `Suggested: ${a.suggested == null ? "?" : a.suggested}`,
     stock: typeof a.stock === "number" ? a.stock : 0,
-    portrait: null,
+    portrait: `${a.name}_portrait.png`,
     searchText: `${a.name} ${a.latin} animal`.toLowerCase(),
   }));
 }
@@ -263,7 +264,6 @@ const LABEL_STAYS_MS = 4000;
 const SHAPES_KEPT = 32;
 
 export const LAYER_NAME = Object.freeze({ rock: "Middle", front: "Front", glass: "Front glass" });
-export const LAYER_CUE = Object.freeze({ rock: "Middle (rock)", front: "Front (foreground / glass)" });
 
 const placeKey = (p) => `${p.layer}:${p.x}:${p.y}`;
 
@@ -352,8 +352,6 @@ export class Shop {
     if (ro) ro.hidden = keyed;
     const toggle = this.part("layer");
     if (toggle) toggle.hidden = !keyed;
-    const cue = this.part("layer-cue");
-    if (cue) cue.textContent = LAYER_CUE[this.layer] || LAYER_NAME[this.layer];
   }
 
   setOpen(open) {
@@ -375,8 +373,6 @@ export class Shop {
         button.setAttribute("aria-pressed", String(button.getAttribute("data-layer") === this.layer));
       }
     }
-    const cue = this.part("layer-cue");
-    if (cue) cue.textContent = LAYER_CUE[this.layer] || LAYER_NAME[this.layer];
   }
 
   hold(on) {
@@ -393,7 +389,7 @@ export class Shop {
   async read() {
     if (!this.tankNow()) {
       this.cards = [];
-      this.part("note").textContent = "No aquarium.";
+      this.part("note").textContent = "No aquarium";
       this.part("cards").replaceChildren();
       return;
     }
@@ -428,7 +424,7 @@ export class Shop {
     this.syncAuthChrome();
     const keyed = this.keyNow() !== null;
     const shownCards = filterCards(this.cards, this.query);
-    this.part("note").textContent = shownCards.length === 0 && this.cards.length > 0 ? "No match." : "";
+    this.part("note").textContent = shownCards.length === 0 && this.cards.length > 0 ? "No match" : "";
     this.part("cards").replaceChildren(...shownCards.map((card) => {
       const expanded = this.expandedKey === card.key;
       const article = this.el("article", undefined, {
@@ -478,9 +474,7 @@ export class Shop {
         if (card.care && card.care.length > 0) {
           const care = this.el("ul", undefined, { class: "care" });
           for (const s of card.care) {
-            const li = this.el("li", s.text);
-            if (s.source) li.append(this.el("span", s.source, { class: "source" }));
-            care.append(li);
+            care.append(this.el("li", s.text));
           }
           body.append(this.el("h4", "Care"), care);
         }
@@ -499,7 +493,7 @@ export class Shop {
           body.append(this.el("h4", "Needs now"), rows);
         }
         if (card.animal && card.walksGlass && keyed) {
-          body.append(this.el("p", "Front layer: front glass", { class: "note" }));
+          body.append(this.el("p", "Front puts it on the glass", { class: "note" }));
         }
         if (!card.animal) {
           const checkRow = this.el("div", undefined, { class: "row" });

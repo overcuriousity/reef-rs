@@ -511,7 +511,7 @@ async fn controls_need_the_key() {
     ];
     for (status, body) in refused {
         assert_eq!(status, 401, "{body}");
-        assert_eq!(body["error"], "the right access key is needed", "{body}");
+        assert_eq!(body["error"], "wrong key", "{body}");
     }
     // a scheme other than Bearer is no key either; the controls are closed by now
     let r = reqwest::Client::new()
@@ -552,7 +552,7 @@ async fn without_a_key_file_controls_are_off_but_viewing_works() {
     ];
     for (status, body) in answers {
         assert_eq!(status, 401, "{body}");
-        assert_eq!(body["error"], "controls are disabled: no access key is set");
+        assert_eq!(body["error"], "controls off: no key is set");
     }
     assert_eq!(state(&server).await["t"], "frame");
     let mut ws = connect(&server).await;

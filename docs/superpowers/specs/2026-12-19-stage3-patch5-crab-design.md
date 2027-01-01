@@ -151,9 +151,9 @@ program ends or at most `option_max_s`, author's call 10 min, then the network c
 | `explore` | walk with persistence in a new direction; it may find and adopt a new shelter |
 | `mate` | follow the scent of a crab of the other sex; a male mates on contact with a receptive female |
 
-**The shelter.** A shelter is a surface slot of the rock (or the rock's face) next to porous
-rock, the place the rock's pools live in (copepod pools design). While in its shelter the crab
-is hidden: not drawn, unseen by the predator sense of animals outside, and it reaches the hidden
+**The shelter.** A shelter is one of the holes in the rock's face (`rock_holes.rs`, owner 2027-01-01; before, any
+surface slot of the rock) that the crab fits into, beside the rock's pools (copepod pools design). While in its shelter the crab
+is hidden: seen in the hole's mouth by the viewer only, unseen by the predator sense of animals outside, and it reaches the hidden
 heads of the pools of its slot and the neighbouring slots (`gather_head`), as a crab in rubble
 eats what lives in the crevices. A crab keeps one home shelter; `explore` can move it. A new crab
 adopts the first shelter it reaches.
@@ -278,8 +278,8 @@ day (the feeder fires at fixed times).
 
 - **Drawn** as pixel art at the animals' scale (1.5 mm an art pixel: a 12 mm crab is about 8 art
   pixels wide), walking sideways, claws raised when it strikes or nips, a soft pale look after a
-  moult, eggs under a brooding female. Hidden in its shelter: not drawn; the animals layer shows
-  it. The look is judged by the owner from browser screenshots (standing rule); that acceptance
+  moult, eggs under a brooding female. In its shelter it is seen in the
+  hole's mouth. The look is judged by the owner from browser screenshots (standing rule); that acceptance
   does not hold up the patch's other tasks.
 - **Inspector:** a crab shows its option now, its reward over the last day, and for each option
   how much it now prefers it in its current situation against what its starting network would

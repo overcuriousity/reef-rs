@@ -18,11 +18,11 @@ export function modeOf(state) {
 export function captionOf(state) {
   switch (modeOf(state)) {
     case "none":
-      return "No aquarium yet.";
+      return "No aquarium";
     case "runin":
       return `Running in: day ${state.mode.RunIn.day}`;
     case "failed":
-      return "The run-in did not finish.";
+      return "Run-in failed";
     default:
       return "";
   }
@@ -67,12 +67,12 @@ export function progressOf(state, pace) {
   };
 }
 
-// Seconds as "about N minutes" or "about N hours"; "not known yet" for null.
+// Seconds as "~N min" or "~N h"; "unknown" for null.
 export function durationText(seconds) {
-  if (seconds === null) return "not known yet";
-  if (seconds < 90) return "about a minute";
-  if (seconds < 5400) return `about ${Math.round(seconds / 60)} minutes`;
-  return `about ${(seconds / 3600).toFixed(1)} hours`;
+  if (seconds === null) return "unknown";
+  if (seconds < 90) return "~1 min";
+  if (seconds < 5400) return `~${Math.round(seconds / 60)} min`;
+  return `~${(seconds / 3600).toFixed(1)} h`;
 }
 
 // The progress as short lines (the owner wants no prose in the panels): the day and the days
@@ -93,7 +93,7 @@ export function progressLines(p) {
       p.film.passed ? `Bloom: passed, peak ${Math.round(p.film.peak)}` :
         `Bloom: peak ${Math.round(p.film.peak)}, ends ≤ ${Math.round(p.film.target)}`,
     ] : []),
-    p.etaEarliestS === 0 ? `Ends within ${durationText(p.etaLatestS)}` :
+    p.etaLatestS === null ? "Ends: unknown" : p.etaEarliestS === 0 ? `Ends within ${durationText(p.etaLatestS)}` :
       `Ends in ${durationText(p.etaEarliestS)} to ${durationText(p.etaLatestS)}`,
   ];
 }

@@ -6,7 +6,7 @@
 // The first part is pure; `Sheets` is the page's.
 
 import { retryDelayMs } from "./api.js";
-import { figure } from "./readouts.js";
+import { figure, latinName } from "./readouts.js";
 
 const REFRESH_MS = 10000;
 
@@ -45,16 +45,15 @@ export function sheetRows(answer) {
     const has = typeof c.value === "number";
     switch (c.need) {
       case "light":
-        row.value = needs.par_min == null ? "none is enough" :
+        row.value = needs.par_min == null ? "any" :
           `≥ ${light(needs.par_min)} µmol; ` +
-          (needs.par_stress == null ? "no stress" : `stress > ${light(needs.par_stress)}`) +
-          (answer.stress_light_conditions ? ` (${answer.stress_light_conditions})` : "");
-        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; brightest ${light(c.value)} µmol` : "");
+          (needs.par_stress == null ? "no stress" : `stress > ${light(needs.par_stress)}`);
+        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; best ${light(c.value)} µmol` : "");
         break;
       case "current":
-        row.value = needs.flow_min == null ? "none is enough" : `≥ ${speed(needs.flow_min)} m/s` +
+        row.value = needs.flow_min == null ? "any" : `≥ ${speed(needs.flow_min)} m/s` +
           (needs.flow_grow == null ? "" : `; grows from ${speed(needs.flow_grow)}`);
-        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; fastest ${speed(c.value)} m/s` : "");
+        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; best ${speed(c.value)} m/s` : "");
         break;
       case "temperature":
         row.value = needs.temp_min_c != null
@@ -63,7 +62,7 @@ export function sheetRows(answer) {
         row.note = `tank: ${plain(c.value)} °C`;
         break;
       case "saturation":
-        row.value = `aragonite saturation ≥ ${plain(needs.omega_min)}`;
+        row.value = `aragonite Ω ≥ ${plain(needs.omega_min)}`;
         row.note = `tank: ${plain(c.value)}`;
         break;
       case "oxygen":
@@ -129,7 +128,7 @@ export function livingSections(answer) {
       ? `${signed(d.carbon_c)} mol C${signedPct(d.carbon_pct)} · died ${d.died ?? 0}`
       : "no history yet";
     return {
-      title: c.latin || c.name,
+      title: latinName(c.latin) || c.name,
       rows: [
         ["Numbers", `${countParts.join(", ")} · ${figure(c.carbon_c) ?? "0"} mol C`],
         ["Metabolism", `fix ${figure(m.fixed_c) ?? "0"} · eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"}`],
@@ -158,7 +157,7 @@ export function livingSections(answer) {
       ? `${signedInt(d.heads)}${signedPct(d.heads_pct)} · +${d.born ?? 0} / −${d.died ?? 0}`
       : "no history yet";
     return {
-      title: x.latin || x.name,
+      title: latinName(x.latin) || x.name,
       rows: [
         ["Numbers", `${headDetail} · ${figure(x.carbon_c) ?? "0"} mol C`],
         ["Metabolism", `eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"} mol C/d`],

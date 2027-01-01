@@ -18,6 +18,7 @@ use crate::coral::species::CORAL_SCENT_LEN;
 use crate::coral::{CoralCell, FREE};
 use crate::dynamics::Event;
 use crate::rng::Rng;
+use crate::rock_holes::RockHole;
 use crate::world::{Cache, PoolSite, World};
 
 /// A crab beyond a forager's body. Format 28.
@@ -511,10 +512,28 @@ pub(crate) fn is_rock(w: &World, slot: u32) -> bool {
     grid.kind(x, y) == crate::grid::CellKind::Rock
 }
 
-/// Every shelter of the tank: its layer, whether on the rock's face, and its first fine cell.
+/// Every shelter of the tank, a hole in the rock that no coral covers: its layer, whether on the rock's
+/// face, and its first fine cell.
 pub fn shelters(w: &World) -> Vec<(Layer3, bool, u16, u16)> {
-    let (sites, _, _) = w.pool_sites();
-    sites.iter().filter(|s| is_rock(w, s.slot)).filter_map(|s| s.cells.first().map(|&(x, y)| (s.layer, s.face, x, y))).collect()
+    open_holes(w).iter().filter_map(|(_, s)| s.cells.first().map(|&(x, y)| (s.layer, s.face, x, y))).collect()
+}
+
+/// The holes in the rock an animal can still stand at, with their places.
+pub(crate) fn open_holes(w: &World) -> Vec<(RockHole, PoolSite)> {
+    let (mut sites, _, _) = w.pool_sites();
+    sites.retain(|s| s.face && !s.cells.is_empty());
+    let site = |h: &RockHole| sites.binary_search_by_key(&h.slot, |s| s.slot).ok().map(|i| sites[i].clone());
+    w.rock_holes().iter().filter_map(|h| Some((*h, site(h)?))).collect()
+}
+
+/// How wide and how high a crab of `c` mol structural carbon is, mm: as wide as its claws reach
+/// (`claws`), half as high (author's call: a xanthid is flat). A slug by its own rule.
+pub(crate) fn girth(def: &AnimalDef, c: f64) -> (f64, f64) {
+    if def.berghia.is_some() {
+        return crate::animal::berghia::girth(def, c);
+    }
+    let wide = def.crab.as_ref().map_or(0.0, |cd| f64::from(cd.strike_reach_fine)) * speed_scale(c, def.body.c_adult) * FINE_M * 1000.0;
+    (wide, wide / 2.0)
 }
 
 /// What every crab's network would read now, by its id.
@@ -531,7 +550,14 @@ pub(crate) fn sense_all(w: &World) -> Vec<(u64, [f32; N_CIN])> {
     crabs.map(|f| (f.a.id, sense_crab(w, cache, &w.animals.defs[f.a.species as usize], f))).collect()
 }
 
-/// The shelter at `slot`, if an animal can still stand at it.
+/// The shelter at `slot`, if there is a hole that lets a body of `girth` in (mm, wide and high) and an
+/// animal can still stand at it.
+pub(crate) fn shelter_for(cache: &Cache, slot: u32, girth: (f64, f64)) -> Option<&PoolSite> {
+    let i = cache.rock_holes.binary_search_by_key(&slot, |h| h.slot).ok()?;
+    shelter(cache, slot).filter(|_| cache.rock_holes[i].fits(girth))
+}
+
+/// The place at `slot`, if an animal can still stand at it.
 pub(crate) fn shelter(cache: &Cache, slot: u32) -> Option<&PoolSite> {
     let i = cache.pool_sites.binary_search_by_key(&slot, |s| s.slot).ok()?;
     Some(&cache.pool_sites[i]).filter(|s| !s.cells.is_empty())
@@ -556,14 +582,15 @@ pub(crate) fn side_of(site: &PoolSite) -> Side {
 }
 
 /// The shelter the crab `a` has the shortest way to over the surfaces, and that way
-/// (`route::way`, at most `HOME_FAR` long): a rock slot small animals can hide in
-/// (`World::pool_sites`) at most `within` fine cells away that is none of `taken`.
+/// (`route::way`, at most `HOME_FAR` long): a hole in the rock
+/// (`World::rock_holes`) it fits into, at most `within` fine cells away, that is none of `taken`.
 pub(crate) fn nearest_shelter(w: &World, cache: &Cache, a: &Animal, within: usize, taken: &[u32]) -> Option<(u32, Vec<Place>)> {
     let from = Place::of(w, a)?;
     let mut doors = HashMap::new();
-    for s in cache.pool_sites.iter().filter(|s| !taken.contains(&s.slot)) {
+    let girth = girth(w.animals.defs.get(a.species as usize)?, a.c);
+    for s in cache.rock_holes.iter().filter(|h| !taken.contains(&h.slot)).filter_map(|h| shelter_for(cache, h.slot, girth)) {
         let near = s.cells.iter().filter(|c| c.0.abs_diff(from.x).pow(2) as usize + c.1.abs_diff(from.y).pow(2) as usize <= within * within);
-        for &(x, y) in near.filter(|_| is_rock(w, s.slot)) {
+        for &(x, y) in near {
             doors.insert(Place { side: side_of(s), x, y }, s.slot);
         }
     }
@@ -736,7 +763,7 @@ fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT]
         return o;
     }
     let known = c.home.and_then(|slot| {
-        let site = shelter(cache, slot)?;
+        let site = shelter_for(cache, slot, girth(walker.def, a.c))?;
         let there = |p: Place| p.side == side_of(site) && site.cells.contains(&(p.x, p.y));
         route::way(w, Place::of(w, a)?, HOME_FAR, there)
     });
@@ -1120,10 +1147,10 @@ pub(crate) mod tests {
         assert_eq!(senses(&w, id)[CIN_HOME_DISTANCE], 1.0);
         let cache = w.build_cache();
         let f = crab(&w, id);
-        let (fx, fy) = fine_cell(&w, f.a.x, f.a.y);
         let (slot, way) = nearest_shelter(&w, &cache, &f.a, 40, &[]).unwrap();
-        assert_eq!(way, [Place { side: Side::Rock, x: fx as u16, y: fy as u16 }], "it stands on rock");
+        let (x, y) = way.last().map(|p| (f32::from(p.x) + 0.5, f32::from(p.y) + 0.5)).unwrap();
         w.animals.foragers[0].crab.as_mut().unwrap().home = Some(slot);
+        (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y) = (x, y);
         assert_eq!(senses(&w, id)[CIN_HOME_DISTANCE], 0.0);
         w.animals.foragers[0].a.x += 10.0;
         assert!((senses(&w, id)[CIN_HOME_DISTANCE] - 0.1).abs() < 0.02);
@@ -1303,12 +1330,9 @@ pub(crate) mod tests {
         let mut w = crate::testutil::small_world(3);
         let id = settle_crab(&mut w);
         let cache = w.build_cache();
-        let (fx, fy) = fine_cell(&w, w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
-        let far = |s: &&PoolSite| {
-            let (x, y) = s.cells.first().copied().unwrap_or((0, 0));
-            s.layer == Layer3::Rock && !s.cells.is_empty() && is_rock(&w, s.slot) && (x as usize).abs_diff(fx) == 10 && (y as usize).abs_diff(fy) <= 6
-        };
-        let home = cache.pool_sites.iter().find(far).expect("rock ten cells away").slot;
+        let (near, _) = nearest_shelter(&w, &cache, &w.animals.foragers[0].a, 60, &[]).expect("a hole near it");
+        let (home, way) = nearest_shelter(&w, &cache, &w.animals.foragers[0].a, 60, &[near]).expect("another");
+        assert!(way.len() > 5, "some way off");
         w.animals.foragers[0].crab.as_mut().unwrap().home = Some(home);
         assert!(!crab(&w, id).crab.as_ref().unwrap().hidden);
         walk(&mut w, id, 60);
@@ -1628,7 +1652,7 @@ pub(crate) mod tests {
         w.animals.pools.clear();
         let id = w.animals.foragers[0].a.id;
         set_to(&mut w, id, Opt::Shelter);
-        walk(&mut w, id, 1);
+        walk(&mut w, id, 60);
         let c = w.animals.foragers[0].crab.as_ref().unwrap();
         let home = c.home.unwrap();
         assert!(c.hidden);
@@ -1870,7 +1894,7 @@ pub(crate) mod tests {
             let (mut w, ..) = sure_hunter();
             let id = w.animals.foragers[0].a.id;
             set_to(&mut w, id, Opt::Shelter);
-            walk(&mut w, id, 1);
+            walk(&mut w, id, 60);
             assert!(state(&w).hidden);
             let mut p = crate::animal::pool::Pool::new(0, state(&w).home.unwrap(), crate::animal::rule::starting_dials(&w.animals.defs[0].dials));
             p.adult = crate::animal::pool::Heads { n: 9.0, c: 9.0e-8, reserve: 0.0, harm: 0.0 };

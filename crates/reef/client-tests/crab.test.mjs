@@ -76,19 +76,16 @@ test("every pixel is clear or a colour of the palette", () => {
   for (const r of CRAB_REFLECTANCE.slice(1)) assert.ok(r.length === 16 && r.every((v) => v >= 0 && v <= 1));
 });
 
-test("a_hidden_crab_is_neither_drawn_nor_picked", () => {
+test("a_crab_in_its_hole_is_seen_and_picked_in_the_mouth_only", () => {
   const animals = { n: 1, id: [7], x: [5], y: [5], layer: [ROCK], species: [5], stage: [1], flags: [1],
     crab: new Map([[7, { doing: "shelter", hidden: true, soft: false, brood: false }]]) };
-  const place = () => ({ px: 10, py: 10, depth: 0.5 });
   const sprite = crabSprite({ view: "side", headingRad: 0 });
-  const drawn = (shown) => {
-    const pixels = new Uint8ClampedArray(20 * 20 * 4);
-    drawAnimals(pixels, 20, 4, animals, "rock", () => [9, 9, 9], null, null,
-      () => ({ sprite, colours: CRAB_REFLECTANCE.map(() => [200, 100, 50]) }), place, null, shown);
-    return pixels.some((v) => v > 0);
-  };
-  assert.deepEqual([drawn(false), drawn(true)], [false, true]);
-  assert.deepEqual([animalAt(animals, place, 10, 10, () => sprite, false), animalAt(animals, place, 10, 10, () => sprite, true)], [-1, 0]);
-  animals.crab.get(7).hidden = false;
-  assert.ok(drawn(false) && animalAt(animals, place, 10, 10, () => sprite, false) === 0);
+  const place = () => ({ px: 10, py: 12, depth: 0.55, cover: (px) => px < 10 });
+  const pixels = new Uint8ClampedArray(20 * 20 * 4);
+  drawAnimals(pixels, 20, 4, animals, "rock", () => [9, 9, 9], null, null,
+    () => ({ sprite, colours: CRAB_REFLECTANCE.map(() => [200, 100, 50]) }), place);
+  const columns = new Set();
+  for (let o = 0; o < 400; o++) if (pixels[4 * o] > 0) columns.add(o % 20);
+  assert.ok(columns.size > 3 && Math.min(...columns) === 10, `${[...columns]}`);
+  assert.deepEqual([animalAt(animals, place, 12, 10, () => sprite), animalAt(animals, place, 5, 10, () => sprite)], [0, -1]);
 });

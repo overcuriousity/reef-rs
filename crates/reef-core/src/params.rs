@@ -93,7 +93,8 @@ pub struct AnimalParams {
     /// Real amphipods (Elasmopus) a new tank's live rock brings, per litre of rock in the rock
     /// layer, as `copepods_per_l_rock`; they hide on the rock's surfaces. Format 25.
     pub amphipods_per_l_rock: f64,
-    /// The most simulated foragers a tank holds; buying more is refused.
+    /// From this many simulated foragers on, no larva settles and live rock brings no crabs; the
+    /// keeper can buy more.
     pub max_foragers: usize,
 }
 

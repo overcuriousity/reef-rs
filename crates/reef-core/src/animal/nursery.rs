@@ -168,8 +168,8 @@ fn hatch(w: &mut World, dt_s: f64) {
     }
 }
 
-/// The slugs' larvae that are ready settle at shelters of the rock: most beside an anemone, drawn among those with a
-/// shelter within `settle_near_fine`, the share `settle_alone` anywhere. One that finds no place drifts on.
+/// The slugs' larvae that are ready settle in crevices of the rock (any: they are under a millimetre): most beside an anemone, drawn among those with a
+/// crevice within `settle_near_fine`, the share `settle_alone` anywhere. One that finds no place drifts on.
 fn settle(w: &mut World, cache: &Cache) {
     let ready = |c: &Cohort| c.settled >= 1.0 && w.animals.defs.get(c.species as usize).is_some_and(|d| d.berghia.is_some());
     if !w.animals.water.cohorts.iter().any(ready) {
@@ -406,7 +406,7 @@ pub(crate) mod tests {
         Box::new((g.clone(), g))
     }
 
-    /// The small world without foragers, with one small anemone, and a shelter beside it.
+    /// The small world without foragers, with one small anemone, and a crevice beside it.
     fn with_anemone() -> (World, Cache, Spot) {
         let mut w = crate::testutil::small_world(3);
         w.step();
@@ -414,14 +414,14 @@ pub(crate) mod tests {
         for foot in feet(&w, 9) {
             assert_eq!(lay_out(&mut w, &[foot]), 1);
             let cache = w.build_cache();
-            let sites = crate::animal::crab::shelters(&w).into_iter().filter(|s| coral_layer(s.0, s.1) == Some(Layer::Rock));
-            let spot = |s: (Layer3, bool, u16, u16)| Spot { layer: s.0, on_face: s.1, x: s.2, y: s.3 };
-            let near = sites.map(spot).find(|s| s.far(foot.0.0 as f32, foot.0.1 as f32) < 6.0);
+            let rock = cache.pool_sites.iter().filter(|s| crate::animal::crab::is_rock(&w, s.slot) && coral_layer(s.layer, s.face) == Some(Layer::Rock));
+            let spot = |s: &crate::world::PoolSite| s.cells.first().map(|&(x, y)| Spot { layer: s.layer, on_face: s.face, x, y });
+            let near = rock.filter_map(spot).find(|s| s.far(foot.0.0 as f32, foot.0.1 as f32) < 6.0);
             if let Some(at) = near {
                 return (w, cache, at);
             }
         }
-        panic!("no anemone beside a shelter");
+        panic!("no anemone beside a crevice");
     }
 
     /// Books what a test put in or took out by hand.

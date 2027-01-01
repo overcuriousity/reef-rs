@@ -558,7 +558,7 @@ pub fn score(world: &World, skeleton_at_start: f64) -> (f64, f64) {
     (alive().map(|c| c.tissue_c() + c.reserve_c).sum::<f64>() + gained, gained)
 }
 
-/// Runs `steps` with the corals in the held water and, with `s.crab`, one crab in the shelter
+/// Runs `steps` with the corals in the held water and, with `s.crab`, one crab in the hole
 /// nearest the frag at `site`, put back to its first reserve and to no harm before every step (the
 /// side world's films do not regrow, and a starved crab would stop nipping); returns the score of all that lives in the side world then (the
 /// frag, and whatever it bred; `score`), the skeleton it laid down, and what the living did
@@ -964,7 +964,7 @@ pub(crate) mod tests {
         alone.animals.foragers.clear();
         for _ in 0..60 {
             let f = &mut w.animals.foragers[0];
-            (f.a.x, f.a.y) = (x, y);
+            (f.a.x, f.a.y, f.a.on_face) = (x, y, false);
             let c = f.crab.as_mut().unwrap();
             (c.opt, c.opt_s, c.done, c.hidden) = (Opt::Nip, 0.0, false, false);
             w.step_corals_only(&s.water);

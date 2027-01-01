@@ -35,7 +35,8 @@
 //   smoothly between cell centres (body.js: sampleCells), the reflectance REFLECTANCE.rock is
 //   tinted by the film squared (the light passes it twice), the converter gives the colour,
 //   and the rock's shade (rockform.js: its form lit by a key light, occluded and self-shaded,
-//   averaging 1 over ROCK_SHADE_WINDOW cells, drawn in ROCK_STEPS dithered levels) scales it.
+//   averaging 1 over ROCK_SHADE_WINDOW cells, drawn in ROCK_STEPS dithered levels; its holes
+//   dark, holes.js) scales it.
 //   The rock's brightness and colour stay the simulation's at the scale of that window.
 // - The seam of rock and sand (`seam`): a contact shadow on the sand beside the rock and on the
 //   rock just above the sand, and at the rock's foot sand in its low places (the sand's
@@ -62,6 +63,7 @@ import { makeConverter, srgbByte } from "./colour.js";
 import { REFLECTANCE, GRAIN, LIP_HIGHLIGHT, LIP_SHADE, ROCK_SHADE_WINDOW, ROCK_STEPS, ROCK_DITHER, CONTACT_SHADOW, CONTACT_PX, CONTACT_DEPTH, SAND_BLEND_PX, SAND_BLEND_SOFT, ROCK_TEXTURE, ROCK_PIT, ROCK_PIT_BELOW, HAZE, SIDE_GLASS, SURFACE_SHOWS, CUT_SHOWS, WATER_VEIL, WATER_ABSORPTION, BED_BACK_FROM, BED_BACK_FADE, BED_RISE_PX } from "./palette.js";
 import { BACK_SCALE, EYE_Y, DEPTH, FRONT_TO, layerSize, unproject } from "./projection.js";
 import { bodyOf, sampleCells } from "./body.js";
+import { carve } from "./holes.js";
 import { formOf } from "./rockform.js";
 import { castShadow, faceGrain, rippleShade, sandGrain, steppedRipple } from "./sandform.js";
 import { lifted, nightReflect, ungained } from "./night.js";
@@ -237,6 +239,7 @@ export class Scene {
       options = kinds ?? {};
       kinds = null;
     }
+    this.holes = hello.holes ?? [];
     this.cellsWide = hello.width;
     this.cellsHigh = hello.height;
     // art pixels per cell, across and down: an art pixel is 1.5 mm
@@ -382,6 +385,8 @@ export class Scene {
       this.rockShade = form.shade;
       this.rockHeight = form.height;
       this.rockKey = form.key;
+      // per pixel of the rock, the hole it lies in (holes.js)
+      this.holeAt = carve(this.rockShade, this.rockBody, this.holes, this.rockPxPerCell);
       this.formedMask = this.rockMask;
       this.forms = (this.forms || 0) + 1;
     }

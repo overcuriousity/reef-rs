@@ -105,7 +105,7 @@ async function colonies(url) {
 try {
   // ---- the first server: from no aquarium to a stocked one ----
   const { page, errors } = await open(quickUrl);
-  check(await waitCaption(page, /^No aquarium yet\.$/), "without a tank the page says: No aquarium yet.");
+  check(await waitCaption(page, /^No aquarium$/), "without a tank the page says: No aquarium");
   await page.screenshot({ path: join(outdir, "keeper-no-tank.png") });
   check(!(await entries(page)).includes("aquarium"), `a visitor sees no Aquarium (${await entries(page)})`);
   check(await useKey(page), "the key is accepted without a tank");
@@ -118,7 +118,7 @@ try {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
   check(/^45 × /.test(await page.textContent('#aquarium [data-a="new"] p:not(.note)')), "the size follows the slider");
-  check(/^Front 0\.83 : 1, this window 1\.60 : 1$/.test(await page.textContent('#aquarium [data-new="shape"]')),
+  check(/^Front 0\.83 : 1, window 1\.60 : 1$/.test(await page.textContent('#aquarium [data-new="shape"]')),
     `the tank's front is shown beside the window's shape (${await page.textContent('#aquarium [data-new="shape"]')})`);
   await page.click('#aquarium [data-a="new"] button:has-text("Next")');
   const four = () => page.$$eval("#aquarium .rockscapes img", (imgs) => imgs.filter((i) => i.naturalWidth > 0).map((i) => i.src));
@@ -139,7 +139,7 @@ try {
   const summary = await page.textContent('#aquarium [data-a="new"]');
   check(/\d L/.test(summary) && !/Archived first/.test(summary), "the summary names the litres and no archive");
   await page.click('#aquarium [data-a="new"] button:has-text("Start the run-in")');
-  check(await waitResult(page, "a", /its run-in is under way/), "the new aquarium is made");
+  check(await waitResult(page, "a", /run-in started/), "the new aquarium is made");
   // two days of six steps: it is live at once
   const live = await page.waitForFunction(
     () => document.getElementById("status").textContent === "" && document.getElementById("caption").textContent === "" &&
@@ -155,16 +155,16 @@ try {
   await openPanel(page, "fastforward");
   check(/^Start 7 days$/.test(await page.textContent('#fastforward [data-ff="start"]')), "Fast forward offers 7 days");
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => /^Live, tank day/.test(document.querySelector('[data-a="state"]').textContent), null,
+  await page.waitForFunction(() => /^Live, day/.test(document.querySelector('[data-a="state"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
-  check(/^Live, tank day/.test(await page.textContent('[data-a="state"]')), "the Aquarium panel says it is live");
+  check(/^Live, day/.test(await page.textContent('[data-a="state"]')), "the Aquarium panel says it is live");
   await page.screenshot({ path: join(outdir, "keeper-live.png") });
 
   // the shop
   await openPanel(page, "shop");
   await page.waitForSelector("#shop .card.draggable", { timeout: 30_000 }).catch(() => {});
   const cards = await page.$$("#shop .card");
-  check(cards.length === 3, `the shop shows a card per colour form (${cards.length})`);
+  check(cards.length === 10, `the shop shows a card per colour form and sold animal (${cards.length})`);
   // a card is dragged into the tank; the words beside the frag are the server's verdict on the
   // place it rests over
   const card = page.locator("#shop .card").first();
@@ -199,13 +199,13 @@ try {
     console.log(`  try ${i} at ${Math.round(to.x)},${Math.round(to.y)}: "${judged}" then "${said}"`);
     if (/^set: /.test(said)) set = to;
     // what was judged is what the drop then did: the tank does not drift under a dragged frag
-    else if (/^light /.test(judged)) {
+    else if (/ · light /.test(judged)) {
       check(false, `the place judged ("${judged}") is the place dropped on ("${said}")`);
       break;
     }
   }
   check(set !== null, `a frag dragged onto the tank is set (${await result(page, "shop")})`);
-  check(/^light .+, current .+$/.test(judged), `the place is judged while dragging: ${judged}`);
+  check(/^(Front|Middle) · light .+, current .+$/.test(judged), `the place is judged while dragging: ${judged}`);
   await page.waitForTimeout(1500);
   check((await colonies(quickUrl)) === 1, "the tank holds one colony");
   await page.screenshot({ path: join(outdir, "keeper-frag.png") });
@@ -237,16 +237,16 @@ try {
   await download.saveAs(file);
   check(/^reef-\d{4}-\d{2}-\d{2}-day\d+\.reef$/.test(download.suggestedFilename()), `the file is named ${download.suggestedFilename()}`);
   await page.setInputFiles('#aquarium [data-a="import"]', file);
-  check(await waitResult(page, "a", /the aquarium was loaded/), `the saved file loads again (${await result(page, "a")})`);
-  await page.waitForFunction(() => /UTC: replaced by an import/.test(document.querySelector('[data-a="list"]').textContent), null,
+  check(await waitResult(page, "a", /loaded/), `the saved file loads again (${await result(page, "a")})`);
+  await page.waitForFunction(() => /UTC: before an import/.test(document.querySelector('[data-a="list"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
-  check(/UTC: replaced by an import/.test(await page.textContent('[data-a="list"]')), "the list shows the archived aquarium");
+  check(/UTC: before an import/.test(await page.textContent('[data-a="list"]')), "the list shows the archived aquarium");
   await page.screenshot({ path: join(outdir, "keeper-aquarium.png") });
   check(errors.length === 0, `no errors on the console (${errors.join(" | ")})`);
 
   // ---- the second server: a run-in that cannot end ----
   const stuck = await open(stuckUrl);
-  await waitCaption(stuck.page, /^No aquarium yet\.$/);
+  await waitCaption(stuck.page, /^No aquarium$/);
   await useKey(stuck.page);
   await openPanel(stuck.page, "aquarium");
   await stuck.page.click('#aquarium [data-a="new"] button:has-text("New aquarium")');
@@ -265,7 +265,7 @@ try {
     "during the run-in Abandon is offered and saving to a file is not");
   await stuck.page.screenshot({ path: join(outdir, "keeper-run-in.png") });
   await stuck.page.click('#aquarium [data-a="abandon"]');
-  check(await waitCaption(stuck.page, /^No aquarium yet\.$/, 60_000), "abandoning the run-in leaves no aquarium");
+  check(await waitCaption(stuck.page, /^No aquarium$/, 60_000), "abandoning the run-in leaves no aquarium");
   await stuck.page.waitForFunction(() => /abandoned run-in/.test(document.querySelector('[data-a="list"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
   check(/abandoned run-in.*run-in unfinished/.test(await stuck.page.textContent('[data-a="list"]')),

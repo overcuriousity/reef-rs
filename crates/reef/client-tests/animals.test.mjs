@@ -4,7 +4,7 @@ import { COPEPOD_ALPHA } from "../client/js/palette.js";
 import assert from "node:assert/strict";
 
 import {
-  ANIMAL_BYTES, BACK, CRAB_BYTES, FISH_BYTES, FRONT, GLASS, PICK_PX, ROCK, SLUG_BYTES, SPIRAL_BYTES, animalAt, drawAnimals, parseAnimals, placeOf, rockInFront,
+  ANIMAL_BYTES, BACK, CRAB_BYTES, FISH_BYTES, FRONT, GLASS, PICK_PX, ROCK, SLUG_BYTES, SPIRAL_BYTES, animalAt, drawAnimals, inHole, parseAnimals, placeOf, rockInFront,
 } from "../client/js/animals.js";
 import { DEPTH, project } from "../client/js/projection.js";
 import { depthOf } from "../client/js/animalplace.js";
@@ -219,12 +219,12 @@ test("sprite_hit_testing_picks_clicks_anywhere_on_the_sprite_and_drawSprite_occl
   assert.equal(pixels[(15 * tankW + 32) * 4], 0);
 });
 
-test("fish_say_what_they_do_and_one_in_its_hole_is_not_drawn_or_picked", () => {
+test("fish_say_what_they_do_and_which_is_in_its_hole", () => {
   const bytes = picture([[7, 100, 100, 6, ROCK, 0, 0], [8, 100, 100, 6, ROCK, 0, 0]], [], [[7, 8, 50], [8, 3 | 16, 80]]);
   const a = parseAnimals(bytes);
   assert.deepEqual(a.fish.get(7), { doing: "hide", hidden: true, startled: false, lengthMm: 50 });
   assert.deepEqual(a.fish.get(8), { doing: "wait", hidden: false, startled: true, lengthMm: 80 });
-  assert.equal(animalAt(a, () => ({ px: 10, py: 10, depth: DEPTH.rock }), 10, 10), 1);
+  assert.deepEqual([inHole(a, 0), inHole(a, 1)], [true, false]);
   assert.equal(parseAnimals(bytes.subarray(0, bytes.length - 1)), null, "cut short");
 });
 
@@ -234,7 +234,7 @@ test("slugs_say_what_they_do_and_how_brown_they_are_and_their_spirals_are_read",
   const a = parseAnimals(bytes);
   assert.deepEqual(a.slug.get(7), { doing: "rest", hidden: true, lengthMm: 12, brown: 1 });
   assert.deepEqual(a.slug.get(8), { doing: "attack", hidden: false, lengthMm: 20, brown: 0.2 });
-  assert.equal(animalAt(a, () => ({ px: 10, py: 10, depth: DEPTH.rock }), 10, 10), 1);
+  assert.deepEqual([inHole(a, 0), inHole(a, 1)], [true, false]);
   const s = a.spirals;
   assert.deepEqual([s.n, s.x[0], s.y[0], s.layer[0], s.across[0]], [1, 10.5, 20.5, FRONT, 8]);
   for (const cut of [1, 6, 12]) assert.equal(parseAnimals(bytes.subarray(0, bytes.length - cut)), null, "cut short");
