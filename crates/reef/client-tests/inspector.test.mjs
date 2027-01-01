@@ -129,7 +129,7 @@ test("with_the_key_remove_is_offered_and_sends_RemoveCoral_after_confirm", async
   assert.ok(t.part("cut").hidden, "a stony coral has no stalk to cut");
   t.part("remove").click();
   await settle();
-  assert.deepEqual(t.doc.asked, ["Remove this coral from the aquarium?"]);
+  assert.deepEqual(t.doc.asked, ["Remove this coral?"]);
   assert.deepEqual(t.api.posts, [{ path: "api/command", body: { RemoveCoral: { id: 9 } }, key: KEY }]);
   assert.ok(t.bar.hidden, "the colony is gone: nothing is selected");
 });
@@ -142,7 +142,7 @@ test("a_xenia_stalk_offers_cut_and_sends_CutStalk_with_its_index", async () => {
   assert.ok(!t.part("remove").hidden);
   t.part("cut").click();
   await settle();
-  assert.deepEqual(t.doc.asked, ["Cut this stalk off?"]);
+  assert.deepEqual(t.doc.asked, ["Cut this stalk?"]);
   assert.deepEqual(t.api.cuts, [{ id: 7, stalk: 2, key: KEY }]);
   assert.equal(t.api.posts.length, 0);
 });
@@ -302,7 +302,7 @@ test("a_forager_can_be_taken_out_with_the_key_and_a_copepod_cannot", async () =>
   const text = root.querySelector('[data-i="body"]').textContent;
   assert.match(text, /front glass/);
   assert.match(text, /stock 2/);
-  assert.match(text, /since it was bought/);
+  assert.match(text, /since purchase/);
   assert.match(text, /1 animals/);
   assert.match(text, /sexfemale/);
   assert.match(text, /resting after spawningyes/);
@@ -334,7 +334,7 @@ test("the_inspector_says_on_the_rocks_face", () => {
     c: 2e-6, reserve_c: 4e-7, reserve_share: 0.33, age_days: 12, since_meal_h: 0.5, brooding: false,
     harm: 0, represents: 10, dials: [],
   });
-  assert.match(root.querySelector('[data-i="body"]').textContent, /on the rock's face/);
+  assert.match(root.querySelector('[data-i="body"]').textContent, /on the rock/);
 });
 
 test("cell_inspector_shows_pore_back_glass_and_copepods", async () => {
@@ -464,7 +464,7 @@ test("a_polyp_shows_its_stage_tissue_and_extension_and_can_be_removed", async ()
   assert.equal(out.textContent, "Remove");
   out.click();
   await settle();
-  assert.match(doc.asked[0], /piece of its foot may stay/);
+  assert.match(doc.asked[0], /piece of its foot may regrow/);
   assert.deepEqual(posts, [{ path: "api/command", body: { RemoveAnimal: { id: 41 } }, key: "k".repeat(24) }]);
   // adrift: no place on the rock
   inspector.renderAnimal({ ...polyp, adrift: true });
@@ -500,7 +500,7 @@ test("a_crabs_card_reads_plainly", () => {
   inspector.renderAnimal(CRAB);
   const text = body();
   for (const said of [/doinghunting/, /shellhard/, /next moultin 12 days/, /carrying eggs650, hatching in 3\.20 days/,
-    /graze41 % \(at first 35 %\)/, /sexfemale/]) assert.match(text, said);
+    /graze41 % \(first 35 %\)/, /sexfemale/]) assert.match(text, said);
   assert.doesNotMatch(text, /resting after spawning|night_light|rule|NaN|undefined/);
   inspector.renderAnimal({ ...CRAB, sex: "male", crab: { ...CRAB.crab, doing: "shelter", hidden: true, soft_h: 20, next_moult_days: 0,
     eggs: 0, hatch_days: null } });
@@ -526,12 +526,12 @@ test("a_fishs_card_reads_plainly_and_shows_what_it_expects", () => {
   const fish = { doing: "wait", hidden: false, startled: false, gut: 0.42, length_mm: 51.2, expects: nothing };
   const a = { ...plain, species: "gramma", latin: "Gramma loreto", rule: "Gramma", dials: [], fish };
   inspector.renderAnimal(a);
-  for (const said of [/doingwaiting where it expects food/, /length5\.1 cm/, /full42 %/, /so farnothing/]) assert.match(body(), said);
+  for (const said of [/doingwaiting for food/, /length5\.1 cm/, /full42 %/, /so farnothing/]) assert.match(body(), said);
   assert.doesNotMatch(body(), /rule|sex|blocked|NaN|undefined/);
   const expects = nothing.map((r) => [...r]);
   expects[2][10] = 0.3;
   inspector.renderAnimal({ ...a, fish: { ...fish, hidden: true, startled: true, expects } });
   assert.match(body(), /hidden, startled/);
   assert.match(body(), /most at10:00/);
-  assert.match(body(), /place from the left3 of 4/);
+  assert.match(body(), /place from left3 of 4/);
 });

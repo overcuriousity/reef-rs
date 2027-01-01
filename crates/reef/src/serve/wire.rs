@@ -448,11 +448,11 @@
 //!   ("StonyBranching", "StonyPlating" or "SoftStalked"),"forms":[names]}]`.
 //! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
 //!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
-//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
-//!   "source"}]},"needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
+//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text"}]},
+//!   "needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
 //!   "omega_min","feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
-//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
-//!   statement's `source` is the publication it rests on, with the date it was read. `needs`
+//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is short text for a
+//!   keeper; where its statements come from stays in the sheet's file. `needs`
 //!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
 //!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
 //!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s

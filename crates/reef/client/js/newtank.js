@@ -56,7 +56,7 @@ export function summaryOf(size, liveDay) {
       `${size.litres.toFixed(0)} L`,
   ];
   if (liveDay !== null && liveDay !== undefined) {
-    lines.push(`Archived first: day ${liveDay}`);
+    lines.push(`Archives the current aquarium (day ${liveDay})`);
   }
   return lines;
 }
@@ -69,7 +69,7 @@ export function ratioText(width, height) {
 // The front of the tank as it is seen (its length to its 54 cm of height) beside the window's
 // own shape (`windowW` × `windowH`), to choose a length that fills the screen.
 export function shapeLine(size, windowW, windowH) {
-  return `Front ${ratioText(size.length_cells * CELL_CM, HEIGHT_M * 100)}, this window ${ratioText(windowW, windowH)}`;
+  return `Front ${ratioText(size.length_cells * CELL_CM, HEIGHT_M * 100)}, window ${ratioText(windowW, windowH)}`;
 }
 
 // ---- the page's part ----
@@ -154,7 +154,7 @@ export class NewTank {
       if (mine !== this.seeds) return;
       this.urls = blobs.map((b) => URL.createObjectURL(b));
     } catch (err) {
-      if (mine === this.seeds) this.say(`the rockscapes could not be drawn: ${err.text || err.message}`, true);
+      if (mine === this.seeds) this.say(`rockscapes not drawn: ${err.text || err.message}`, true);
       this.onRefused(err);
     }
     this.render();
@@ -166,16 +166,15 @@ export class NewTank {
     const liveDay = this.liveDayNow();
     if (liveDay !== null) {
       const sure = this.doc.defaultView.confirm(
-        `Start a new aquarium?\n\nYour aquarium of tank day ${liveDay} is archived first and can be restored ` +
-        "from the list below. The new one then runs in.");
-      if (!sure) return this.say("no new aquarium was started");
+        `Start a new aquarium?\n\nThe current one (day ${liveDay}) is archived.`);
+      if (!sure) return this.say("cancelled");
     }
     this.busy = true;
     this.say("starting...");
     const { length_cells, depth_m } = this.size;
     try {
       const answer = await this.api.post("api/tank/new", { length_cells, depth_m, seed: this.seeds[this.chosen], ...this.rock }, key);
-      this.say("the new aquarium has been made; its run-in is under way");
+      this.say("run-in started");
       this.step = 0;
       this.seeds = [];
       this.onStarted(answer);

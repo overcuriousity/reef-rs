@@ -49,7 +49,7 @@ test("a_refused_key_is_not_kept", async () => {
   await k.key.use(KEY);
   assert.equal(k.key.key, null);
   assert.equal(k.changes(), 0);
-  assert.match(k.result(), /not accepted/);
+  assert.match(k.result(), /wrong key/);
 });
 
 test("the_lock_forgets_a_kept_key", async () => {

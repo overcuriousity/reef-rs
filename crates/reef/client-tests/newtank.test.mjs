@@ -32,7 +32,7 @@ test("the_summary_names_the_tank_and_the_archive", () => {
   assert.equal(fresh.length, 1, "no prose: the tank and nothing else");
   assert.ok(!fresh.join(" ").includes("archived"));
   const replacing = summaryOf(size, 124);
-  assert.equal(replacing[1], "Archived first: day 124");
+  assert.equal(replacing[1], "Archives the current aquarium (day 124)");
   // day 0 is a tank too
   assert.equal(summaryOf(size, 0).length, 2);
 });
@@ -41,8 +41,8 @@ test("the_tanks_front_is_shown_beside_the_windows_shape", () => {
   assert.equal(ratioText(1920, 1080), "1.78 : 1");
   assert.equal(ratioText(1, 0), "?");
   // 96 cm long and 54 cm high is 16 to 9
-  assert.equal(shapeLine(sizeOf(96, 50), 1920, 1080), "Front 1.78 : 1, this window 1.78 : 1");
-  assert.equal(shapeLine(sizeOf(129.6, 65), 1280, 800), "Front 2.40 : 1, this window 1.60 : 1");
+  assert.equal(shapeLine(sizeOf(96, 50), 1920, 1080), "Front 1.78 : 1, window 1.78 : 1");
+  assert.equal(shapeLine(sizeOf(129.6, 65), 1280, 800), "Front 2.40 : 1, window 1.60 : 1");
 });
 
 test("the_rock_follows_the_length_until_chosen_and_stays_in_range", () => {

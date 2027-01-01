@@ -144,13 +144,13 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
             });
             // most places fail here, before the piece is laid out
             let water = |cx: i64, cy: i64| fine.in_bounds(cx, cy) && fine.is_water(cx as usize, cy as usize);
-            if let Some((cx, cy)) = cells.iter().find(|(cx, cy)| !water(*cx, *cy)) {
-                return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
+            if cells.iter().any(|(cx, cy)| !water(*cx, *cy)) {
+                return Err("the place is not open water".into());
             }
             if !footed && !before_rock {
                 return Err(match behind {
-                    None => "a frag in the rock layer needs rock or sand to stand on".into(),
-                    Some(_) => "a frag in the front layer needs the bed or rock to stand on, or rock behind it".into(),
+                    None => "needs rock or sand to stand on".into(),
+                    Some(_) => "needs sand or rock to stand on".into(),
                 });
             }
             let mut held: HashSet<(i64, i64)> = cells.iter().copied().collect();
@@ -212,8 +212,8 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
                     tip.angle = tip.angle.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
                 }
             }
-            if let Some((cx, cy)) = cells.iter().find(|(cx, cy)| !water(*cx, *cy)) {
-                return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
+            if cells.iter().any(|(cx, cy)| !water(*cx, *cy)) {
+                return Err("the place is not open water".into());
             }
             Ok(FragShape {
                 cells: cells.into_iter().map(|(cx, cy)| (cx as usize, cy as usize)).collect(),
@@ -223,19 +223,19 @@ pub fn shop_frag(fine: &Fine, behind: Option<&Grid>, sp: &SpeciesDef, x: usize, 
         }
         (None, Some(so)) => {
             if !fine.in_bounds(x as i64, y as i64) || !fine.is_water(x, y) {
-                return Err(format!("the frag does not fit: fine cell ({x}, {y}) is not open water"));
+                return Err("the place is not open water".into());
             }
             let Some(angle) = soft::way_out(x as i64, y as i64, fine.occ, fine.grid, behind) else {
                 return Err(match behind {
-                    None => "a xenia frag in the rock layer needs rock to hold on to".into(),
-                    Some(_) => "a xenia frag in the front layer needs rock to hold on to, or rock behind it".into(),
+                    None => "needs rock to hold on to".into(),
+                    Some(_) => "needs rock below or behind it".into(),
                 });
             };
             let mut taken: HashSet<(usize, usize)> = HashSet::new();
             let high = (SOFT_FRAG_M / FINE_M).round() as usize;
             let Some((first, cells)) = soft::straight_stalk((x, y), angle, high, so, fine.occ, fine.grid, &taken)
             else {
-                return Err("the frag does not fit: its stalk has no room to stand out of the rock".into());
+                return Err("no room for its stalk".into());
             };
             taken.extend(cells.iter().copied());
             let mut shape = FragShape { cells, tips: Vec::new(), stalks: vec![first] };

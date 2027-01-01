@@ -2230,7 +2230,7 @@ impl World {
             Command::RemoveAnimal { id } => {
                 let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
                     let why = if self.animals.list.iter().any(|a| a.id == id) {
-                        format!("animal {id} is one of a swarm and is not taken out singly")
+                        "animals of a swarm cannot be taken out".to_string()
                     } else {
                         format!("there is no animal {id}")
                     };
@@ -2281,7 +2281,7 @@ impl World {
             return Err(format!("a {species} cannot stand on the glass"));
         }
         if glass && layer != Layer3::Front {
-            return Err("only an animal in the front layer can be set on the glass".into());
+            return Err("the glass belongs to the front layer".into());
         }
         if def.gramma.is_some() {
             return crate::animal::gramma::buy(self, layer, x, y);
@@ -2307,7 +2307,7 @@ impl World {
         }
         let Some((_, fx, fy)) = best else {
             let what = if glass { "glass" } else { "surface" };
-            return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
+            return Err(format!("no {what} here to stand on"));
         };
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
@@ -8936,7 +8936,7 @@ mod tests {
         let (x2, y2) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
         w.params.coral.max_patches = patches;
         let marks = w.corals.occ.clone();
-        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("as many coral patches as it may"));
+        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("tank full of corals"));
         assert_eq!(w.corals.occ, marks, "a refused frag leaves no mark");
     }
 
@@ -10135,7 +10135,7 @@ mod tests {
                 && can(&w, 0, Layer::Front, x, y)
         });
         let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)));
-        assert!(why.contains("needs rock to hold on to, or rock behind it"), "{why}");
+        assert!(why.contains("needs rock below or behind it"), "{why}");
         w.apply(add_coral(0, &w, Layer::Front, bed.0, bed.1)).unwrap();
         // in front of rock, with open water under it: a xenia is accepted
         let wall = place(&|x, y| {
@@ -10229,7 +10229,7 @@ mod tests {
         let r = crate::testutil::pocillopora_radius(&w).ceil() as usize;
         let x = 11 - 2 * r;
         let err = corals.can_place([&grid, &front], 0, Layer::Rock, x, r, p).unwrap_err();
-        assert!(err.contains("surface row"), "{err}");
+        assert!(err.contains("too close to the surface"), "{err}");
         let lower = (0..10).any(|x| corals.can_place([&grid, &front], 0, Layer::Rock, x, r + 1, p).is_ok());
         assert!(lower, "one row lower it stands");
         // on the slice's sand alone: no; on the front bed above the same sand: yes
