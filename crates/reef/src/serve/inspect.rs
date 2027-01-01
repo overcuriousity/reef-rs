@@ -2655,6 +2655,17 @@ mod tests {
     }
 
     #[test]
+    fn every_animal_in_the_shop_has_a_picture() {
+        let w = crate::test_world::small(3, 0);
+        let list = answer(&w, &Question::SpeciesList, false).unwrap();
+        for s in list.as_array().unwrap().iter().filter(|s| s["kind"] == "animal") {
+            // the name the page asks for (client/js/shop.js cardsOf)
+            let file = format!("{}/client/shop/{}_portrait.png", env!("CARGO_MANIFEST_DIR"), s["name"].as_str().unwrap());
+            assert!(std::path::Path::new(&file).is_file(), "{file}");
+        }
+    }
+
+    #[test]
     fn the_shop_sells_the_crab() {
         let w = crate::test_world::small(3, 0);
         let v = answer(&w, &Question::Species { name: "crab".into() }, false).unwrap();
