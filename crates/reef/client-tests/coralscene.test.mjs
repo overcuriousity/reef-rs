@@ -939,7 +939,7 @@ test("a_fish_in_its_hole_is_seen_in_the_mouth_and_nowhere_else", () => {
   const set = setUp({ kinds, colonies: [], holes: [[10, 20, 27, 18]] });
   set.tank.hello.animal_species = [{ name: "gramma" }];
   // one fish, 5 cm long, in the front layer before fine cell (21, 41)
-  const bytes = new Uint8Array(4 + 12 + 4 + 4 + 6);
+  const bytes = new Uint8Array(4 + 12 + 4 + 4 + 6 + 8);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, 1, true);
   dv.setUint32(4, 9, true);

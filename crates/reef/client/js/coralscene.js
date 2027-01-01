@@ -109,8 +109,8 @@ function fishOf(animals, i, headingRad, world) {
   return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over });
 }
 
-// The sprite of the slug at index `i` of the animals picture, and of the egg spiral at `i` of its spirals.
-// The sprite of the slug at index `i`; one in a hole sits on its floor.
+// The sprite of the slug at index `i` of the animals picture (one in a hole sits on its floor), and of the egg
+// spiral at `i` of its spirals.
 function slugOf(animals, i, headingRad, world, inIt) {
   const foot = inIt ? undefined : footOf(world, animals.layer[i], animals.x[i], animals.y[i]);
   return berghiaSprite({ ...animals.slug?.get(animals.id[i]), headingRad, foot, view: animals.layer[i] === A_FACE && !inIt ? "above" : "side" });
@@ -724,7 +724,11 @@ export class CoralScene {
     const eggs = animals.spirals;
     if (eggs?.n > 0) {
       const view = this.animalView();
-      drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf);
+      drawAnimals(this.pixels, this.width, cp, eggs, pass, () => null, haze, hidden,
+        (i) => ({ sprite: spiralOf(eggs, i, world), colours: coloursAt("berghia", eggs.x[i], eggs.y[i]) }),
+        (i) => drawPlace(world, eggs, i, view));
+    }
+    drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf);
   }
 
   // The colony and stalk at a picture pixel. The front layer wins; a soft pixel names its stalk.
