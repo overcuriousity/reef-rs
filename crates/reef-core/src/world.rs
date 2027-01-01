@@ -2255,7 +2255,8 @@ impl World {
     /// (x, y), ties to the first row by row, where it can stand: a surface of `layer` (rock or
     /// front), or with `glass` (front only) the inside of the front glass (`glass_slot`). It has
     /// the adult's carbon and half its greatest reserve, a signature drawn by the seed, the
-    /// step and its id, and is booked as imported. Its id, or why it was refused.
+    /// step and its id, and is booked as imported. Its id, or why it was refused: never for how many
+    /// animals the tank holds (the keeper decides, and the tank shows what comes of it).
     fn buy_forager(
         &mut self,
         species: &str,
@@ -2282,12 +2283,8 @@ impl World {
         if glass && layer != Layer3::Front {
             return Err("only an animal in the front layer can be set on the glass".into());
         }
-        let max = self.params.animal.max_foragers;
-        if self.animals.foragers.len() >= max {
-            return Err(format!("the tank holds {max} foragers, the most it takes"));
-        }
         if def.gramma.is_some() {
-            return crate::animal::gramma::buy(self, sp, layer, x, y);
+            return crate::animal::gramma::buy(self, layer, x, y);
         }
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {
@@ -3874,6 +3871,7 @@ impl World {
             }
         }
         crate::animal::crab_life::crabs_contest(&mut kept, &held);
+        crate::animal::gramma::one_fish_a_hole(&mut kept);
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
@@ -13401,13 +13399,20 @@ mod keeper_animals {
             let e = w.apply(add(species, layer, glass, x, y)).unwrap_err();
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
-        // the tank full of foragers
-        w.params.animal.max_foragers = 2;
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        let e = w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap_err();
-        assert!(e.to_string().contains("2 foragers"), "{e}");
-        assert_eq!(w.animals.foragers.len(), 2);
+    }
+
+    #[test]
+    fn the_keeper_can_buy_beyond_max_foragers() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        w.params.animal.max_foragers = 1;
+        for _ in 0..3 {
+            w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        }
+        assert_eq!(w.animals.foragers.len(), 3);
+        w.step();
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.animals.foragers.len(), 3);
     }
 
     #[test]
