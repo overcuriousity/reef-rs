@@ -131,3 +131,5 @@ young, which the model lacked (`docs/params-changelog.md`, "some hatch as crawli
 4. No coral died, and all grew. Crabs starved in the tank of seed 11; without a tank to compare with, that can't be put down to the slugs.
 
 The tank of seed 11 was stopped on day 86 and that of seed 12 on day 50, with no slug, egg or young left; seed 10 ran to day 90, with only starving young and no anemone.
+
+**Repeat from day 30 with young that search for food** (`docs/params-changelog.md`, "the young search for food"): the same three tanks and the same four questions, written before the start.
