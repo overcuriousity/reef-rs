@@ -101,3 +101,13 @@ What it does not show:
 - No young slug had settled by day 30, so whether the slugs replace themselves is open.
 - Nothing was cleared: the anemones left are fewer, but hold half to three quarters of the tissue of day 0.
 - The tanks without slugs ran with the holes' earlier shape.
+
+## The same tanks to day 90 (2027-01-01)
+
+Goes on from day 30 of the sixth run: three tanks with slugs, none without, nothing changed. It is a measurement, not a gate. Written before the start, it answers, for each tank:
+1. Is it cleared (no anemone alive), and on which day? The design expects 2 to 3 months, with five slugs alive; only 3, 4 and 3 are left on day 30.
+2. Does a young slug settle and grow up, so that more slugs are born than lost?
+3. How many of the first slugs are alive on day 90, and what did the others die of? After clearing, they should starve.
+4. Which corals die? Without tanks to compare with, a dead coral can't be put down to the slugs.
+
+A tank is stopped early only when it has neither slugs, eggs nor young left.
