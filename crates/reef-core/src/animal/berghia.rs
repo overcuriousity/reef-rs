@@ -33,7 +33,7 @@ pub enum Doing {
     Rest = 0,
     /// Crawling about.
     Search = 1,
-    /// To the nearest anemone it smells and takes for worth it.
+    /// To the anemone that draws it most of those it smells.
     Follow = 2,
     /// Eating at the anemone in reach.
     Attack = 3,
@@ -72,15 +72,17 @@ pub struct SlugState {
     pub prey: Option<u32>,
     /// Its harm a step ago.
     pub harm_before: f32,
-    /// How long it still keeps away from anemones after a hard sting, and how long it disregards a
+    /// How long its last hard sting still hurts, and how long it disregards a
     /// smell it found no way to, s.
-    pub wary_s: f64,
+    pub pain_s: f64,
     pub no_way_s: f64,
     /// The surface slot of its shelter, and whether it is in it, out of sight.
     pub home: Option<u32>,
     pub hidden: bool,
     /// Eaten and not yet digested: carbon, nitrogen and phosphorus, mol.
     pub gut: [f64; 3],
+    /// The stinging cells it carries from its food, share of a full store.
+    pub store: f64,
     /// In its life, by the anemone's size (`sting_memory::size_of`): carbon eaten, mol, harm by stings, and how many.
     pub ate_c: [f64; SIZES],
     pub stung: [f64; SIZES],
@@ -103,7 +105,7 @@ pub struct SlugState {
 }
 
 impl SlugState {
-    /// A slug with the network `genome` that knows nothing.
+    /// A well fed slug with the network `genome` that knows nothing.
     pub fn new(genome: Genome) -> SlugState {
         SlugState {
             mind: Mind::new(&genome),
@@ -116,11 +118,12 @@ impl SlugState {
             at: (0.0, 0.0),
             prey: None,
             harm_before: 0.0,
-            wary_s: 0.0,
+            pain_s: 0.0,
             no_way_s: 0.0,
             home: None,
             hidden: false,
             gut: [0.0; 3],
+            store: 1.0,
             ate_c: [0.0; SIZES],
             stung: [0.0; SIZES],
             stings: [0; SIZES],
@@ -140,7 +143,7 @@ impl SlugState {
         if let Some(g) = &self.sperm {
             crab_net::check_genome(g, foods)?;
         }
-        let times = [self.since_mated_s, self.doing_s, self.wary_s, self.no_way_s, f64::from(self.walked)];
+        let times = [self.since_mated_s, self.doing_s, self.pain_s, self.no_way_s, self.store, f64::from(self.walked)];
         let amounts = times.iter().chain(&self.gut).chain(&self.ate_c).chain(&self.stung);
         let plain = [self.at.0, self.at.1, self.harm_before];
         if !amounts.clone().all(|v| v.is_finite() && *v >= 0.0) || !plain.iter().all(|v| v.is_finite()) || !self.memory.is_valid() {
@@ -173,15 +176,15 @@ pub const BIN_HARM: usize = 6;
 pub const BIN_O2_STRESS: usize = 7;
 pub const BIN_TAN_STRESS: usize = 8;
 pub const BIN_HIDDEN: usize = 9;
-/// The smell of the nearest anemone it takes for worth it: 1 at it, 0 at `smell_fine` and with none.
+/// The smell of the anemone that draws it most (`Around`): 1 at it, 0 at `smell_fine` and with none.
 pub const BIN_SMELL: usize = 10;
 /// An anemone in reach, its size (0, a half, 1), and what the memory says of it (`hurt`, `known`).
 pub const BIN_REACH: usize = 11;
 pub const BIN_SIZE: usize = 12;
 pub const BIN_HURT: usize = 13;
 pub const BIN_KNOWN: usize = 14;
-/// Backing off after a hard sting.
-pub const BIN_WARY: usize = 15;
+/// How much the last hard sting still hurts, 1 to 0.
+pub const BIN_PAIN: usize = 15;
 pub const BIN_ONE: usize = 16;
 /// One entry per `Doing`: 1 for the one it is at.
 pub const BIN_DOING: usize = 17;
@@ -191,6 +194,8 @@ pub const BIN_PARTNER: usize = 23;
 pub const BIN_SPERM: usize = 24;
 /// It can lay a spiral now.
 pub const BIN_RIPE: usize = 25;
+/// What the memory says of the anemone it smells (`hurt`).
+pub const BIN_SMELL_HURT: usize = 26;
 
 const HARM_HALF: f32 = 0.02;
 const SINCE_MEAL_S: f64 = 4.0 * 86_400.0;
@@ -222,30 +227,33 @@ fn hunger(x: &[f32; N_CIN]) -> f32 {
 
 /// The known behaviour of Berghia as a plain rule of its choices, which its first network is
 /// fitted to: to its shelter to lay when it can; hidden in light unless it has starved for two days; hidden while its gut or its reserve is full; to a
-/// partner it seeks, unless it is hungry; at an anemone that is worth it, eating; smelling one, to it; else searching.
+/// partner it seeks, unless it is hungry; away from a fresh sting, unless it is hungry; at an anemone that is worth it, eating; smelling one
+/// that is, to it; else searching. An inherited leaning, no more: the network chooses, and learns.
 pub fn seed_rule(x: &[f32; N_CIN]) -> Doing {
     let bold = x[BIN_SINCE_MEAL] >= SEED_BOLD;
     let day = x[BIN_LIGHT] > SEED_DAY_LIGHT && !bold;
     if x[BIN_RIPE] > 0.5 && !day {
         return Doing::Lay;
     }
-    if x[BIN_PARTNER] > 0.0 && !day && x[BIN_WARY] <= 0.5 && x[BIN_RESERVE] > SEED_MATE {
+    if x[BIN_PARTNER] > 0.0 && !day && x[BIN_PAIN] <= 0.5 && x[BIN_RESERVE] > SEED_MATE {
         return Doing::Mate;
     }
     if day || x[BIN_GUT] > SEED_GUT || x[BIN_RESERVE] > SEED_FED {
         Doing::Rest
-    } else if x[BIN_WARY] > 0.5 {
+    } else if x[BIN_PAIN] > 0.5 && x[BIN_RESERVE] > SEED_STAYS {
         Doing::Search
     } else if x[BIN_REACH] > 0.5 && worth(x[BIN_HURT], hunger(x)) {
         Doing::Attack
-    } else if x[BIN_SMELL] > 0.0 {
+    } else if x[BIN_SMELL] > 0.0 && worth(x[BIN_SMELL_HURT], hunger(x)) {
         Doing::Follow
     } else {
         Doing::Search
     }
 }
 
-/// `bold_after_days` of its species file as `BIN_SINCE_MEAL` reads it.
+/// The written behaviour goes out in light after two days without a meal, as `BIN_SINCE_MEAL` reads it, and with less
+/// than this share of its reserve stands a hard sting (author's calls; hungry slugs retreat less, design).
+pub const SEED_STAYS: f32 = 0.25;
 pub const SEED_BOLD: f32 = 0.5;
 
 /// The coral layer whose colonies an animal can touch, as `World::touch_polyps`.
@@ -310,8 +318,9 @@ struct Found {
     size: usize,
 }
 
-/// What a slug finds about it: the anemone in its reach (the worth it before others), those it
-/// smells that are worth it, and how far the nearest of these is, fine cells.
+/// What a slug finds about it: the anemone in its reach (that of which it remembers the least hurt), and of those it smells
+/// the size that draws it most (the nearer and the less it remembers of hurt, the more): all of that size, and how far the
+/// nearest is, fine cells.
 #[derive(Default)]
 struct Around {
     here: Option<Found>,
@@ -326,13 +335,9 @@ fn in_reach(w: &World, a: &Animal, colony: &crate::coral::Colony) -> bool {
         && colony.cells.iter().any(|k| usize::from(k.x).abs_diff(fx) <= 1 && usize::from(k.y).abs_diff(fy) <= 1)
 }
 
-fn look(w: &World, def: &AnimalDef, bd: &BerghiaDef, f: &Forager, c: &SlugState) -> Around {
-    let mut around = Around::default();
-    if c.wary_s > 0.0 {
-        return around;
-    }
-    let hunger = 1.0 - (f.a.reserve / (def.body.reserve_max * f.a.c)).clamp(0.0, 1.0) as f32;
-    let mut here: Option<(bool, f64, Found)> = None;
+fn look(w: &World, bd: &BerghiaDef, f: &Forager, c: &SlugState) -> Around {
+    let mut here: Option<(f32, f64, Found)> = None;
+    let mut smelled = Vec::new();
     for (i, colony) in w.corals.colonies.iter().enumerate().filter(|(_, k)| k.alive && w.corals.is_anemone(k)) {
         let Some(foot) = colony.cells.first() else { continue };
         let d = (f32::from(foot.x) + 0.5 - f.a.x).hypot(f32::from(foot.y) + 0.5 - f.a.y);
@@ -341,17 +346,22 @@ fn look(w: &World, def: &AnimalDef, bd: &BerghiaDef, f: &Forager, c: &SlugState)
             continue;
         }
         let found = Found { i, size: size_of(tissue) };
-        let good = worth(c.memory.hurt(found.size), hunger);
-        if in_reach(w, &f.a, colony) && here.is_none_or(|h| (good, -tissue) > (h.0, -h.1)) {
-            here = Some((good, tissue, found));
+        let hurt = c.memory.hurt(found.size);
+        if in_reach(w, &f.a, colony) && here.is_none_or(|h| (hurt, tissue) < (h.0, h.1)) {
+            here = Some((hurt, tissue, found));
         }
-        if good && c.no_way_s <= 0.0 {
-            around.smelled.push(found);
-            around.nearest = Some(around.nearest.map_or(d, |n| n.min(d)));
+        if c.no_way_s <= 0.0 {
+            smelled.push((d, found));
         }
     }
-    around.here = here.map(|h| h.2);
-    around
+    let draw = |(d, s): &(f32, Found)| (1.0 - d / bd.smell_fine) * (1.0 - c.memory.hurt(s.size));
+    let size = smelled.iter().max_by(|a, b| draw(a).total_cmp(&draw(b))).map(|(_, s)| s.size);
+    smelled.retain(|(_, s)| Some(s.size) == size);
+    Around {
+        here: here.map(|h| h.2),
+        nearest: smelled.iter().map(|(d, _)| *d).min_by(f32::total_cmp),
+        smelled: smelled.into_iter().map(|(_, s)| s).collect(),
+    }
 }
 
 /// What the slug's network reads (`BIN_*`).
@@ -378,7 +388,8 @@ fn inputs(w: &World, cache: &Cache, def: &AnimalDef, bd: &BerghiaDef, f: &Forage
         x[BIN_SIZE] = here.size as f32 / (SIZES - 1) as f32;
         (x[BIN_HURT], x[BIN_KNOWN]) = (c.memory.hurt(here.size), c.memory.known(here.size));
     }
-    x[BIN_WARY] = f32::from(u8::from(c.wary_s > 0.0));
+    x[BIN_SMELL_HURT] = around.smelled.first().map_or(0.0, |s| c.memory.hurt(s.size));
+    x[BIN_PAIN] = (c.pain_s / bd.pain_s) as f32;
     x[BIN_ONE] = 1.0;
     x[BIN_DOING + c.doing as usize] = 1.0;
     if let Some(k) = sought(w, bd, f, c) {
@@ -394,56 +405,52 @@ fn inputs(w: &World, cache: &Cache, def: &AnimalDef, bd: &BerghiaDef, f: &Forage
 pub(crate) fn sense(w: &World, cache: &Cache, f: &Forager) -> Option<[f32; N_CIN]> {
     let def = w.animals.defs.get(f.a.species as usize)?;
     let (bd, c) = (def.berghia.as_ref()?, f.slug.as_deref()?);
-    Some(inputs(w, cache, def, bd, f, c, &look(w, def, bd, f, c)))
+    Some(inputs(w, cache, def, bd, f, c, &look(w, bd, f, c)))
 }
 
 /// One step of the slug `f`: it looks; if what it does is over, its network learns from what came of
-/// it and chooses anew; then it moves. A forager's outputs (`move_forager`). In light it rests until it has
-/// starved for some days, and after a hard sting it goes away, whatever its network says (reflexes).
+/// it and chooses anew; then it moves. A forager's outputs (`move_forager`). Light is unpleasant to it, a sting hurts; what it
+/// does about either is its network's choice. Its one reflex is the crab's: hurt hard, it turns and chooses anew.
 pub(crate) fn slug_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, dt_s: f64) -> [f32; S_OUT] {
     let (Some(bd), Some(mut c)) = (&def.berghia, f.slug.take()) else { return standing() };
     c.no_way_s = (c.no_way_s - dt_s).max(0.0);
-    c.wary_s = (c.wary_s - dt_s).max(0.0);
+    c.pain_s = (c.pain_s - dt_s).max(0.0);
     c.memory.fade(dt_s);
     if c.sperm.is_some() {
         c.since_mated_s += dt_s;
     }
-    let share = (f.a.reserve / (def.body.reserve_max * f.a.c)).clamp(0.0, 1.0);
-    // (at half its reserve `retreat_harm`, a third more or less when empty or full)
-    let hurt = f64::from(f.a.harm - c.harm_before) > bd.retreat_harm * (4.0 / 3.0 - 2.0 / 3.0 * share);
+    c.store *= (-std::f64::consts::LN_2 * dt_s / (bd.store_days * 86_400.0)).exp();
+    let hurt = f64::from(f.a.harm - c.harm_before) > bd.flinch_harm;
     c.harm_before = f.a.harm;
     if hurt {
-        c.wary_s = bd.retreat_s;
+        c.pain_s = bd.pain_s;
         f.a.heading += std::f32::consts::PI;
     }
     if c.doing_s > 0.0 {
         c.walked += (f.a.x - c.at.0).hypot(f.a.y - c.at.1);
     }
     c.at = (f.a.x, f.a.y);
-    let around = look(w, def, bd, f, &c);
+    let around = look(w, bd, f, &c);
     let x = inputs(w, cache, def, bd, f, &c, &around);
-    let must_rest = x[BIN_LIGHT] > SEED_DAY_LIGHT && f.a.since_meal_s < bd.bold_after_days * 86_400.0;
-    let good_here = around.here.is_some() && worth(x[BIN_HURT], hunger(&x));
+    if !c.hidden {
+        c.mind.reward -= bd.light_dislike as f32 * x[BIN_LIGHT] * (dt_s / 86_400.0) as f32;
+    }
     let over = c.done
         || match c.doing {
             Doing::Rest => false,
-            Doing::Search => c.walked >= EXPLORE_FINE || (c.doing_s >= SEARCH_LEAST_S && (good_here || !around.smelled.is_empty())),
+            Doing::Search => c.walked >= EXPLORE_FINE || (c.doing_s >= SEARCH_LEAST_S && (around.here.is_some() || !around.smelled.is_empty())),
             Doing::Follow => around.smelled.is_empty(),
-            Doing::Attack => !good_here || x[BIN_GUT] >= 1.0,
+            Doing::Attack => around.here.is_none() || x[BIN_GUT] >= 1.0,
             Doing::Mate => x[BIN_PARTNER] <= 0.0,
             Doing::Lay => x[BIN_RIPE] <= 0.5,
         };
-    if hurt || over || (must_rest && c.doing != Doing::Rest) || c.doing_s >= bd.option_max_s || c.doing_s == 0.0 {
+    if hurt || over || c.doing_s >= bd.option_max_s || c.doing_s == 0.0 {
         if matches!(c.doing, Doing::Rest | Doing::Lay) && !c.hidden {
             c.home = None; // it could not get there
         }
         let days = c.doing_s / 86_400.0;
         crab_net::learn(&c.genome, &mut c.mind, &x, days, c.learning);
-        let opt = if must_rest {
-            Doing::Rest.opt()
-        } else if c.wary_s > 0.0 {
-            Doing::Search.opt()
-        } else if c.written {
+        let opt = if c.written {
             seed_rule(&x).opt()
         } else {
             crab_net::choose(&c.genome, &c.mind, &x, Rng::new(w.cfg.seed ^ SALT_CHOOSE, w.step, f.a.id).unit())
@@ -672,6 +679,7 @@ pub(crate) fn slugs_eat(w: &mut World, foragers: &mut [Forager]) -> bool {
         }
         c.mind.reward += (got * def.body.assim) as f32 - c.genome.learn.w_harm * harm as f32;
         f.a.since_meal_s = 0.0;
+        c.store = (c.store + ate / (bd.store_c * f.a.c)).min(1.0);
         changed |= shrink(w, i, share, last);
     }
     if changed {
@@ -709,6 +717,15 @@ pub(crate) fn shrink(w: &mut World, i: usize, share: f64, whole: bool) -> bool {
     let foot = (p.foot.0 as usize, p.foot.1 as usize);
     let (freed, taken) = crate::coral::anemone::reshape(&mut w.corals, i, [&w.grid, &w.front], foot, p.normal);
     !freed.is_empty() || !taken.is_empty()
+}
+
+/// The slug `f` is seized by an animal of `by_c` mol structural carbon and discharges some of the stinging cells it
+/// carries: the harm to that animal.
+pub(crate) fn seized(bd: &BerghiaDef, f: &mut Forager, by_c: f64) -> f32 {
+    let Some(c) = f.slug.as_deref_mut() else { return 0.0 };
+    let harm = bd.crab_harm * c.store * (f.a.c / by_c).powf(2.0 / 3.0);
+    c.store *= 1.0 - bd.discharge;
+    harm.min(1.0) as f32
 }
 
 /// Takes what the slug digests in `dt_s` out of its gut: carbon, nitrogen and phosphorus, mol.
@@ -838,15 +855,21 @@ pub(crate) mod tests {
         assert!(slug(&mut w).hidden && slug(&mut w).doing == Doing::Rest);
         let home = slug(&mut w).home.unwrap();
         assert!(is_rock(&w, home));
+        // light is unpleasant outside its shelter, and only there
+        let felt = |hidden: bool| {
+            let (mut f, cache) = (w.animals.foragers.last().unwrap().clone(), w.build_cache());
+            let c = f.slug.as_mut().unwrap();
+            (c.hidden, c.mind.reward, c.doing_s) = (hidden, 0.0, 10.0);
+            slug_decide(&w, &cache, &def_of(&w), &mut f, DT_S);
+            f.slug.unwrap().mind.reward
+        };
+        assert!(felt(true) == 0.0 && felt(false) < 0.0);
         w.animals.foragers.last_mut().unwrap().a.since_meal_s = 3.0 * 86_400.0;
         let out = (0..62).any(|_| {
             w.step();
             slug(&mut w).doing != Doing::Rest
         });
         assert!(out, "it goes out once its rest is over");
-        let def = def_of(&w);
-        let bold = def.berghia.unwrap().bold_after_days * 86_400.0 / SINCE_MEAL_S;
-        assert_eq!(bold as f32, SEED_BOLD, "the written behaviour knows the species file's number");
     }
 
     #[test]
@@ -912,8 +935,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_hard_sting_drives_it_off_a_hungry_one_stays() {
-        for (share, leaves) in [(0.5, true), (0.0, false)] {
+    fn a_hard_sting_makes_it_choose_anew_a_hungry_one_stays() {
+        for (share, now) in [(0.5, Doing::Search), (0.0, Doing::Attack)] {
             let mut w = at_table(2);
             let def = def_of(&w);
             let f = w.animals.foragers.last_mut().unwrap();
@@ -923,7 +946,7 @@ pub(crate) mod tests {
             let mut f = w.animals.foragers.pop().unwrap();
             slug_decide(&w, &cache, &def, &mut f, DT_S);
             let c = f.slug.unwrap();
-            assert_eq!((c.wary_s > 0.0, c.doing == Doing::Search), (leaves, leaves), "reserve {share}");
+            assert_eq!((c.pain_s > 0.0, c.doing_s <= DT_S, c.doing), (true, true, now), "reserve {share}");
         }
     }
 
@@ -964,7 +987,7 @@ pub(crate) mod tests {
             ends[usize::from(anemone(&w).is_some())] += 1;
             assert_eq!(w.animals.polyps.len(), usize::from(anemone(&w).is_some()));
             let f = w.animals.foragers.last().unwrap().clone();
-            let around = look(&w, &def_of(&w), def_of(&w).berghia.as_ref().unwrap(), &f, f.slug.as_ref().unwrap());
+            let around = look(&w, def_of(&w).berghia.as_ref().unwrap(), &f, f.slug.as_ref().unwrap());
             assert!(around.here.is_none() && around.smelled.is_empty());
         }
         assert!(ends[0] >= 18 && ends[1] >= 4, "gone, a speck left: {ends:?}");

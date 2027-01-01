@@ -40,6 +40,8 @@ Data and the script that judges them: `berghia/learning-test/` in the project's 
 `reef seed-berghia`, 3 days, 6 slugs: 90.9 % of 3,988 samples of another tank (90 needed), 88.4 % of the 2,441 hard ones (80 needed). The learning test above was
 run with the network before this one and was not repeated.
 
+Fitted once more the same day, with light, pain and the smelled anemone's memory as it reads them now: 92.1 % of 3,988 samples, 90.3 % of the 2,468 hard ones.
+
 ## The whole slug in whole tanks (part 4)
 
 **Conditions, written on 2027-01-01 before the first run**; they are the design's. `crates/reef/tests/slug_check.rs`, `the_whole_slug`.
@@ -59,3 +61,6 @@ run with the network before this one and was not repeated.
 **First run, 2027-01-01, broken off.** In the tank of seed 12 crabs ate four of the five slugs on the first day, so condition 2 could not be met there. Cause: a crab that a slug had
 stung let go and struck again within seconds (19 stings and 4 slugs eaten in 40 minutes). It was changed (`docs/params-changelog.md`) and the three runs with slugs start again under the same
 conditions. The runs without slugs are not touched by the change and go on.
+
+**Second run, 2027-01-01, broken off.** It used a fixed time for which a stung crab left slugs alone. The owner wants no hard coded behaviour, so that and the slug's own forced rules were replaced
+(`docs/params-changelog.md`, "nothing of its behaviour or the crab's is forced"). Third run with slugs under the same conditions; the runs without slugs go on, unchanged by it.

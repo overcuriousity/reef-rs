@@ -95,8 +95,8 @@ nothing, B is the honest answer and the owner decides.
 
 ### 2. What it does
 
-**Reflexes, in code:** in light it goes to the nearest dark place in the rock; stung hard, it backs off; full, it stops eating;
-blocked, it finds a way round.
+**Reflexes, in code** (changed 2027-01-01, no forced behaviour): stung hard, it turns and chooses anew; full, it stops eating; blocked, it finds a way
+round. Light outside its shelter is unpleasant to it and a sting hurts; what it does about them its network decides, which starts with the inborn leaning to hide by day.
 
 **Choices, by the network**, for at most ten minutes at a time:
 
@@ -135,7 +135,7 @@ Remove has now (0.3; assumption). Several slugs may eat at one anemone.
 ### 5. Enemies
 
 - The crab eats spirals, young, and sometimes a grown slug. A slug that has eaten in the last days carries the anemone's stinging cells in its back
-  appendages and often drives the crab off (storage: 14; how often it works: assumption).
+  appendages: a store that its meals fill. Seized, it discharges some; a crab hurt enough lets go, and learns to leave slugs alone (storage: 14; the numbers: assumptions).
 - The gramma eats larvae only (assumption; no report of it eating Berghia was found). Coral-catching rules apply to larvae only.
 - A small slug that attacks a large open anemone can be killed by it.
 

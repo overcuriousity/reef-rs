@@ -61,9 +61,9 @@ gut_hours = { value = 6.0, unit = "h, mean time in the gut", source = "assumptio
 stings_per_h = { value = 4.0, unit = "stings per hour of eating at a wide open anemone", source = "assumption: no rate was found" }
 sting_closed = { value = 0.5, unit = "share of them at a closed one", source = "assumption: a closed anemone still has its stinging threads" }
 sting_harm = { value = 0.002, unit = "harm of a sting of an anemone as heavy as the slug; by the anemone's tissue per slug's carbon to the power 2/3", source = "assumption: a surface against a body; a grown slug lives on anemones for a year, a young one of 3 mm may be killed by a large one (design)" }
-retreat_harm = { value = 0.005, unit = "harm of one sting from which a slug with half its reserve backs off; less when fed, more when hungry", source = "author's call: hungry slugs stand more stinging and retreat less (2)" }
-retreat_s = { value = 600.0, unit = "s", source = "author's call: no time was found" }
-bold_after_days = { value = 2.0, unit = "days without a meal after which it goes out in light", source = "assumption: light no longer holds a starving slug" }
+flinch_harm = { value = 0.005, unit = "harm of one sting from which it drops what it does and chooses anew", source = "author's call" }
+pain_s = { value = 600.0, unit = "s until a sting no longer hurts", source = "author's call: no time was found" }
+light_dislike = { value = 30.0, unit = "days of upkeep per day in full light", source = "author's call: about what it gains while it eats, so that light and food weigh alike; it is active at night (design)" }
 active_resp_mult = { value = 1.5, unit = "times its resting breathing while out of its shelter", source = "assumption" }
 mate_c = { value = 5.6e-5, unit = "mol C (structure) from which it can mate", source = "derived: slugs of 9 mm took sperm, of 6 mm not (7), as c_adult" }
 lay_c = { value = 1.33e-4, unit = "mol C (structure) from which it can lay", source = "derived: first spirals at 12 to 19 mm (7), as c_adult" }
@@ -79,10 +79,10 @@ young_sting_most = { value = 13.0, unit = "times its own carbon, the most an ane
 first_meal_days = { value = 3.5, unit = "days after settling", source = "3 to 4 days (8)" }
 young_starve_days = { value = 3.0, unit = "days without food until death, mean", source = "assumption: within days (design)" }
 own_c = { value = 2.1e-6, unit = "mol C from which a young one is a slug of its own", source = "derived: 3 mm (design), as c_adult" }
-armed_days = { value = 3.0, unit = "days after a meal for which it carries stinging cells", source = "assumption: the design's 'last days'" }
-drives_off = { value = 0.8, unit = "chance that an armed one drives a crab off", source = "assumption: 'often' (design); no rate was found" }
-wary_h = { value = 12.0, unit = "h for which a crab it stung leaves slugs alone", source = "assumption: the rest of the night; no duration was found" }
-crab_harm = { value = 0.02, unit = "harm to that crab", source = "author's call" }
+store_c = { value = 0.3, unit = "anemone eaten that fills its store of stinging cells, share of its structural carbon", source = "assumption: about half a day of eating; the store comes from its food alone" }
+store_days = { value = 3.0, unit = "days in which the stored cells wear out by half", source = "assumption: sea slugs renew theirs within days; no value was found for this species" }
+discharge = { value = 0.25, unit = "share of the store discharged when seized", source = "assumption: the appendages on the side the claws touch" }
+crab_harm = { value = 1.0, unit = "harm of a full store to a crab as heavy as the slug; by slug per crab carbon to the power 2/3", source = "assumption, a surface against a body as sting_harm: 0.1 to a grown crab from a slug of 12 mm, 0.3 from one of 20 mm" }
 
 [berghia.seed]
 lr_policy = { value = 0.01, unit = "-", source = "author's call, as the crab" }

@@ -116,7 +116,8 @@ pub fn hard(x: &[f32; N_CIN]) -> bool {
 
 /// `samples`, each followed by the same place met with another reserve, gut and time without food, at another
 /// thing, one in three each with an anemone of another size and memory in reach or another smell, one in ten
-/// after a hard sting, one in four with a partner near, one in six able to lay, and the rule's choice then: the slugs watched seldom starve and seldom are at an anemone.
+/// after a hard sting, one in four with a partner near, one in six able to lay,
+/// and the rule's choice then: the slugs watched seldom starve and seldom are at an anemone.
 pub fn varied(samples: &[Sample]) -> Vec<Sample> {
     let mut rng = Rng::new(0xBE46, 1, 0);
     let mut out = Vec::with_capacity(2 * samples.len());
@@ -132,6 +133,7 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
         }
         if u() < 1.0 / 3.0 {
             y[BIN_SMELL] = if u() < 0.3 { 0.0 } else { u() };
+            y[BIN_SMELL_HURT] = if y[BIN_SMELL] > 0.0 { u() } else { 0.0 };
         }
         y[BIN_PARTNER] = if u() < 0.25 { u().max(0.01) } else { 0.0 };
         y[BIN_SPERM] = if u() < 0.5 { u() } else { 0.0 };
@@ -140,11 +142,7 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
             // (it can lay only with sperm and from two thirds of its reserve on)
             (y[BIN_RESERVE], y[BIN_SPERM]) = (1.0 - u() / 3.0, u().max(0.05));
         }
-        y[BIN_WARY] = f32::from(u8::from(u() < 0.1));
-        if y[BIN_WARY] > 0.5 {
-            y[BIN_REACH..=BIN_KNOWN].fill(0.0);
-            y[BIN_SMELL] = 0.0;
-        }
+        y[BIN_PAIN] = if u() < 0.15 { u() } else { 0.0 };
         y[BIN_DOING..BIN_DOING + Doing::ALL.len()].fill(0.0);
         y[BIN_DOING + (u() * Doing::ALL.len() as f32) as usize % Doing::ALL.len()] = 1.0;
         out.push((y, seed_rule(&y).opt()));

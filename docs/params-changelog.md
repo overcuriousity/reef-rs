@@ -3584,3 +3584,20 @@ Written before any run that uses it. Not in any release.
 - New: `wary_h` 12. A crab that a slug has stung leaves slugs alone for 12 hours, the rest of the night. An assumption: no duration was found. Before, it let go but
   struck again within seconds, up to ten times in five minutes, until the slug was eaten, so the four times in five counted for nothing. **Changed after an outcome was seen:** in the
   first run of the 30-day check crabs ate four of five slugs on day 1 in the tank of seed 12 (`docs/gates-berghia.md`).
+
+## 2027-01-01: Berghia: nothing of its behaviour or the crab's is forced
+
+Written before any run that uses it. It replaces the section above: the owner wants no hard coded behaviour of animals. `wary_h`, `drives_off`, `armed_days`, `retreat_s`,
+`bold_after_days` and the hunger term of `retreat_harm` are gone.
+
+- **Stinging cells are a store.** What a slug eats of anemones fills it (`store_c` 0.3 of its carbon), they wear out by half in `store_days` 3, and when an animal seizes it a quarter
+  (`discharge`) goes off. The harm is `crab_harm` 1.0 x store x (slug's / crab's carbon)^(2/3). All assumptions.
+- **The crab lets go by the reflex it has for any harm** (above 0.05 at once); less harm and it eats the slug. So a slug of 12 mm with a full store holds a grown crab off about three times in a row,
+  a small or starved one not at all.
+- **The crab learns of each kind of prey** (`animal::prey_memory`): half of the surprise between the meal it saw and what came of it, forgotten by half in 3 days (assumptions). It goes for
+  what it expects something good of. Harm counts by its own inherited `w_harm`. It holds for all its prey; only slugs hurt so far, so tanks without slugs are unchanged.
+- **The slug's network decides in light and when stung.** Before, it was made to rest in light unless starved for two days and to leave all anemones for ten minutes after a hard sting. Now
+  light outside its shelter is unpleasant (`light_dislike` 30 days of upkeep a day in full light, author's call: about what eating brings), and it reads how much a sting still hurts
+  (`pain_s` 600). A sting above `flinch_harm` 0.005 makes it turn and choose anew, the same for all.
+- **Which anemone:** before, it was blind to those its memory called not worth it. Now it smells all and reads what it remembers of the one that draws it most (nearness x (1 - hurt)).
+- The old rules stay in `seed_rule` only, to which its first network is fitted: what it is born with, which it may leave and unlearn. That network is fitted anew.

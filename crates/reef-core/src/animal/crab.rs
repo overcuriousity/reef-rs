@@ -448,15 +448,21 @@ fn in_shelter(f: &Forager) -> bool {
 }
 
 /// Whether the crab `f` of species `def` would eat `a`, which must be in its layer and not
-/// heavier than itself; only a grown crab eats its own kind, and one
-/// that a slug has stung lately leaves slugs alone.
+/// heavier than itself, and of which it expects something good by what it has learned of its kind (`PreyMemory`); only a
+/// grown crab eats its own kind.
 fn is_prey(w: &World, def: &AnimalDef, f: &Forager, a: &Animal) -> bool {
     let me = &f.a;
     a.id != me.id
         && a.layer == me.layer
         && a.c <= me.c
         && (a.species != me.species || crab_life::is_adult(def, me))
-        && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage) && !(f.stung_s > 0.0 && d.berghia.is_some()))
+        && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage))
+        && f.prey.expects(a.species, meal(def, a)) > 0.0
+}
+
+/// What eating `a` is worth to a crab, days of its upkeep as `crab_reward` counts them.
+fn meal(def: &AnimalDef, a: &Animal) -> f32 {
+    (def.body.assim * a.carbon() / (def.body.resp_25 * def.body.c_adult)) as f32
 }
 
 /// The nearest living coral cell within `reach` fine cells of `a` in its layer, from the rock's
@@ -828,7 +834,7 @@ pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forage
     for id in ids {
         let Some(k) = foragers.iter().position(|f| f.a.id == id) else { continue };
         let Some(def) = w.animals.defs.get(foragers[k].a.species as usize).cloned() else { continue };
-        foragers[k].stung_s = (foragers[k].stung_s - DT_S).max(0.0);
+        foragers[k].prey.fade(DT_S);
         let (Some(cd), Some(c)) = (&def.crab, &foragers[k].crab) else { continue };
         let mut rng = Rng::new(w.cfg.seed ^ SALT_STRIKE, w.step, id);
         let wants = appetite(&def, &foragers[k].a);
@@ -899,16 +905,21 @@ fn strike(
             if u >= chance(wants * if soft { cd.strike_per_s } else { cd.crack_per_s }) {
                 return 0.0;
             }
-            let fed_s = foragers[i].a.since_meal_s;
-            let slug = w.animals.defs.get(foragers[i].a.species as usize).and_then(|d| d.berghia.as_ref());
-            if let Some(bd) = slug.filter(|bd| fed_s < bd.armed_days * 86_400.0 && rng.unit() < bd.drives_off) {
-                // stung by what the slug carries, it lets go and leaves slugs alone for a time
-                foragers[k].stung_s = bd.wary_h * 3600.0;
-                foragers[k].a.harm = (foragers[k].a.harm + bd.crab_harm as f32).min(1.0);
-                if let Some(c) = foragers[k].crab.as_mut() {
-                    c.done = true;
-                    c.mind.reward -= c.genome.learn.w_harm * bd.crab_harm as f32;
-                }
+            // seized, a slug discharges some of the stinging cells it carries
+            let my_c = foragers[k].a.c;
+            let bd = w.animals.defs.get(foragers[i].a.species as usize).and_then(|d| d.berghia.as_ref());
+            let harm = bd.map_or(0.0, |bd| crate::animal::berghia::seized(bd, &mut foragers[i], my_c));
+            let (species, meal) = (foragers[i].a.species, meal(def, &foragers[i].a));
+            // (hurt so much by anything, it drops what it does: `crab_decide`)
+            let lets_go = harm > HARM_JUMP;
+            let me = &mut foragers[k];
+            me.a.harm = (me.a.harm + harm).min(1.0);
+            if let Some(c) = me.crab.as_mut() {
+                let cost = c.genome.learn.w_harm * harm;
+                c.mind.reward -= cost;
+                me.prey.met(species, meal, if lets_go { 0.0 } else { meal } - cost);
+            }
+            if lets_go {
                 return 0.0;
             }
             let prey = foragers.remove(i);
@@ -1703,6 +1714,9 @@ pub(crate) mod tests {
     fn state(w: &World) -> &CrabState {
         w.animals.foragers[0].crab.as_ref().unwrap()
     }
+    fn state_mut(w: &mut World) -> &mut CrabState {
+        w.animals.foragers[0].crab.as_mut().unwrap()
+    }
 
     #[test]
     fn the_bite_comes_after_the_delay_and_is_conserved() {
@@ -1785,39 +1799,57 @@ pub(crate) mod tests {
         assert_eq!(caught(0.5, &[large, small]), [900], "a hungry one takes the nearest");
     }
 
+    /// A crab that is sure to strike, and a bought slug beside it with `store` of its stinging cells.
+    fn hunter_and_slug(store: f64) -> World {
+        let (mut w, x, y) = sure_hunter();
+        crate::animal::berghia::add(&mut w, Layer3::Rock, false, x as u16 + 1, y as u16).unwrap();
+        let c = w.animals.foragers.last_mut().unwrap().slug.as_mut().unwrap();
+        (c.gut, c.store) = ([1e-6, 1e-7, 1e-8], store);
+        w.ledger.imported.add(crate::food::food_elements([1e-6, 1e-7, 1e-8]));
+        w
+    }
+
     #[test]
-    fn a_slug_that_ate_lately_drives_a_crab_off_a_starved_one_is_eaten() {
-        for (fed_s, eaten) in [(3600.0, false), (4.0 * 86_400.0, true)] {
-            let (mut w, x, y) = sure_hunter();
-            let i = w.animals.defs.iter().position(|d| d.berghia.is_some()).unwrap();
-            w.animals.defs[i].berghia.as_mut().unwrap().drives_off = 1.0;
-            crate::animal::berghia::add(&mut w, Layer3::Rock, false, x as u16 + 1, y as u16).unwrap();
-            let f = w.animals.foragers.last_mut().unwrap();
-            f.a.since_meal_s = fed_s;
-            f.slug.as_mut().unwrap().gut = [1e-6, 1e-7, 1e-8];
-            w.ledger.imported.add(crate::food::food_elements([1e-6, 1e-7, 1e-8]));
+    fn a_crab_lets_go_of_a_slug_full_of_stinging_cells_and_eats_an_empty_one() {
+        for (store, eaten) in [(1.0, false), (0.1, true)] {
+            let mut w = hunter_and_slug(store);
             let before = w.inventory();
             // (in its shelter it is safe)
             w.animals.foragers[1].slug.as_mut().unwrap().hidden = true;
             hunt(&mut w);
-            assert!(w.animals.foragers.len() == 2 && !state(&w).done);
+            assert!(w.animals.foragers.len() == 2 && w.animals.foragers[0].a.harm == 0.0);
             w.animals.foragers[1].slug.as_mut().unwrap().hidden = false;
             hunt(&mut w);
             assert_eq!(w.animals.foragers.len(), if eaten { 1 } else { 2 });
-            assert!(state(&w).done && (w.animals.foragers[0].a.harm > 0.0) != eaten);
+            assert_eq!(w.animals.foragers[0].a.harm > HARM_JUMP, !eaten);
             assert_eq!(state(&w).gut_c > 0.0, eaten);
             if !eaten {
-                // it hunts again at once, but not the slug until the time is over
-                let harm = w.animals.foragers[0].a.harm;
-                w.animals.foragers[0].crab.as_mut().unwrap().done = false;
-                hunt(&mut w);
-                assert!(!state(&w).done && w.animals.foragers[0].a.harm == harm);
-                w.animals.foragers[0].stung_s = 0.0;
-                hunt(&mut w);
-                assert!(state(&w).done && w.animals.foragers[0].a.harm > harm);
+                assert!((w.animals.foragers[1].slug.as_ref().unwrap().store - 0.75).abs() < 1e-12);
             }
             assert!(w.drift_since(before) < 1e-12);
         }
+    }
+
+    #[test]
+    fn a_stung_crab_learns_to_leave_slugs_and_still_takes_other_prey() {
+        let mut w = hunter_and_slug(1.0);
+        let mut tries = 0;
+        for _ in 0..10 {
+            let harm = w.animals.foragers[0].a.harm;
+            hunt(&mut w);
+            tries += u32::from(w.animals.foragers[0].a.harm > harm);
+        }
+        assert!((1..=2).contains(&tries) && w.animals.foragers.len() == 2, "{tries}");
+        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        w.animals.list.push(crate::animal::tests::animal(900, x + 1.5, y));
+        hunt(&mut w);
+        assert!(w.animals.list.is_empty());
+        // days later it has half forgotten
+        w.animals.foragers[0].prey.fade(6.0 * 86_400.0);
+        (state_mut(&mut w).done, state_mut(&mut w).gut_c) = (false, 0.0);
+        let harm = w.animals.foragers[0].a.harm;
+        hunt(&mut w);
+        assert!(w.animals.foragers[0].a.harm > harm);
     }
 
     #[test]

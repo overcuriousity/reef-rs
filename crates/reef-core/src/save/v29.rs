@@ -64,7 +64,7 @@ impl Animals {
             shell_mol: f.shell_mol,
             crab: f.crab,
             fish: f.fish,
-            slug: None, stung_s: 0.0,
+            slug: None, prey: Default::default(),
         };
         crate::animal::Animals {
             list: self.list,

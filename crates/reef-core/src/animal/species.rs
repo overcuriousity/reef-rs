@@ -454,11 +454,11 @@ pub struct BerghiaDef {
     pub sting_closed: f64,
     /// The harm of a sting of an anemone as heavy as the slug.
     pub sting_harm: f64,
-    /// The harm of one sting from which it backs off with half its reserve, and for how long, s.
-    pub retreat_harm: f64,
-    pub retreat_s: f64,
-    /// Days without a meal after which it goes out in light.
-    pub bold_after_days: f64,
+    /// The harm of one sting from which it flinches and chooses anew, and how long the sting hurts, s.
+    pub flinch_harm: f64,
+    pub pain_s: f64,
+    /// How unpleasant full light is to it, days of upkeep per day.
+    pub light_dislike: f64,
     /// How many times its resting breathing it breathes out of its shelter.
     pub active_resp_mult: f64,
     /// The structural carbon from which it can mate and lay, mol, and the days since it was laid itself.
@@ -483,11 +483,12 @@ pub struct BerghiaDef {
     pub first_meal_days: f64,
     pub young_starve_days: f64,
     pub own_c: f64,
-    /// Days after a meal for which it carries stinging cells, the chance that it then drives a crab off, and
-    /// the harm to that crab.
-    pub armed_days: f64,
-    pub drives_off: f64,
-    pub wary_h: f64,
+    /// The stinging cells it carries: how much anemone fills its store, share of its structural carbon, in how long
+    /// they wear out by half, days, the share of them it discharges when seized, and the harm of a full store's
+    /// discharge to a crab as heavy as it is.
+    pub store_c: f64,
+    pub store_days: f64,
+    pub discharge: f64,
     pub crab_harm: f64,
     /// The learning numbers it starts with.
     pub seed: Learning,
@@ -1063,7 +1064,10 @@ impl AnimalDef {
                     ("berghia.bite_per_h", g.bite_per_h),
                     ("berghia.gut_share", g.gut_share),
                     ("berghia.gut_hours", g.gut_hours),
-                    ("berghia.retreat_harm", g.retreat_harm),
+                    ("berghia.flinch_harm", g.flinch_harm),
+                    ("berghia.pain_s", g.pain_s),
+                    ("berghia.store_c", g.store_c),
+                    ("berghia.store_days", g.store_days),
                     ("berghia.mate_c", g.mate_c),
                     ("berghia.lay_c", g.lay_c),
                     ("berghia.spiral_rest_days", g.spiral_rest_days),
@@ -1082,13 +1086,11 @@ impl AnimalDef {
                 for (what, v) in [
                     ("berghia.stings_per_h", g.stings_per_h),
                     ("berghia.sting_harm", g.sting_harm),
-                    ("berghia.retreat_s", g.retreat_s),
-                    ("berghia.bold_after_days", g.bold_after_days),
+                    ("berghia.light_dislike", g.light_dislike),
+                    ("berghia.crab_harm", g.crab_harm),
                     ("berghia.lay_from_days", g.lay_from_days),
                     ("berghia.remate_days", g.remate_days),
                     ("berghia.first_meal_days", g.first_meal_days),
-                    ("berghia.wary_h", g.wary_h),
-                    ("berghia.armed_days", g.armed_days),
                     ("berghia.seed.w_mate", f64::from(g.seed.w_mate)),
                     ("berghia.seed.w_harm", f64::from(g.seed.w_harm)),
                     ("berghia.seed.w_stress", f64::from(g.seed.w_stress)),
@@ -1098,8 +1100,7 @@ impl AnimalDef {
                 for (what, v) in [
                     ("berghia.sting_closed", g.sting_closed),
                     ("berghia.settle_alone", g.settle_alone),
-                    ("berghia.drives_off", g.drives_off),
-                    ("berghia.crab_harm", g.crab_harm),
+                    ("berghia.discharge", g.discharge),
                     ("berghia.seed.lr_policy", f64::from(g.seed.lr_policy)),
                     ("berghia.seed.lr_value", f64::from(g.seed.lr_value)),
                     ("berghia.seed.discount_per_day", f64::from(g.seed.discount_per_day)),
