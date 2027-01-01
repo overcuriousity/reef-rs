@@ -114,3 +114,20 @@ A tank is stopped early only when it has neither slugs, eggs nor young left.
 
 **First start, stopped on day 35.** No young had settled, and none could: corals, anemones and the gramma take practically every larva within the day before it can settle. Real spirals also hatch crawling
 young, which the model lacked (`docs/params-changelog.md`, "some hatch as crawling young"). Started again from day 30 with them, with the same questions.
+
+**Result.** From the slugs alive on day 30 (3, 4 and 3):
+
+| seed | cleared | last slug gone | anemones at the end | crawling and settled young, all | of these grown up | corals dead | crabs, day 30 to the end |
+|---|---|---|---|---|---|---|---|
+| 10 | day 73 | day 78 | 0 | 10,043 | 0 | 0 of 3 | 4 to 4 |
+| 11 | no | day 84 | 3, then 5 (day 86) | 12,805 | 0 | 0 of 3 | 4 to 1 |
+| 12 | day 44 | day 49 | 0 | 825 | 0 | 0 of 3 | 4 to 3 |
+
+1. Two of three tanks were cleared, after 1.5 and 2.5 months (design: 2 to 3). In the third, one slug was left from day 68 on; three large anemones grew back as fast as it ate.
+2. No young slug grew up, so the slugs do not replace themselves. The young eat only small anemones within 3 cm, which the grown slugs had mostly eaten, and starved. In the model they stay where they first
+   come to rest; whether real ones search on was not looked up. Keepers do find grown-up offspring in their tanks, so the model is probably too hard on the young.
+3. No first slug was alive at the end. Before the clearing, crabs took one in the tank of seed 10 and three in that of seed 11. After it, the slugs were gone within 5 days: without anemones they have no
+   stinging cells, and crabs took most before they starved. The last slug of seed 11 starved on day 84 although it ate every day.
+4. No coral died, and all grew. Crabs starved in the tank of seed 11; without a tank to compare with, that can't be put down to the slugs.
+
+The tank of seed 11 was stopped on day 86 and that of seed 12 on day 50, with no slug, egg or young left; seed 10 ran to day 89 or 90, with only starving young and no anemone.
