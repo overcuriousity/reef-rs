@@ -327,7 +327,7 @@ fn eat(w: &mut World, def: &AnimalDef, bd: &BerghiaDef, g: &mut Group, i: usize,
     w.animals.today.ate(g.species, out.ate_c);
     w.animals.species_today_mut(g.species).eaten_c += out.ate_c;
     let hours = fits * taken[0] / (bd.bite_per_h * g.n * g.c_each);
-    let sting = bd.sting_harm * (tissue / g.c_each).min(bd.young_sting_most).powf(2.0 / 3.0);
+    let sting = bd.sting_injury * (bd.sting_pain * (tissue / g.c_each).powf(2.0 / 3.0)).min(1.0);
     g.harm = (g.harm + bd.stings_per_h * bd.sting_closed * hours * sting).min(1.0);
     g.c_each += built / g.n;
     shrink(w, i, share, whole)
@@ -493,9 +493,9 @@ pub(crate) mod tests {
         assert!(g.c_each > 1.005e-6 && g.harm > 0.0 && g.unfed_s == 0.0 && g.n == 20.0, "{g:?}");
         assert!(w.corals.colonies.iter().map(|c| c.tissue_c()).sum::<f64>() < tissue);
         assert!(w.drift_since(before) < 1e-12, "{}", w.drift_since(before));
-        // an hour's stings of a closed anemone that counts as 13 times as heavy as they are, as long as they eat (a tenth of their
+        // an hour's stings of a closed anemone, as long as they eat (a tenth of their
         // body an hour, 0.6 a day), a little healed
-        let want = 4.0 * 0.5 * (0.6 / 24.0 / 0.1) * 0.002 * 13.0f64.powf(2.0 / 3.0);
+        let want = 4.0 * 0.5 * (0.6 / 24.0 / 0.1) * 0.02 * 0.002 * (tissue / 1.0e-6).powf(2.0 / 3.0);
         assert!((g.harm / want - 0.96).abs() < 0.02, "{} {want}", g.harm);
     }
 

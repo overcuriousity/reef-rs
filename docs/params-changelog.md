@@ -3616,3 +3616,14 @@ ammonia or nitrite, are sold too. The stocking numbers of the species files are 
 Written before any run that uses it. The slug rests and lays only in the rock's holes (`rock_holes`), as the crab: in one it fits into, as wide and high as 0.3 of its length (author's call, by the
 drawn body). It is nearly blind and feels a hole from 2 cm (author's call; before, it knew every crevice within 12 cm), remembers the one it used, and crawls about while it has none. Its larvae
 still settle in any crevice. As for the other animals, foul water no longer stops the keeper from buying one.
+
+## 2027-01-01: Berghia: what a sting hurts and what it harms
+
+**Changed after an outcome was seen:** the first whole 30-day check missed "three of five alive" in one of three tanks (`docs/gates-berghia.md`). Four of fifteen slugs died by chance of the harm
+of stings, as the sum of their harm predicts (3.7). At that rate hardly any would live the 6 to 18 months they do in culture on anemones. The size below comes from that lifespan, not from the check.
+
+- `sting_harm` is now `sting_pain` (0.002, unchanged): what it feels, flinches at, remembers and learns from.
+- New: `sting_injury` 0.02, the share of it that harms the body; the rest is kept out by slime and the hard bodies in its skin. The harm heals as before and can still kill. With the pain of the first
+  check it takes about one grown slug in ten in a year. That one in ten is an assumption; no measured death rate by stings was found.
+- `young_sting_most` (13) is gone. It was a bound set so that a third of the well fed young grow up. The young now have the same protection and no bound; an anemone is as much heavier than they are as it is.
+  More of the well fed will grow up than a third. How many do in reality was not found.

@@ -70,8 +70,9 @@ pub struct SlugState {
     pub at: (f32, f32),
     /// The colony of the anemone it eats at.
     pub prey: Option<u32>,
-    /// Its harm a step ago.
+    /// Its harm a step ago, and how much the anemone's stings of the last step hurt.
     pub harm_before: f32,
+    pub smart: f32,
     /// How long its last hard sting still hurts, and how long it disregards a
     /// smell it found no way to, s.
     pub pain_s: f64,
@@ -83,7 +84,7 @@ pub struct SlugState {
     pub gut: [f64; 3],
     /// The stinging cells it carries from its food, share of a full store.
     pub store: f64,
-    /// In its life, by the anemone's size (`sting_memory::size_of`): carbon eaten, mol, harm by stings, and how many.
+    /// In its life, by the anemone's size (`sting_memory::size_of`): carbon eaten, mol, how much stings hurt, and how many.
     pub ate_c: [f64; SIZES],
     pub stung: [f64; SIZES],
     pub stings: [u32; SIZES],
@@ -118,6 +119,7 @@ impl SlugState {
             at: (0.0, 0.0),
             prey: None,
             harm_before: 0.0,
+            smart: 0.0,
             pain_s: 0.0,
             no_way_s: 0.0,
             home: None,
@@ -145,7 +147,7 @@ impl SlugState {
         }
         let times = [self.since_mated_s, self.doing_s, self.pain_s, self.no_way_s, self.store, f64::from(self.walked)];
         let amounts = times.iter().chain(&self.gut).chain(&self.ate_c).chain(&self.stung);
-        let plain = [self.at.0, self.at.1, self.harm_before];
+        let plain = [self.at.0, self.at.1, self.harm_before, self.smart];
         if !amounts.clone().all(|v| v.is_finite() && *v >= 0.0) || !plain.iter().all(|v| v.is_finite()) || !self.memory.is_valid() {
             return Err("a slug's times, gut, memory, place or harm hold a number that is no quantity".into());
         }
@@ -420,7 +422,7 @@ pub(crate) fn slug_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
         c.since_mated_s += dt_s;
     }
     c.store *= (-std::f64::consts::LN_2 * dt_s / (bd.store_days * 86_400.0)).exp();
-    let hurt = f64::from(f.a.harm - c.harm_before) > bd.flinch_harm;
+    let hurt = f64::from((f.a.harm - c.harm_before).max(std::mem::take(&mut c.smart))) > bd.flinch_harm;
     c.harm_before = f.a.harm;
     if hurt {
         c.pain_s = bd.pain_s;
@@ -676,17 +678,18 @@ pub(crate) fn slugs_eat(w: &mut World, foragers: &mut [Forager]) -> bool {
         let ate = fits * taken[0];
         // the sting
         let chance = bd.stings_per_h * DT_S / 3600.0 * (bd.sting_closed + (1.0 - bd.sting_closed) * ext);
-        let harm = if rng.unit() < chance { (bd.sting_harm * (tissue / f.a.c).powf(2.0 / 3.0)).min(1.0) } else { 0.0 };
+        let pain = if rng.unit() < chance { (bd.sting_pain * (tissue / f.a.c).powf(2.0 / 3.0)).min(1.0) } else { 0.0 };
         let size = size_of(tissue);
-        f.a.harm = (f.a.harm + harm as f32).min(1.0);
+        f.a.harm = (f.a.harm + (bd.sting_injury * pain) as f32).min(1.0);
+        c.smart += pain as f32;
         c.ate_c[size] += ate;
-        c.stung[size] += harm;
-        c.stings[size] += u32::from(harm > 0.0);
+        c.stung[size] += pain;
+        c.stings[size] += u32::from(pain > 0.0);
         let got = ate / upkeep(&def, f.a.c);
         if c.remembers {
-            c.memory.met(size, harm as f32, got as f32);
+            c.memory.met(size, pain as f32, got as f32);
         }
-        c.mind.reward += (got * def.body.assim) as f32 - c.genome.learn.w_harm * harm as f32;
+        c.mind.reward += (got * def.body.assim) as f32 - c.genome.learn.w_harm * pain as f32;
         f.a.since_meal_s = 0.0;
         c.store = (c.store + ate / (bd.store_c * f.a.c)).min(1.0);
         changed |= shrink(w, i, share, last);
@@ -921,9 +924,9 @@ pub(crate) mod tests {
             let f = w.animals.foragers.last().unwrap().clone();
             let c = f.slug.unwrap();
             let want = 0.002 * (tissue / f.a.c).powf(2.0 / 3.0);
-            assert!((f64::from(f.a.harm) / want - 1.0).abs() < 1e-4 && c.stings[size_of(tissue)] == 1);
+            assert!((f64::from(c.smart) / want - 1.0).abs() < 1e-4 && (f64::from(f.a.harm) / want - 0.02).abs() < 1e-4 && c.stings[size_of(tissue)] == 1);
             assert!(c.memory.hurt(size_of(tissue)) > 0.0 && c.mind.reward < 0.05);
-            hurts.push(f.a.harm);
+            hurts.push(c.smart);
         }
         assert!(hurts[0] < hurts[1] && hurts[1] < hurts[2] && hurts[2] > 0.005, "{hurts:?}");
         // the twin of the learning test remembers nothing
@@ -941,7 +944,7 @@ pub(crate) mod tests {
             let def = def_of(&w);
             let f = w.animals.foragers.last_mut().unwrap();
             f.a.reserve = share * def.body.reserve_max * f.a.c;
-            f.a.harm = 0.006;
+            f.slug.as_mut().unwrap().smart = 0.006;
             let cache = w.build_cache();
             let mut f = w.animals.foragers.pop().unwrap();
             slug_decide(&w, &cache, &def, &mut f, DT_S);

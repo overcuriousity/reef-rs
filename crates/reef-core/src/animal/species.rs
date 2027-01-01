@@ -452,9 +452,11 @@ pub struct BerghiaDef {
     /// Stings per hour of eating at a wide open anemone, and the share of them at a closed one.
     pub stings_per_h: f64,
     pub sting_closed: f64,
-    /// The harm of a sting of an anemone as heavy as the slug.
-    pub sting_harm: f64,
-    /// The harm of one sting from which it flinches and chooses anew, and how long the sting hurts, s.
+    /// How much a sting of an anemone as heavy as the slug hurts, as harm of that size would, and the share of it that is
+    /// harm to its body: its slime and the hard bodies in its skin keep the rest out.
+    pub sting_pain: f64,
+    pub sting_injury: f64,
+    /// The pain of one sting (`sting_pain`) from which it flinches and chooses anew, and how long the sting hurts, s.
     pub flinch_harm: f64,
     pub pain_s: f64,
     /// How unpleasant full light is to it, days of upkeep per day.
@@ -478,8 +480,6 @@ pub struct BerghiaDef {
     /// The young until they are slugs of their own (`own_c`, mol C): how many times an adult's breathing per
     /// carbon, their first meal after settling, and the mean time they live without food after it, days.
     pub young_resp_mult: f64,
-    /// An anemone stings them as one at most so many times as heavy as they are.
-    pub young_sting_most: f64,
     pub first_meal_days: f64,
     pub young_starve_days: f64,
     pub own_c: f64,
@@ -1075,7 +1075,6 @@ impl AnimalDef {
                     ("berghia.partner_fine", f64::from(g.partner_fine)),
                     ("berghia.settle_near_fine", f64::from(g.settle_near_fine)),
                     ("berghia.young_resp_mult", g.young_resp_mult),
-                    ("berghia.young_sting_most", g.young_sting_most),
                     ("berghia.young_starve_days", g.young_starve_days),
                     ("berghia.own_c", g.own_c),
                     ("berghia.active_resp_mult", g.active_resp_mult),
@@ -1085,7 +1084,7 @@ impl AnimalDef {
                 }
                 for (what, v) in [
                     ("berghia.stings_per_h", g.stings_per_h),
-                    ("berghia.sting_harm", g.sting_harm),
+                    ("berghia.sting_pain", g.sting_pain),
                     ("berghia.light_dislike", g.light_dislike),
                     ("berghia.crab_pain", g.crab_pain),
                     ("berghia.lay_from_days", g.lay_from_days),
@@ -1099,6 +1098,7 @@ impl AnimalDef {
                 }
                 for (what, v) in [
                     ("berghia.sting_closed", g.sting_closed),
+                    ("berghia.sting_injury", g.sting_injury),
                     ("berghia.settle_alone", g.settle_alone),
                     ("berghia.discharge", g.discharge),
                     ("berghia.seed.lr_policy", f64::from(g.seed.lr_policy)),
