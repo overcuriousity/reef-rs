@@ -87,3 +87,17 @@ The holes got another shape and other places while the fifth run was under way (
 
 The four that died on their own died of the harm of stings: the sum of their daily harm predicts 3.7. So a sting's harm is set from the lifespan now (`docs/params-changelog.md`). By the coordinator's
 decision the three tanks with slugs run again (sixth run), under unchanged conditions, with the holes' final shape; the tanks without slugs are those of the fifth run.
+
+**Result of the sixth run, 2027-01-01 (repeat after the sting change): passed**, all four conditions in all three tanks. Two tanks end on the lowest number of slugs allowed.
+
+| seed | slugs alive, of 5 (at least 3) | taken by crabs / died | crawled without lamp light, days 1 to 30 (at least 2/3) | anemones, day 0 to 30 (without slugs) | their tissue, mol C (without slugs) | corals dead that live without slugs |
+|---|---|---|---|---|---|---|
+| 10 | 3 | 2 / 0 | 0.86 | 24 to 9 (39) | 0.0053 to 0.0039 (0.0109) | none |
+| 11 | 4 | 1 / 0 | 0.86 | 25 to 11 (43) | 0.0075 to 0.0056 (0.0110) | none |
+| 12 | 3 | 2 / 0 | 0.88 | 26 to 6 (39) | 0.0044 to 0.0026 (0.0078) | none |
+
+What it does not show:
+- Crabs took 5 of 15 slugs in a month (3 of 15 in the fifth run). No count of how often crabs take a live Berghia was found, so that rate is unchecked.
+- No young slug had settled by day 30, so whether the slugs replace themselves is open.
+- Nothing was cleared: the anemones left are fewer, but hold half to three quarters of the tissue of day 0.
+- The tanks without slugs ran with the holes' earlier shape.
