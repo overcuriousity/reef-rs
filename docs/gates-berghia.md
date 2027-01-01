@@ -34,3 +34,8 @@ What it does not show:
 - In a tank, slugs that leave the large anemones until they are hungry spare the ones that breed, so clearing it may take longer than the design's sum says.
 
 Data and the script that judges them: `berghia/learning-test/` in the project's files.
+
+## The first network again, with mating and laying (2027-01-01)
+
+`reef seed-berghia`, 3 days, 6 slugs: 90.9 % of 3,988 samples of another tank (90 needed), 88.4 % of the 2,441 hard ones (80 needed). The learning test above was
+run with the network before this one and was not repeated.

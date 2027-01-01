@@ -75,6 +75,7 @@ remate_days = { value = 7.0, unit = "days after which it looks for a partner aga
 settle_alone = { value = 0.26, unit = "share of larvae that settle without an anemone near", source = "26 % (8)" }
 settle_near_fine = { value = 10.0, unit = "fine cells of 3 mm", source = "author's call: 3 cm; most settle near anemones (8)" }
 young_resp_mult = { value = 3.0, unit = "times the adult's breathing per carbon, until 3 mm", source = "assumption, as the larva's" }
+young_sting_most = { value = 13.0, unit = "times its own carbon, the most an anemone's tissue counts for in a sting", source = "assumption: so small an animal touches a few stinging cells, not the whole anemone; set by a sum so that about a third of the well fed reach 3 mm, since young are raised in numbers on whole small anemones (7, 8)" }
 first_meal_days = { value = 3.5, unit = "days after settling", source = "3 to 4 days (8)" }
 young_starve_days = { value = 3.0, unit = "days without food until death, mean", source = "assumption: within days (design)" }
 own_c = { value = 2.1e-6, unit = "mol C from which a young one is a slug of its own", source = "derived: 3 mm (design), as c_adult" }

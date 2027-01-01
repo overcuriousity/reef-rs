@@ -3571,8 +3571,9 @@ Written before any run that uses it. Not in any release.
 
 - `animals/berghia/species.toml`: the egg's carbon (1.0e-9 before, a placeholder; now 2.7e-8), spirals, mating, larvae and young, each with its source.
 - The young until 3 mm are groups. They eat as much of their body a day as a grown slug can (`gut_share` and `gut_hours`, 0.6), only anemones under 1e-4 mol C
-  within 3 cm, the smallest first, torn pieces too, and are stung by the grown slug's rule. So very small young can live on pieces only (an outcome of the rule, not checked
-  against a source). No survival rate is set.
+  within 3 cm, the smallest first, torn pieces too, and are stung by the grown slug's rule, an anemone counting for at most 13 times their own weight. (Without that bound a sum gives under one in
+  10,000 alive at 3 mm on a small anemone, yet they are raised on those in numbers; with it about a third of the well fed. So their losses to stings are in effect set,
+  from no measured rate. Those to hunger, drift and enemies follow from the tank.) Changed the same day, before any run.
 - A slug finds anemones heavier than a torn piece or than a tenth of itself, whichever is less (before: than a piece). Slugs above 8 mm see no difference.
 - The crab has slugs as prey, and eats spirals and groups its claws reach. A slug that ate within three days drives it off four times in five.
 - The gramma takes the slug's larvae. Those of the snail and the crab it still does not, though it might: tanks with them were checked without.

@@ -478,6 +478,8 @@ pub struct BerghiaDef {
     /// The young until they are slugs of their own (`own_c`, mol C): how many times an adult's breathing per
     /// carbon, their first meal after settling, and the mean time they live without food after it, days.
     pub young_resp_mult: f64,
+    /// An anemone stings them as one at most so many times as heavy as they are.
+    pub young_sting_most: f64,
     pub first_meal_days: f64,
     pub young_starve_days: f64,
     pub own_c: f64,
@@ -1068,6 +1070,7 @@ impl AnimalDef {
                     ("berghia.partner_fine", f64::from(g.partner_fine)),
                     ("berghia.settle_near_fine", f64::from(g.settle_near_fine)),
                     ("berghia.young_resp_mult", g.young_resp_mult),
+                    ("berghia.young_sting_most", g.young_sting_most),
                     ("berghia.young_starve_days", g.young_starve_days),
                     ("berghia.own_c", g.own_c),
                     ("berghia.active_resp_mult", g.active_resp_mult),
