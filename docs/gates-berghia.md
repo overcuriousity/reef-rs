@@ -130,4 +130,4 @@ young, which the model lacked (`docs/params-changelog.md`, "some hatch as crawli
    stinging cells, and crabs took most before they starved. The last slug of seed 11 starved on day 84 although it ate every day.
 4. No coral died, and all grew. Crabs starved in the tank of seed 11; without a tank to compare with, that can't be put down to the slugs.
 
-The tank of seed 11 was stopped on day 86 and that of seed 12 on day 50, with no slug, egg or young left; seed 10 ran to day 89 or 90, with only starving young and no anemone.
+The tank of seed 11 was stopped on day 86 and that of seed 12 on day 50, with no slug, egg or young left; seed 10 ran to day 90, with only starving young and no anemone.

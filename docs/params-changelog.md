@@ -3639,3 +3639,14 @@ spirals shaken by air did all hatch as larvae. Here the spirals lie in the rock'
 - New: `hatch_crawling` 0.5, the mean share that hatches crawling. Each spiral draws its own, from none to all, since the source says the share differs considerably and gives no number. The half is an assumption.
 - New: `young_crawl_fine` 100 (30 cm), how far they spread over the crevices before their first meal (assumption).
 - Nothing else is changed: they eat, starve, are stung and are caught by crabs as the settled larvae are. How fast corals and the gramma take larvae stays as it was; both are assumptions too.
+
+## 2027-01-01: Berghia: the young search for food
+
+**Changed after an outcome was seen:** in the 90-day run none of 23,000 young grew up (`docs/gates-berghia.md`); they starved where they first came to rest. Real ones do not stay: within a day of changing they gather at the
+feet of anemones, crawl about at random, and come back to eat at 3 to 4 days (8).
+
+- The young crawl from crevice to crevice until they smell, within 3 cm as before (`settle_near_fine`), an anemone small enough to eat, and stay there. When it is eaten they crawl on.
+- New: `young_speed` 0.2 mm/s and `young_turn_m` 1 cm, both assumptions. They replace `young_crawl_fine`: crawling young start at their spiral instead of being spread over 30 cm.
+- Unchanged: they eat only small anemones. Keepers say the same: the young draw back from large ones (wetwebmedia.com/aiptasiaantoine.htm).
+- **Stays a fixed rule:** random crawling, and stopping at the smell of food. Until 3 mm the young are counted in groups and have no network of their own, since a spiral gives up to 2,000; each gets its own, a mix of its parents',
+  at 3 mm. A group moves as one, so it finds food or starves as one. Light and stings do not turn them away.

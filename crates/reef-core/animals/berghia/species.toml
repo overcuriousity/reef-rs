@@ -74,7 +74,8 @@ first_eggs = { value = 70.0, unit = "eggs in its first spiral; twice as many in 
 partner_fine = { value = 100.0, unit = "fine cells of 3 mm", source = "author's call, as the crab: 30 cm; sea slugs follow each other's slime, which is not simulated" }
 remate_days = { value = 7.0, unit = "days after which it looks for a partner again", source = "author's call" }
 hatch_crawling = { value = 0.5, unit = "mean share of a spiral that hatches as crawling young; any share from none to twice this, drawn for each", source = "undisturbed spirals release both, in shares that differ considerably (8); no share is given: half is an assumption" }
-young_crawl_fine = { value = 100.0, unit = "fine cells of 3 mm", source = "assumption: 30 cm; they crawl at random for the 3 to 4 days before their first meal (8), and a body length (0.2 mm) a second with a turn every cm would bring them about 1 m" }
+young_speed = { value = 2.0e-4, unit = "m per s, until 3 mm", source = "assumption: a body length (0.2 mm, 9) a second, a fifth of the grown one's; no speed was found" }
+young_turn_m = { value = 0.01, unit = "m crawled before it turns", source = "assumption; they crawl at random (8)" }
 settle_alone = { value = 0.26, unit = "share of larvae that settle without an anemone near", source = "26 % (8)" }
 settle_near_fine = { value = 10.0, unit = "fine cells of 3 mm", source = "author's call: 3 cm; most settle near anemones (8)" }
 young_resp_mult = { value = 3.0, unit = "times the adult's breathing per carbon, until 3 mm", source = "assumption, as the larva's" }
