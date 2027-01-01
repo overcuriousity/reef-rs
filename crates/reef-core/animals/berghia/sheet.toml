@@ -1,27 +1,21 @@
-# The sheet of Berghia: what a keeper reads about it.
-#
-# Every care statement says what the slug does in this simulation, and names what it rests on.
+# The sheet of Berghia: what a keeper reads about it. Keep it short; what each number rests on is in species.toml.
 
-summary = "A small sea slug that eats glass anemones and nothing else. It hides by day and looks for them by smell at night."
+summary = "A small sea slug that eats only glass anemones."
 
-origin = "Florida Keys, among mangroves and rubble with glass anemones."
+origin = "Florida Keys, among mangroves and rubble."
 
 [[care]]
-text = "It needs glass anemones. When they are gone it starves within about a week or two."
-source = "Sellers' and keepers' reports, and two trials (the design 2026-12-30)"
+text = "Starves within one to two weeks without glass anemones."
+source = "Silva et al. 2021, Animals 11:2200"
 
 [[care]]
-text = "You will rarely see it by day. Give it weeks: it eats at night, one anemone at a time."
-source = "The design 2026-12-30"
+text = "Active at night. A pale slug is hungry."
+source = "SICB abstract P2-85 (read 2026); Sea Slug Forum (read 2027)"
 
 [[care]]
-text = "A large anemone stings it. It remembers for some days which ones hurt and leaves them until it is hungry."
-source = "The design 2026-12-30; that this species learns is an assumption, taken from a larger sea slug"
+text = "Two are needed to breed."
+source = "Taraporevala et al. 2022, Integr. Org. Biol. 4:obac030"
 
 [[care]]
-text = "Two grown ones mate and each lays white egg spirals in its shelter. The young settle on small anemones; most are lost."
-source = "Carroll and Kempf 1990 and later rearing reports (the design 2026-12-30); how many young the stings kill is an assumption"
-
-[[care]]
-text = "Rubble crabs kill it, and the overflow can carry it off. One that has eaten in the last days often drives a crab off with the stings it has kept."
-source = "The design 2026-12-30"
+text = "Crabs may kill it."
+source = "saltwateraquariumblog.com (read 2026)"

@@ -276,8 +276,8 @@ export class Inspector {
     }
     if (a.fish) parts.push(this.el("h3", "Food expected, by hour and place"), ...this.memoryMap(a.fish.expects));
     if (a.slug) {
-      const words = (e) => e.known < 0.1 ? "not known yet" : `${e.hurt < 0.1 ? "hardly hurt" : e.hurt < 0.5 ? "hurt a little" : "hurt a lot"} for what they give`;
-      parts.push(this.el("h3", "What it expects of glass anemones"), this.facts(a.slug.expects.map((e) => [e.size, words(e)])));
+      const words = (e) => e.known < 0.1 ? "unknown" : e.hurt < 0.1 ? "harmless" : e.hurt < 0.5 ? "sting a little" : "sting a lot";
+      parts.push(this.el("h3", "Anemones it remembers"), this.facts(a.slug.expects.map((e) => [e.size, words(e)])));
     }
     parts.push(this.stamp());
     // a forager (it has a brain or sex) can be taken out singly; a swarm animal cannot
@@ -308,9 +308,9 @@ export class Inspector {
       ["doing", s.hidden ? "hidden in its shelter" : SLUG_DOING[s.doing] ?? s.doing],
       ["length", `${Math.round(s.length_mm)} mm`],
       ["full", `${Math.round(100 * s.gut)} %`],
-      ["stings taken", String(s.stings.reduce((n, v) => n + v, 0))],
-      ["can lay fertile eggs", s.can_lay ? "yes, it has mated" : "no, it needs a partner"],
-      ["egg spirals laid", s.unhatched > 0 ? `${s.spirals}, ${s.unhatched} not hatched yet` : String(s.spirals)],
+      ["stings", String(s.stings.reduce((n, v) => n + v, 0))],
+      ["mated", s.can_lay ? "yes" : "no"],
+      ["egg spirals", s.unhatched > 0 ? `${s.spirals} (${s.unhatched} unhatched)` : String(s.spirals)],
     ];
   }
 
