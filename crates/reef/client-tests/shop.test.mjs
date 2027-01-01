@@ -58,6 +58,7 @@ test("a_card_per_species_and_colour_form_and_sold_animals", () => {
   assert.equal(cards[0].title, "Pocillopora damicornis, pink");
   assert.equal(cards[0].portrait, "pocillopora_pink_portrait.png");
   assert.equal(cards[2].portrait, "xenia_cream_portrait.png");
+  assert.equal(cards[3].portrait, "trochus_portrait.png");
   assert.equal(cards[0].checks.length, 3);
   assert.equal(cards[0].summary, "Fast-growing branching coral.");
   assert.equal(cards[0].fitLine, "Places: 212");

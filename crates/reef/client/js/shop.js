@@ -45,7 +45,7 @@ export function cardsOf(answers) {
         swims: Boolean(a.swims),
         stock: typeof a.stock === "number" ? a.stock : 0,
         soft: false,
-        portrait: null,
+        portrait: `${a.name}_portrait.png`,
         searchText: [a.name, a.latin, "animal", a.origin || "", sheet.summary || "",
           ...((a.needs && a.needs.feeds_on) || [])].join(" ").toLowerCase(),
       }];
@@ -106,7 +106,7 @@ export function animalCardsOf(hello) {
     checks: [],
     fitLine: `Suggested: ${a.suggested == null ? "?" : a.suggested}`,
     stock: typeof a.stock === "number" ? a.stock : 0,
-    portrait: null,
+    portrait: `${a.name}_portrait.png`,
     searchText: `${a.name} ${a.latin} animal`.toLowerCase(),
   }));
 }
