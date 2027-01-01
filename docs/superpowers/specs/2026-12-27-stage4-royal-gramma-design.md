@@ -27,7 +27,7 @@ Stage 4 keeps the two proofs of the master spec (section 13):
 
 ## Non-goals
 
-- Breeding, sexes, a second gramma, other fish. Grammas are territorial; the shop sells one a tank.
+- Breeding, sexes, a second gramma, other fish. Grammas are territorial; the shop advises one a tank.
   With no young, nothing of the fish is inherited or evolves in this stage.
 - Cleaning parasites off other fish (FishBase lists it): there are neither parasites nor other fish.
 - Other animals chasing or eating the fish.
@@ -171,7 +171,9 @@ Visitors without the key are not seen, and evaluation runs have no keeper.
   screenshots; that does not hold up the other parts.
 - The inspector shows what it is doing, how full it is, and its memory as a small map: where and at
   what hours it expects food.
-- The shop sells one a tank, once ammonia and nitrite are at rest; Remove takes it out.
+- The shop advises one a tank and water with ammonia and nitrite at rest, but sells more, into any water
+  (owner, 2027-01-01); Remove takes it out. Of two at one hole the bigger has it; that they chase each
+  other is not simulated.
 - Automatic feeding gets a share for the fish, 10 % of its carbon a day, within the tank's cap. A small
   gramma burns about 4 %, a fifth dissolves and some is missed. A tank with a fish gets it in two meals,
   10:00 and 16:00, instead of one at noon; the fish can hold half a day's need at once.
