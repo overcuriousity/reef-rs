@@ -473,6 +473,9 @@ pub struct BerghiaDef {
     /// How far it finds a partner, fine cells, and the days after which it looks for one again.
     pub partner_fine: f32,
     pub remate_days: f64,
+    /// The mean share of a spiral that hatches as crawling young instead of larvae, and how far those spread, fine cells.
+    pub hatch_crawling: f64,
+    pub young_crawl_fine: f32,
     /// The share of larvae that settle without an anemone near, and how near the others settle, fine
     /// cells, which is also how far the young find food.
     pub settle_alone: f64,
@@ -1073,6 +1076,7 @@ impl AnimalDef {
                     ("berghia.spiral_rest_days", g.spiral_rest_days),
                     ("berghia.first_eggs", g.first_eggs),
                     ("berghia.partner_fine", f64::from(g.partner_fine)),
+                    ("berghia.young_crawl_fine", f64::from(g.young_crawl_fine)),
                     ("berghia.settle_near_fine", f64::from(g.settle_near_fine)),
                     ("berghia.young_resp_mult", g.young_resp_mult),
                     ("berghia.young_starve_days", g.young_starve_days),
@@ -1099,6 +1103,7 @@ impl AnimalDef {
                 for (what, v) in [
                     ("berghia.sting_closed", g.sting_closed),
                     ("berghia.sting_injury", g.sting_injury),
+                    ("berghia.hatch_crawling", g.hatch_crawling),
                     ("berghia.settle_alone", g.settle_alone),
                     ("berghia.discharge", g.discharge),
                     ("berghia.seed.lr_policy", f64::from(g.seed.lr_policy)),

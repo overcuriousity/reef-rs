@@ -111,3 +111,6 @@ Goes on from day 30 of the sixth run: three tanks with slugs, none without, noth
 4. Which corals die? Without tanks to compare with, a dead coral can't be put down to the slugs.
 
 A tank is stopped early only when it has neither slugs, eggs nor young left.
+
+**First start, stopped on day 35.** No young had settled, and none could: corals, anemones and the gramma take practically every larva within the day before it can settle. Real spirals also hatch crawling
+young, which the model lacked (`docs/params-changelog.md`, "some hatch as crawling young"). Started again from day 30 with them, with the same questions.

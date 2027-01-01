@@ -3627,3 +3627,15 @@ of stings, as the sum of their harm predicts (3.7). At that rate hardly any woul
   check it takes about one grown slug in ten in a year. That one in ten is an assumption; no measured death rate by stings was found.
 - `young_sting_most` (13) is gone. It was a bound set so that a third of the well fed young grow up. The young now have the same protection and no bound; an anemone is as much heavier than they are as it is.
   More of the well fed will grow up than a third. How many do in reality was not found.
+
+## 2027-01-01: Berghia: some hatch as crawling young
+
+**Changed after an outcome was seen:** by day 36 no young slug had settled in any tank. Of 1,900 larvae put in by hand 1 % were adrift after a day without the gramma (corals and anemones catch them) and, with it,
+fewer than one; they can settle only after a day. Keepers find young slugs in tanks with corals and say that the offspring clear the tank.
+
+Source 8 of the design (Carroll and Kempf 1990), read again, says what was left out: from a spiral left undisturbed some hatch as larvae and others change inside the egg and hatch as crawling young. Only from
+spirals shaken by air did all hatch as larvae. Here the spirals lie in the rock's holes, so they count as undisturbed.
+
+- New: `hatch_crawling` 0.5, the mean share that hatches crawling. Each spiral draws its own, from none to all, since the source says the share differs considerably and gives no number. The half is an assumption.
+- New: `young_crawl_fine` 100 (30 cm), how far they spread over the crevices before their first meal (assumption).
+- Nothing else is changed: they eat, starve, are stung and are caught by crabs as the settled larvae are. How fast corals and the gramma take larvae stays as it was; both are assumptions too.

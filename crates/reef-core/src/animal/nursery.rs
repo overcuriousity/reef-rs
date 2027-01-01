@@ -1,6 +1,6 @@
 //! The slugs' offspring until each is a slug of its own (design 2026-12-30-berghia-design.md, section 4):
 //! egg spirals that stay where they were laid, and settled young, kept as groups at a place on the rock.
-//! Between the two they drift as a cohort (`larvae`). How many live is no number of its own: it follows
+//! Between the two some drift as a cohort (`larvae`); the others hatch as young that crawl. How many live is no number of its own: it follows
 //! from what eats them and what they find to eat.
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use crate::world::{Cache, World};
 
 const DAY_S: f64 = 86_400.0;
 const SALT_SETTLE: u64 = 0xBE46_0010;
+const SALT_HATCH: u64 = 0xBE46_0013;
 const SALT_DIE: u64 = 0xBE46_0011;
 const SALT_GENES: u64 = 0xBE46_0012;
 /// Young of one mother at one place that settled within so long of each other are one group, s (author's
@@ -27,6 +28,8 @@ const SALT_GENES: u64 = 0xBE46_0012;
 const ONE_GROUP_S: f64 = DAY_S;
 /// What the young leave of an anemone that is less than this share of a torn piece is eaten too (author's call).
 const CRUMB: f64 = 0.05;
+/// In how many bunches the crawling young of a spiral spread over the rock (author's call; it keeps the number of groups small).
+const BUNCHES: u64 = 10;
 
 /// A place on the rock: its layer, whether on the rock's face, its fine cell.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,18 +141,51 @@ fn to_particles(w: &mut World, c: f64) {
 /// One body step of `dt_s` of the nursery, after the open water's: spirals hatch, larvae settle, the young live. Returns
 /// whether an anemone's shape changed.
 pub(crate) fn nursery_turn(w: &mut World, cache: &Cache, o2_share: f64, dt_s: f64) -> bool {
-    hatch(w, dt_s);
+    hatch(w, cache, dt_s);
     settle(w, cache);
     live(w, o2_share, dt_s)
 }
 
-/// Spirals whose time is up hatch: their larvae drift.
-fn hatch(w: &mut World, dt_s: f64) {
+/// The crevices of the rock.
+fn crevices(w: &World, cache: &Cache) -> Vec<Spot> {
+    let rock = cache.pool_sites.iter().filter(|s| crate::animal::crab::is_rock(w, s.slot));
+    rock.filter_map(|s| s.cells.first().map(|&(x, y)| Spot { layer: s.layer, on_face: s.face, x, y })).collect()
+}
+
+/// Spirals whose time is up hatch: some of their young have changed in the egg and crawl (`hatch_crawling`), the rest drift as larvae.
+fn hatch(w: &mut World, cache: &Cache, dt_s: f64) {
     for mut s in std::mem::take(&mut w.animals.nursery.spirals) {
-        let Some(def) = w.animals.defs.get(s.species as usize) else { continue };
+        let Some(def) = w.animals.defs.get(s.species as usize).cloned() else { continue };
         s.left_s -= dt_s * def.body.q10.powf((w.temp_c - 25.0) / 10.0);
         if s.left_s > 0.0 {
             w.animals.nursery.spirals.push(s);
+            continue;
+        }
+        let Some(bd) = &def.berghia else { continue };
+        let mut rng = Rng::new(w.cfg.seed ^ SALT_HATCH, w.step, s.id);
+        // (the share differs much from spiral to spiral: any from none to twice the mean)
+        let crawl = (s.eggs * (2.0 * bd.hatch_crawling * rng.unit()).min(1.0)).round();
+        let (x, y) = (f32::from(s.at.x) + 0.5, f32::from(s.at.y) + 0.5);
+        let places: Vec<Spot> = crevices(w, cache).into_iter().filter(|p| p.far(x, y) <= bd.young_crawl_fine).collect();
+        if !places.is_empty() && crawl >= 1.0 {
+            s.eggs -= crawl;
+            let bunches = BUNCHES.min(crawl as u64);
+            for k in 0..bunches {
+                let n = (crawl * (k + 1) as f64 / bunches as f64).floor() - (crawl * k as f64 / bunches as f64).floor();
+                let at = places[(rng.unit() * places.len() as f64) as usize];
+                let id = w.animals.next_id;
+                w.animals.next_id += 1;
+                let (age_s, parents) = (def.body.brood_days * DAY_S, s.parents.clone());
+                w.animals.nursery.groups.push(Group { id, species: s.species, mother: s.mother, at, n, c_each: s.c_each, age_s, settled_s: 0.0, unfed_s: 0.0, harm: 0.0, parents });
+            }
+            w.animals.water.today.settled += crawl;
+            w.animals.today.born += crawl as u64;
+            let day = w.animals.species_today_mut(s.species);
+            day.born += crawl as u64;
+            day.settled += crawl;
+        }
+        if s.eggs < 1.0 {
+            to_particles(w, s.eggs * s.c_each);
             continue;
         }
         let dials = crate::behaviour::starting_dials(&def.dials);
@@ -175,12 +211,7 @@ fn settle(w: &mut World, cache: &Cache) {
     if !w.animals.water.cohorts.iter().any(ready) {
         return;
     }
-    let all: Vec<Spot> = cache
-        .pool_sites
-        .iter()
-        .filter(|s| crate::animal::crab::is_rock(w, s.slot))
-        .filter_map(|s| s.cells.first().map(|&(x, y)| Spot { layer: s.layer, on_face: s.face, x, y }))
-        .collect();
+    let all = crevices(w, cache);
     for i in 0..w.animals.water.cohorts.len() {
         let c = &w.animals.water.cohorts[i];
         let Some(def) = w.animals.defs.get(c.species as usize).cloned() else { continue };
@@ -445,23 +476,52 @@ pub(crate) mod tests {
 
     #[test]
     fn a_spiral_hatches_when_its_time_is_up() {
-        let (mut w, _, at) = with_anemone();
+        let (mut w, cache, at) = with_anemone();
+        let (species, _) = def_of(&w);
+        w.animals.defs[species as usize].berghia.as_mut().unwrap().hatch_crawling = 0.0;
         spiral(&mut w, at, 300.0, 1e6);
         let before = start(&w);
-        hatch(&mut w, MINUTE);
+        hatch(&mut w, &cache, MINUTE);
         assert_eq!((w.animals.nursery.spirals.len(), w.animals.water.cohorts.len()), (1, 0));
         w.animals.nursery.spirals[0].left_s = 1.0;
-        hatch(&mut w, MINUTE);
+        hatch(&mut w, &cache, MINUTE);
         assert_eq!((w.animals.nursery.spirals.len(), w.animals.water.cohorts[0].larvae), (0, 300.0));
         assert!(w.drift_since(before) < 1e-15);
         w.animals.check().unwrap();
     }
 
     #[test]
+    fn some_of_a_spiral_hatch_as_crawling_young() {
+        let (w, cache, at) = with_anemone();
+        let far = def_of(&w).1.berghia.unwrap().young_crawl_fine;
+        let mut shares = Vec::new();
+        for id in 0..40 {
+            let mut w = w.clone();
+            spiral(&mut w, at, 300.0, 1.0);
+            w.animals.nursery.spirals[0].id = id;
+            let before = start(&w);
+            hatch(&mut w, &cache, MINUTE);
+            let groups = &w.animals.nursery.groups;
+            let crawl: f64 = groups.iter().map(|g| g.n).sum();
+            let drift: f64 = w.animals.water.cohorts.iter().map(|c| c.larvae).sum();
+            assert_eq!(crawl + drift, 300.0);
+            assert!(groups.len() <= 10 && groups.iter().all(|g| g.n >= 1.0 && g.at.far(f32::from(at.x) + 0.5, f32::from(at.y) + 0.5) <= far));
+            assert!(w.drift_since(before) < 1e-15);
+            w.animals.check().unwrap();
+            shares.push(crawl / 300.0);
+        }
+        let mean = shares.iter().sum::<f64>() / 40.0;
+        assert!((mean - 0.5).abs() < 0.15, "{mean}");
+        assert!(shares.iter().any(|s| *s < 0.25) && shares.iter().any(|s| *s > 0.75), "it differs from spiral to spiral");
+    }
+
+    #[test]
     fn larvae_settle_by_anemones_and_most_drift_on_without() {
         let (mut w, cache, _) = with_anemone();
+        let (species, _) = def_of(&w);
+        w.animals.defs[species as usize].berghia.as_mut().unwrap().hatch_crawling = 0.0;
         spiral(&mut w, Spot { layer: Layer3::Rock, on_face: false, x: 0, y: 0 }, 400.0, 1.0);
-        hatch(&mut w, MINUTE);
+        hatch(&mut w, &cache, MINUTE);
         let c = &mut w.animals.water.cohorts[0];
         (c.settled, c.larvae) = (200.0, 200.0);
         let mut bare = w.clone();

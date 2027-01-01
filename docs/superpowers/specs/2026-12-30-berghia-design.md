@@ -127,7 +127,8 @@ Remove has now (0.3; assumption). Several slugs may eat at one anemone.
 ### 4. Eggs and young
 
 - Eggs are paid from the slug's reserve; a well fed one lays up to two spirals a week. A spiral stays where it was laid, is visible, and hatches after 11 to 12 days.
-- Larvae drift for 1 to 3 days on yolk. Existing rules take many: the overflow, corals, anemones, the gramma.
+- Part of each spiral, half on average, hatches as crawling young that never drift and spread over the rock nearby (8; added 2027-01-01).
+- The others are larvae: they drift for 1 to 3 days on yolk. Existing rules take many: the overflow, corals, anemones, the gramma.
 - Settled young are kept as groups at a place on the rock, a count and their carbon, until 3 mm; then each is a slug of its own. A
   thousand eggs a spiral would otherwise be too many animals to compute. They eat only small anemones near them and starve
   within days if there are none. No survival rate is set; it is what comes of this.
