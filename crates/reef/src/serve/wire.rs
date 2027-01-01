@@ -302,8 +302,8 @@
 //!   layer's 20 % in two (`[0.1, 0.1, 0.1, 0.1667, 0.1667, 0.1667, 0.1, 0.1]`).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `glass_tile`: the edge of a tile of the film on the front glass, in cells (4).
-//! - `holes`: the holes in the rock's face, each `[x, y, wide, high]`: the cell it is centred on and its size,
-//!   mm. A hidden crab, slug or fish is in the one at its cell.
+//! - `holes`: the holes in the rock's face, each `[x, y, wide, high, lean]`: the cell it is centred on, its size,
+//!   mm, and how far its long way leans from level, radians. A hidden crab, slug or fish is in the one at its cell.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).

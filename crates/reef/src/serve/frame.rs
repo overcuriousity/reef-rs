@@ -191,8 +191,9 @@ pub struct Hello {
     pub band_centres_nm: [f64; N_BANDS],
     /// The edge of a glass tile, environment cells (`reef_core::glass::GLASS_TILE`).
     pub glass_tile: usize,
-    /// The holes in the rock: the cell each is centred on, and how wide and how high it is, mm.
-    pub holes: Vec<(u16, u16, f32, f32)>,
+    /// The holes in the rock: the cell each is centred on, and how wide and how high it is, mm, and
+    /// how far its long way leans from level, radians, its right end down.
+    pub holes: Vec<(u16, u16, f32, f32, f32)>,
     pub lamp_channels: Vec<String>,
     pub max_viewers: usize,
     /// Seconds of tank time per step.
@@ -579,7 +580,7 @@ pub fn hello(world: &World, max_viewers: usize) -> Hello {
         slab_share: slab_shares().map(|s| s as f32),
         band_centres_nm: std::array::from_fn(band_centre_nm),
         glass_tile: reef_core::glass::GLASS_TILE,
-        holes: world.rock_holes().iter().map(|h| (h.x, h.y, h.wide_mm, h.high_mm)).collect(),
+        holes: world.rock_holes().iter().map(|h| (h.x, h.y, h.wide_mm, h.high_mm, h.lean)).collect(),
         lamp_channels: world.equip.lamp.channels.iter().map(|c| c.name.clone()).collect(),
         max_viewers,
         step_s: DT_S as u32,
