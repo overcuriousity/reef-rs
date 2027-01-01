@@ -234,6 +234,8 @@ pub(crate) struct Cache {
     /// The pool sites in slot order, and the neighbouring sites hidden animals crawl between,
     /// as slot pairs (`World::pool_sites`).
     pub(crate) pool_sites: Vec<PoolSite>,
+    /// The holes in the rock, in slot order (`World::rock_holes`).
+    pub(crate) rock_holes: Vec<crate::rock_holes::RockHole>,
     pub(crate) pool_pairs: Vec<(u32, u32)>,
     /// The pairs only burrowing species crawl along besides `pool_pairs`: neighbouring rock and
     /// sand slots, each rock slot with its inside, the face with its inside, and the insides of
@@ -1192,6 +1194,11 @@ impl World {
         (sites.into_values().collect(), pairs.into_iter().collect(), burrow_pairs)
     }
 
+    /// The holes in the tank's rock (`rock_holes`), in slot order.
+    pub fn rock_holes(&self) -> Vec<crate::rock_holes::RockHole> {
+        crate::rock_holes::rock_holes(&self.grid, &self.front, self.cfg.seed)
+    }
+
     /// Gives every pool site of `cache` a pool of every species that hides in pools (empty, with
     /// the species' starting dials), and drops pools with fewer than `pool::EMPTY_HEADS` heads
     /// whose site has no cell any more, their carbon left given off to the open water as
@@ -1596,7 +1603,7 @@ impl World {
     }
 
     /// The pair of crabs live rock always brings (owner, 2026-12-20): of the first crab species, one
-    /// grown female and one grown male, each hidden in its own shelter (`crab::is_rock`) drawn by
+    /// grown female and one grown male, each hidden in its own hole in the rock (`crab::open_holes`) drawn by
     /// the seed (`SALT_ROCK_CRABS`), with half its greatest reserve, at the start of its adult
     /// stage and at a drawn time of its moult cycle. Their bodies are taken from the pores' dead
     /// material at the biomass ratios, from each slot in proportion to what it can give, at most
@@ -1610,9 +1617,9 @@ impl World {
         let def = self.animals.defs[sp].clone();
         let Some(cd) = &def.crab else { return false };
         let held: Vec<u32> = self.animals.foragers.iter().filter_map(crab_life::shelter_of).collect();
-        let (all, _, _) = self.pool_sites();
-        let mut sites: Vec<_> =
-            all.into_iter().filter(|s| crab::is_rock(self, s.slot) && !s.cells.is_empty() && !held.contains(&s.slot)).collect();
+        let girth = crab::girth(&def, Forager::of(&def, sp as u16, 0).a.c);
+        let free = |h: &crate::rock_holes::RockHole| h.fits(girth) && !held.contains(&h.slot);
+        let mut sites: Vec<_> = crab::open_holes(self).into_iter().filter(|(h, _)| free(h)).map(|(_, s)| s).collect();
         if sites.len() < 2 || self.animals.foragers.len() + 2 > self.params.animal.max_foragers {
             return false;
         }
@@ -2394,6 +2401,7 @@ impl World {
         let (pool_sites, pool_pairs, burrow_pairs) = self.pool_sites();
         let mut cache = Cache {
             pool_sites,
+            rock_holes: self.rock_holes(),
             pool_pairs,
             burrow_pairs,
             full_pool_m3: self.full_pool_m3(),
@@ -3592,7 +3600,7 @@ impl World {
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
     /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
     /// by draw and the mother's signature with `animal.scent_individual` noise. A crab settles at
-    /// one of the rock's shelters (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
+    /// one of the rock's holes (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
     /// hard skin of its size without a shell yet. Returns false, and changes nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};

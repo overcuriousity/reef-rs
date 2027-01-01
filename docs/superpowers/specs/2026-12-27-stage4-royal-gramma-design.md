@@ -117,9 +117,11 @@ way round; full, it stops eating.
 | hover | within about 20 cm of the hole, belly to the nearest rock, taking what drifts by |
 | forage | further out in open water, toward food it sees |
 | wait | at the place where its memory expects food |
-| explore | looks around the tank; may find a better hole |
+| explore | looks around the tank |
 
-**The hole** is a shelter in the rock as the crab's, one animal to a shelter. A gramma does not take
+**The hole** is one of the rock's own holes (`rock_holes.rs`, owner 2027-01-01): they come from the rock and its
+seed, before any animal, and never move. The fish takes the nearest it sees that it fits into, and another when it
+outgrows it; with none in sight it looks along the rock. One animal to a hole. A gramma does not take
 one a crab holds, and a crab does not drive it out.
 
 **Sight:** only in light and with no rock in between. It strikes at prey up to 6 cm away (measured
@@ -167,7 +169,7 @@ Visitors without the key are not seen, and evaluation runs have no keeper.
 ### 7. The page
 
 - Pixel art, violet in front and yellow behind; 5 cm is about 33 art pixels, 8 cm about 53. It turns,
-  hovers belly to the rock, darts, and is not drawn inside its hole. The owner judges the look from
+  hovers belly to the rock, darts, and is seen in the mouth of its hole (`holes.js`), which is always drawn. The owner judges the look from
   screenshots; that does not hold up the other parts.
 - The inspector shows what it is doing, how full it is, and its memory as a small map: where and at
   what hours it expects food.

@@ -467,3 +467,18 @@ export const ANIMAL_GAIT = { tisbe: { kind: "dart", darts: [2, 5], dart_ms: 140,
 export const ANIMAL_GAIT_DEFAULT = { kind: "glide" };
 export const ANIMAL_SNAP_STEPS = 3;
 export const ANIMAL_STEP_MS = 10000;
+
+// The holes in the rock (holes.js), as factors on the rock's light. Display choices.
+// - HOLE_DARK: inside, under the upper lip; HOLE_FLOOR: on its floor at the lower lip; HOLE_SHALLOW: what a
+//   hole of HOLE_NARROW_MM is lighter by, falling to nothing at HOLE_WIDE_MM (a narrow one is not deep).
+// - HOLE_LIP: how much lighter the lower lip and darker the upper one is.
+// - HOLE_ROUGH: how far the mouth's edge wanders from an oval, a share of its size.
+// - HOLE_ANIMAL: the light on a fish in its hole; a crab on the floor has the light that falls in there.
+export const HOLE_DARK = 0.07;
+export const HOLE_FLOOR = 0.5;
+export const HOLE_SHALLOW = 0.4;
+export const HOLE_NARROW_MM = 6;
+export const HOLE_WIDE_MM = 16;
+export const HOLE_LIP = 0.3;
+export const HOLE_ROUGH = 0.13;
+export const HOLE_ANIMAL = 0.75;
