@@ -1775,7 +1775,7 @@ impl World {
     }
 
     /// The open water of the full tank (water level 1.0).
-    fn full_pool_m3(&self) -> f64 {
+    pub(crate) fn full_pool_m3(&self) -> f64 {
         crate::fields::full_pool_m3(&self.cfg, &self.grid, self.front.n_porous())
     }
 
@@ -2994,7 +2994,7 @@ impl World {
             })
             .sum();
         let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
-        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
+        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2 + crate::animal::nursery::o2_asked(self, dt_s);
         let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
         if avail <= 0.0 {
             0.0
@@ -3040,6 +3040,7 @@ impl World {
         shapes_changed |= self.foragers_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
             self.water_turn(cache.vol.pool_m3, o2_share);
+            shapes_changed |= crate::animal::nursery::nursery_turn(self, cache, o2_share, dt_s);
         }
         shapes_changed
     }
@@ -3576,6 +3577,9 @@ impl World {
         self.pool[Field::PomN as usize] += d * BIOMASS_N_PER_C;
         self.pool[Field::PomP as usize] += d * BIOMASS_P_PER_C;
         for (i, n) in out.settling {
+            if self.animals.defs[self.animals.water.cohorts[i].species as usize].berghia.is_some() {
+                continue; // (they settle as groups: `nursery::nursery_turn`)
+            }
             const SALT_SETTLE: u64 = 0xA42C_0003;
             let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SETTLE, self.step, i as u64);
             let represents = f64::from(self.animals.represented(self.animals.water.cohorts[i].species) as u32);
@@ -3881,6 +3885,8 @@ impl World {
         crate::animal::crab_life::crabs_mate(self, &mut kept);
         crate::animal::gramma::fish_eat(self, &mut kept);
         let shapes_changed = crate::animal::berghia::slugs_eat(self, &mut kept);
+        crate::animal::berghia::slugs_mate(self, &mut kept);
+        crate::animal::berghia::slugs_lay(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());

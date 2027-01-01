@@ -718,6 +718,7 @@ impl Animals {
     pub(crate) fn upgrade_raw(self) -> crate::animal::Animals {
         let defs = built_in_animals();
         crate::animal::Animals {
+            nursery: Default::default(),
             defs,
             list: self.list.into_iter().map(Animal::upgrade_raw).collect(),
             foragers: self
@@ -849,6 +850,7 @@ impl Animals {
         }
 
         crate::animal::Animals {
+            nursery: Default::default(),
             defs,
             list,
             foragers,

@@ -419,6 +419,9 @@ pub struct GrammaDef {
     /// The food its gut holds, share of its structural carbon, and how long it stays there, h.
     pub gut_share: f64,
     pub gut_hours: f64,
+    /// The species whose drifting larvae it takes, and the water it searches for them in light, m³ per s.
+    pub larvae: Vec<String>,
+    pub larva_m3_s: f64,
     /// How far from its hole it hovers, fine cells.
     pub hover_fine: f32,
     /// How long it hides when startled, s, and how many times its cruising speed it darts there.
@@ -458,6 +461,31 @@ pub struct BerghiaDef {
     pub bold_after_days: f64,
     /// How many times its resting breathing it breathes out of its shelter.
     pub active_resp_mult: f64,
+    /// The structural carbon from which it can mate and lay, mol, and the days since it was laid itself.
+    pub mate_c: f64,
+    pub lay_c: f64,
+    pub lay_from_days: f64,
+    /// Days between two spirals, and the eggs in its first; twice as many in each next one.
+    pub spiral_rest_days: f64,
+    pub first_eggs: f64,
+    /// How far it finds a partner, fine cells, and the days after which it looks for one again.
+    pub partner_fine: f32,
+    pub remate_days: f64,
+    /// The share of larvae that settle without an anemone near, and how near the others settle, fine
+    /// cells, which is also how far the young find food.
+    pub settle_alone: f64,
+    pub settle_near_fine: f32,
+    /// The young until they are slugs of their own (`own_c`, mol C): how many times an adult's breathing per
+    /// carbon, their first meal after settling, and the mean time they live without food after it, days.
+    pub young_resp_mult: f64,
+    pub first_meal_days: f64,
+    pub young_starve_days: f64,
+    pub own_c: f64,
+    /// Days after a meal for which it carries stinging cells, the chance that it then drives a crab off, and
+    /// the harm to that crab.
+    pub armed_days: f64,
+    pub drives_off: f64,
+    pub crab_harm: f64,
     /// The learning numbers it starts with.
     pub seed: Learning,
 }
@@ -991,6 +1019,7 @@ impl AnimalDef {
                     ("gramma.bites_per_s", g.bites_per_s),
                     ("gramma.gut_share", g.gut_share),
                     ("gramma.gut_hours", g.gut_hours),
+                    ("gramma.larva_m3_s", g.larva_m3_s),
                     ("gramma.hover_fine", f64::from(g.hover_fine)),
                     ("gramma.active_resp_mult", g.active_resp_mult),
                     ("gramma.seed.temperature", f64::from(g.seed.temperature)),
@@ -1032,6 +1061,15 @@ impl AnimalDef {
                     ("berghia.gut_share", g.gut_share),
                     ("berghia.gut_hours", g.gut_hours),
                     ("berghia.retreat_harm", g.retreat_harm),
+                    ("berghia.mate_c", g.mate_c),
+                    ("berghia.lay_c", g.lay_c),
+                    ("berghia.spiral_rest_days", g.spiral_rest_days),
+                    ("berghia.first_eggs", g.first_eggs),
+                    ("berghia.partner_fine", f64::from(g.partner_fine)),
+                    ("berghia.settle_near_fine", f64::from(g.settle_near_fine)),
+                    ("berghia.young_resp_mult", g.young_resp_mult),
+                    ("berghia.young_starve_days", g.young_starve_days),
+                    ("berghia.own_c", g.own_c),
                     ("berghia.active_resp_mult", g.active_resp_mult),
                     ("berghia.seed.temperature", f64::from(g.seed.temperature)),
                 ] {
@@ -1042,6 +1080,11 @@ impl AnimalDef {
                     ("berghia.sting_harm", g.sting_harm),
                     ("berghia.retreat_s", g.retreat_s),
                     ("berghia.bold_after_days", g.bold_after_days),
+                    ("berghia.lay_from_days", g.lay_from_days),
+                    ("berghia.remate_days", g.remate_days),
+                    ("berghia.first_meal_days", g.first_meal_days),
+                    ("berghia.armed_days", g.armed_days),
+                    ("berghia.seed.w_mate", f64::from(g.seed.w_mate)),
                     ("berghia.seed.w_harm", f64::from(g.seed.w_harm)),
                     ("berghia.seed.w_stress", f64::from(g.seed.w_stress)),
                 ] {
@@ -1049,6 +1092,9 @@ impl AnimalDef {
                 }
                 for (what, v) in [
                     ("berghia.sting_closed", g.sting_closed),
+                    ("berghia.settle_alone", g.settle_alone),
+                    ("berghia.drives_off", g.drives_off),
+                    ("berghia.crab_harm", g.crab_harm),
                     ("berghia.seed.lr_policy", f64::from(g.seed.lr_policy)),
                     ("berghia.seed.lr_value", f64::from(g.seed.lr_value)),
                     ("berghia.seed.discount_per_day", f64::from(g.seed.discount_per_day)),
@@ -1059,9 +1105,12 @@ impl AnimalDef {
             }
             (None, false) => {}
         }
+        if self.berghia.is_some() && self.larva.is_none() {
+            return Err("a species on the rule Berghia needs its [larva] table".into());
+        }
         if let Some(l) = &self.larva {
-            if self.crab.is_none() {
-                return Err("only a species on the rule Crab has a [larva] table".into());
+            if self.crab.is_none() && self.berghia.is_none() {
+                return Err("only a species on the rule Crab or Berghia has a [larva] table".into());
             }
             for (what, v) in [("larva.days", l.days), ("larva.settle_per_day", l.settle_per_day), ("larva.resp_mult", l.resp_mult)] {
                 above_zero(what, v)?;
@@ -1431,7 +1480,7 @@ mod tests {
         let c = &all[5];
         assert_eq!((c.name.as_str(), c.plan, c.rule, c.represents), ("crab", AnimalPlan::Forager, Some(Rule::Crab), 1));
         assert!(c.touches_anemones && !c.coral_prey && c.dials.is_empty());
-        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab"]);
+        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab", "berghia"]);
         assert!(c.forager.as_ref().unwrap().sold && !c.walks_glass());
         let k = c.crab.as_ref().unwrap();
         assert_eq!(k.bite_delay_s, (10.0, 30.0));

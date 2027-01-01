@@ -18,6 +18,7 @@ pub mod drift;
 pub mod breed;
 pub mod larvae;
 pub mod motion;
+pub mod nursery;
 pub mod polyp;
 pub mod pool;
 pub(crate) mod route;
@@ -165,7 +166,7 @@ pub struct Cohort {
     pub age_s: f64,
     /// Larvae settled but not yet a whole simulated forager (fewer than `represents`).
     pub settled: f64,
-    /// A crab's young: what the mother and the father pass on, in that order; each settler
+    /// A crab's or a slug's young: what the mother and the father pass on, in that order; each settler
     /// draws its own mix. `None` for every other species. Format 28.
     pub parents: Option<Box<(crab_net::Genome, crab_net::Genome)>>,
 }
@@ -235,6 +236,8 @@ pub struct Animals {
     /// The anemones' polyps, the animal halves whose tissue is a colony each (`polyp`), in
     /// booking order.
     pub polyps: Vec<polyp::Polyp>,
+    /// The egg spirals of slugs and their young until each is a slug of its own. Format 30.
+    pub nursery: nursery::Nursery,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -255,6 +258,7 @@ impl PartialEq for Animals {
             && self.pools == other.pools
             && self.shells == other.shells
             && self.polyps == other.polyps
+            && self.nursery == other.nursery
             && self.today == other.today
             && self.yesterday == other.yesterday
     }
@@ -438,6 +442,7 @@ impl Animals {
             pools: Vec::new(),
             shells: Vec::new(),
             polyps: Vec::new(),
+            nursery: Default::default(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
@@ -467,6 +472,7 @@ impl Animals {
         let n = all().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
         let n = self.water.cohorts.iter().map(|c| c.species as usize + 1).max().unwrap_or(0).max(n);
         let n = self.pools.iter().map(|p| p.species as usize + 1).max().unwrap_or(0).max(n);
+        let n = self.nursery.carbons().map(|(sp, _)| sp as usize + 1).max().unwrap_or(0).max(n);
         let mut out = vec![0.0; n];
         for p in &self.pools {
             out[p.species as usize] += p.carbon();
@@ -477,6 +483,7 @@ impl Animals {
         for c in &self.water.cohorts {
             out[c.species as usize] += c.carbon();
         }
+        self.nursery.carbons().for_each(|(sp, c)| out[sp as usize] += c);
         out
     }
 
@@ -502,7 +509,8 @@ impl Animals {
             self.list.iter().map(Animal::carbon).sum::<f64>()
                 + self.foragers.iter().map(Forager::carbon).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
-                + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
+                + self.pools.iter().map(pool::Pool::carbon).sum::<f64>()
+                + self.nursery.carbons().map(|(_, c)| c).sum::<f64>();
         let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };
         let shell: f64 = self.foragers.iter().map(|f| f.shell_mol).sum::<f64>()
             + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
@@ -590,18 +598,19 @@ impl Animals {
             }
             let def = &self.defs[c.species as usize];
             match &c.parents {
-                Some(p) if def.crab.is_some() => {
+                Some(p) if def.crab.is_some() || def.berghia.is_some() => {
                     for g in [&p.0, &p.1] {
                         crab_net::check_genome(g, def.diet.foods.len()).map_err(|e| at(&e))?;
                     }
                 }
-                None if def.crab.is_none() => {}
-                _ => return Err(at("a crab's young without their parents, or another animal's with them")),
+                None if def.crab.is_none() && def.berghia.is_none() => {}
+                _ => return Err(at("a crab's or slug's young without their parents, or another animal's with them")),
             }
             if !c.dials.is_finite() || !c.signature.iter().all(|v| v.is_finite()) {
                 return Err(at("its dials or signature have a number that is no number"));
             }
         }
+        self.nursery.check(&self.defs)?;
         for p in &self.polyps {
             let at = |what: &str| format!("polyp {}: {what}", p.id);
             if self.defs.get(p.species as usize).is_none_or(|d| d.plan != AnimalPlan::Polyp) {

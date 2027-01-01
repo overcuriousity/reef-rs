@@ -17,7 +17,7 @@ touches_anemones = { value = true, unit = "flag", source = "design: the anemone 
 
 [body]
 c_adult = { value = 6.2e-4, unit = "mol C per head (structure)", source = "derived: 2.6e-4 at 15 mm (60 mg wet, 13 % dry, 40 % of that carbon: assumptions, design), at 20 mm by the cube of its length" }
-c_egg = { value = 1.0e-9, unit = "mol C per egg", source = "assumption; it does not breed yet" }
+c_egg = { value = 2.7e-8, unit = "mol C per egg", source = "derived: embryos of 0.17 mm (9), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions, as the crab's eggs): 0.32 ug C" }
 reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the crab" }
 resp_25 = { value = 0.05, unit = "mol O2 per mol C per day at 25 degrees C, at rest", source = "assumption: about twice the crab's per carbon for an animal a sixth of its carbon; the one value found for this species has contradictory units (design)" }
 q10 = { value = 2.0, unit = "-", source = "assumption, common for sea slugs" }
@@ -38,9 +38,10 @@ anoxia_hours = { value = 6.0, unit = "h, mean time to death without oxygen", sou
 harm_per_day = { value = 1.0, unit = "harm per day at full stress", source = "assumption (as the copepod)" }
 heal_per_day = { value = 2.0, unit = "share of the harm per day without stress", source = "assumption: a slug that lives on stinging animals gets over a sting within a day" }
 feed_share = { value = 0.0, unit = "share of the kind's living carbon per day", source = "it eats no keeper food" }
-brood_size = { value = 1.0, unit = "young per adult head and brood", source = "it does not breed yet (the value only has to be above 0)" }
-brood_reserve = { value = 0.3, unit = "share of structural carbon", source = "it does not breed yet" }
-brood_days = { value = 11.5, unit = "days", source = "eggs hatch after 11 to 12 days (8, 9); not used yet" }
+brood_size = { value = 1500.0, unit = "eggs per spiral of a grown slug; a smaller one fewer by its carbon", source = "1,000 to 2,000 (9)" }
+brood_reserve = { value = 0.2, unit = "share of structural carbon", source = "author's call: it grows from half its fullest reserve, 0.15, and lays from a little more; a full spiral is 0.065 of it" }
+brood_days = { value = 10.8, unit = "days at 25 C", source = "11.6 days at 23.9 C (8), by q10" }
+broods_per_mating = { value = 14, unit = "spirals", source = "a week with a partner gave 14 fertilised spirals on average, over months (7)" }
 jump_mm = { value = 0.0, unit = "mm", source = "a slug does not jump" }
 sink_speed = { value = 0.02, unit = "m per s", source = "assumption: a soft body little denser than sea water, a sixth of the crab's" }
 
@@ -64,6 +65,22 @@ retreat_harm = { value = 0.005, unit = "harm of one sting from which a slug with
 retreat_s = { value = 600.0, unit = "s", source = "author's call: no time was found" }
 bold_after_days = { value = 2.0, unit = "days without a meal after which it goes out in light", source = "assumption: light no longer holds a starving slug" }
 active_resp_mult = { value = 1.5, unit = "times its resting breathing while out of its shelter", source = "assumption" }
+mate_c = { value = 5.6e-5, unit = "mol C (structure) from which it can mate", source = "derived: slugs of 9 mm took sperm, of 6 mm not (7), as c_adult" }
+lay_c = { value = 1.33e-4, unit = "mol C (structure) from which it can lay", source = "derived: first spirals at 12 to 19 mm (7), as c_adult" }
+lay_from_days = { value = 50.0, unit = "days since it was laid", source = "50 +- 3 days at 24 C (8)" }
+spiral_rest_days = { value = 3.5, unit = "days between two spirals", source = "a pair lays 3 to 4 a week (8), so each about two" }
+first_eggs = { value = 70.0, unit = "eggs in its first spiral; twice as many in each next one up to its size's", source = "60 to 80 (9); the doubling is the author's call" }
+partner_fine = { value = 100.0, unit = "fine cells of 3 mm", source = "author's call, as the crab: 30 cm; sea slugs follow each other's slime, which is not simulated" }
+remate_days = { value = 7.0, unit = "days after which it looks for a partner again", source = "author's call" }
+settle_alone = { value = 0.26, unit = "share of larvae that settle without an anemone near", source = "26 % (8)" }
+settle_near_fine = { value = 10.0, unit = "fine cells of 3 mm", source = "author's call: 3 cm; most settle near anemones (8)" }
+young_resp_mult = { value = 3.0, unit = "times the adult's breathing per carbon, until 3 mm", source = "assumption, as the larva's" }
+first_meal_days = { value = 3.5, unit = "days after settling", source = "3 to 4 days (8)" }
+young_starve_days = { value = 3.0, unit = "days without food until death, mean", source = "assumption: within days (design)" }
+own_c = { value = 2.1e-6, unit = "mol C from which a young one is a slug of its own", source = "derived: 3 mm (design), as c_adult" }
+armed_days = { value = 3.0, unit = "days after a meal for which it carries stinging cells", source = "assumption: the design's 'last days'" }
+drives_off = { value = 0.8, unit = "chance that an armed one drives a crab off", source = "assumption: 'often' (design); no rate was found" }
+crab_harm = { value = 0.02, unit = "harm to that crab", source = "author's call" }
 
 [berghia.seed]
 lr_policy = { value = 0.01, unit = "-", source = "author's call, as the crab" }
@@ -73,7 +90,15 @@ trace_decay = { value = 0.9, unit = "-", source = "author's call, as the crab" }
 temperature = { value = 1.0, unit = "-", source = "author's call, as the crab" }
 w_harm = { value = 5.0, unit = "-", source = "author's call, as the crab" }
 w_stress = { value = 1.0, unit = "-", source = "author's call, as the crab" }
-w_mate = { value = 0.0, unit = "-", source = "it does not mate yet" }
+w_mate = { value = 2.0, unit = "-", source = "author's call, as the crab; for a mating and for a spiral" }
+
+# Its larvae live on their yolk.
+[larva]
+days = { value = 1.0, unit = "days from hatching until it can settle", source = "1 to 3 days (8)" }
+days_max = { value = 6.0, unit = "days", source = "assumption: twice the longest seen" }
+settle_per_day = { value = 1.5, unit = "hazard per day once able", source = "author's call: most within 3 days" }
+mort_per_day = { value = 0.1, unit = "hazard per day adrift", source = "assumption, as the crab" }
+resp_mult = { value = 3.0, unit = "times the adult's breathing per carbon", source = "assumption: by the crab's rule 12, but most of an embryo is yolk that does not breathe; with 12 it would burn nearly all of it before its first meal" }
 
 [[stage]]
 name = "slug"

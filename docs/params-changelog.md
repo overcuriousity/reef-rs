@@ -3564,3 +3564,16 @@ Written before any run that uses it. Design: `docs/superpowers/specs/2026-12-30-
   middle anemone was enough to leave it, while *Pleurobranchaea* took about five tries.)
 - It leaves an anemone when that is above 0.3 + 0.7 x hunger, hunger being the empty share of its reserve: a starved slug attacks any.
 - An anemone at or below a torn piece's size (3.5e-6 mol C) is too small to be found. One eaten down to that size stays with the chance `regrow_chance` of its species (0.3), else it is eaten up.
+
+## 2027-01-01: Berghia, part 3: eggs, larvae, young, enemies
+
+Written before any run that uses it. Not in any release.
+
+- `animals/berghia/species.toml`: the egg's carbon (1.0e-9 before, a placeholder; now 2.7e-8), spirals, mating, larvae and young, each with its source.
+- The young until 3 mm are groups. They eat as much of their body a day as a grown slug can (`gut_share` and `gut_hours`, 0.6), only anemones under 1e-4 mol C
+  within 3 cm, the smallest first, torn pieces too, and are stung by the grown slug's rule. So very small young can live on pieces only (an outcome of the rule, not checked
+  against a source). No survival rate is set.
+- A slug finds anemones heavier than a torn piece or than a tenth of itself, whichever is less (before: than a piece). Slugs above 8 mm see no difference.
+- The crab has slugs as prey, and eats spirals and groups its claws reach. A slug that ate within three days drives it off four times in five.
+- The gramma takes the slug's larvae. Those of the snail and the crab it still does not, though it might: tanks with them were checked without.
+- Author's call: eggs in a spiral do not breathe (as the crab's under their mother).

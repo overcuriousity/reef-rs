@@ -26,7 +26,7 @@ use crate::rng::Rng;
 use crate::world::{Cache, World};
 
 /// What a slug can choose to do. Its network is the crab's, so each stands at one of the crab's six
-/// options; the last two are kept for mating and laying and are `Search` until then.
+/// options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Doing {
     /// In its shelter.
@@ -37,13 +37,17 @@ pub enum Doing {
     Follow = 2,
     /// Eating at the anemone in reach.
     Attack = 3,
+    /// To a grown slug nearby, to mate.
+    Mate = 4,
+    /// To its shelter, to lay a spiral there.
+    Lay = 5,
 }
 
 impl Doing {
-    pub const ALL: [Doing; 4] = [Doing::Rest, Doing::Search, Doing::Follow, Doing::Attack];
+    pub const ALL: [Doing; 6] = [Doing::Rest, Doing::Search, Doing::Follow, Doing::Attack, Doing::Mate, Doing::Lay];
 
     pub fn of(opt: Opt) -> Doing {
-        Doing::ALL.get(opt as usize).copied().unwrap_or(Doing::Search)
+        Doing::ALL[opt as usize]
     }
 
     pub fn opt(self) -> Opt {
@@ -81,6 +85,13 @@ pub struct SlugState {
     pub ate_c: [f64; SIZES],
     pub stung: [f64; SIZES],
     pub stings: [u32; SIZES],
+    /// What its last partner passes on, for how many more spirals its sperm lasts, and how long since it
+    /// mated, s (0 before the first time).
+    pub sperm: Option<Box<Genome>>,
+    pub spirals_left: u8,
+    pub since_mated_s: f64,
+    /// The spirals it has laid in its life.
+    pub spirals: u32,
     /// Whether it learns from reward, and whether it remembers stings; the latter is off only in the
     /// twins of the learning test.
     pub learning: bool,
@@ -113,6 +124,10 @@ impl SlugState {
             ate_c: [0.0; SIZES],
             stung: [0.0; SIZES],
             stings: [0; SIZES],
+            sperm: None,
+            spirals_left: 0,
+            since_mated_s: 0.0,
+            spirals: 0,
             learning: true,
             remembers: true,
             written: false,
@@ -122,7 +137,10 @@ impl SlugState {
     /// Checks its numbers, a slug of a species with `foods` foods; names the first fault.
     pub fn check(&self, foods: usize) -> Result<(), String> {
         crab_net::check(&self.genome, &self.mind, foods)?;
-        let times = [self.doing_s, self.wary_s, self.no_way_s, f64::from(self.walked)];
+        if let Some(g) = &self.sperm {
+            crab_net::check_genome(g, foods)?;
+        }
+        let times = [self.since_mated_s, self.doing_s, self.wary_s, self.no_way_s, f64::from(self.walked)];
         let amounts = times.iter().chain(&self.gut).chain(&self.ate_c).chain(&self.stung);
         let plain = [self.at.0, self.at.1, self.harm_before];
         if !amounts.clone().all(|v| v.is_finite() && *v >= 0.0) || !plain.iter().all(|v| v.is_finite()) || !self.memory.is_valid() {
@@ -167,6 +185,12 @@ pub const BIN_WARY: usize = 15;
 pub const BIN_ONE: usize = 16;
 /// One entry per `Doing`: 1 for the one it is at.
 pub const BIN_DOING: usize = 17;
+/// A partner it seeks: 1 beside it, 0 at `partner_fine` and with none.
+pub const BIN_PARTNER: usize = 23;
+/// The sperm it holds, share of a mating's.
+pub const BIN_SPERM: usize = 24;
+/// It can lay a spiral now.
+pub const BIN_RIPE: usize = 25;
 
 const HARM_HALF: f32 = 0.02;
 const SINCE_MEAL_S: f64 = 4.0 * 86_400.0;
@@ -179,6 +203,14 @@ const SMELL_WAY: usize = 66;
 /// at the earliest (author's calls).
 const NO_WAY_S: f64 = 600.0;
 const SEARCH_LEAST_S: f64 = 60.0;
+/// It goes to a partner at most so far, stops so near, and mates with one so near, fine cells (the crab's).
+const PARTNER_WAY: usize = 200;
+const PARTNER_AT: f32 = 1.0;
+const MATES_WITHIN: f32 = 2.0;
+/// The written behaviour looks for a partner with more than this share of its reserve (author's call).
+pub const SEED_MATE: f32 = 0.3;
+/// An anemone lighter than this share of the slug is no meal for it (author's call).
+const CRUMB: f64 = 0.1;
 const SALT_CHOOSE: u64 = 0xBE46_0001;
 const SALT_STING: u64 = 0xBE46_0002;
 const SALT_REST: u64 = 0xBE46_0003;
@@ -189,11 +221,18 @@ fn hunger(x: &[f32; N_CIN]) -> f32 {
 }
 
 /// The known behaviour of Berghia as a plain rule of its choices, which its first network is
-/// fitted to: hidden in light unless it has starved for two days; hidden while its gut or its reserve is full; at an
-/// anemone that is worth it, eating; smelling one, to it; else searching.
+/// fitted to: to its shelter to lay when it can; hidden in light unless it has starved for two days; hidden while its gut or its reserve is full; to a
+/// partner it seeks, unless it is hungry; at an anemone that is worth it, eating; smelling one, to it; else searching.
 pub fn seed_rule(x: &[f32; N_CIN]) -> Doing {
     let bold = x[BIN_SINCE_MEAL] >= SEED_BOLD;
-    if (x[BIN_LIGHT] > SEED_DAY_LIGHT && !bold) || x[BIN_GUT] > SEED_GUT || x[BIN_RESERVE] > SEED_FED {
+    let day = x[BIN_LIGHT] > SEED_DAY_LIGHT && !bold;
+    if x[BIN_RIPE] > 0.5 && !day {
+        return Doing::Lay;
+    }
+    if x[BIN_PARTNER] > 0.0 && !day && x[BIN_WARY] <= 0.5 && x[BIN_RESERVE] > SEED_MATE {
+        return Doing::Mate;
+    }
+    if day || x[BIN_GUT] > SEED_GUT || x[BIN_RESERVE] > SEED_FED {
         Doing::Rest
     } else if x[BIN_WARY] > 0.5 {
         Doing::Search
@@ -211,7 +250,12 @@ pub const SEED_BOLD: f32 = 0.5;
 
 /// The coral layer whose colonies an animal can touch, as `World::touch_polyps`.
 fn layer_of(a: &Animal) -> Option<Layer> {
-    match (a.on_face || a.layer == Layer3::Front, a.layer) {
+    coral_layer(a.layer, a.on_face)
+}
+
+/// The coral layer of a place in `layer` or on the rock's face.
+pub(crate) fn coral_layer(layer: Layer3, on_face: bool) -> Option<Layer> {
+    match (on_face || layer == Layer3::Front, layer) {
         (true, _) => Some(Layer::Front),
         (false, Layer3::Rock) => Some(Layer::Rock),
         _ => None,
@@ -227,11 +271,36 @@ fn layer_at(side: Side) -> Option<Layer> {
     }
 }
 
-/// The tissue a piece of a grown anemone's foot has, mol C: at or below it an anemone is too small to be found
-/// (author's call).
-fn speck_c(w: &World, colony: &crate::coral::Colony) -> f64 {
+/// The tissue a piece of a grown anemone's foot has, mol C.
+pub(crate) fn speck_c(w: &World, colony: &crate::coral::Colony) -> f64 {
     let an = w.corals.species.get(colony.species as usize).and_then(|s| s.anemone.as_ref());
     an.map_or(0.0, |an| an.piece_share * an.adult_at_c)
+}
+
+/// The tissue at or below which an anemone is too small for a slug of `c` mol C to be found: a torn piece's, for a small
+/// slug less (author's calls).
+fn least_c(w: &World, colony: &crate::coral::Colony, c: f64) -> f64 {
+    speck_c(w, colony).min(CRUMB * c)
+}
+
+/// Whether the slug `f` can lay a spiral now.
+fn ripe(def: &AnimalDef, bd: &BerghiaDef, a: &Animal, c: &SlugState) -> bool {
+    let grown = a.c >= bd.lay_c && a.age_s >= bd.lay_from_days * 86_400.0;
+    grown && c.sperm.is_some() && a.brood_s <= 0.0 && a.reserve >= def.body.brood_reserve * a.c
+}
+
+/// The nearest slug within `reach` fine cells that the slug `f` can mate with.
+fn partner(all: &[Forager], bd: &BerghiaDef, f: &Forager, reach: f32) -> Option<usize> {
+    let far = |o: &Forager| (o.a.x - f.a.x).hypot(o.a.y - f.a.y);
+    let fits = |o: &&Forager| o.a.id != f.a.id && o.a.species == f.a.species && o.slug.is_some() && o.a.c >= bd.mate_c;
+    let near = all.iter().enumerate().filter(|(_, o)| fits(o)).map(|(k, o)| (far(o), k)).filter(|(d, _)| *d <= reach);
+    near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, k)| k)
+}
+
+/// The partner the slug `f` seeks, if it is grown and has no sperm or mated long ago.
+fn sought(w: &World, bd: &BerghiaDef, f: &Forager, c: &SlugState) -> Option<usize> {
+    let seeks = f.a.c >= bd.mate_c && (c.sperm.is_none() || c.since_mated_s >= bd.remate_days * 86_400.0);
+    if seeks { partner(&w.animals.foragers, bd, f, bd.partner_fine) } else { None }
 }
 
 /// An anemone a slug finds: where its colony is in `Corals::colonies`, and its size for it.
@@ -268,7 +337,7 @@ fn look(w: &World, def: &AnimalDef, bd: &BerghiaDef, f: &Forager, c: &SlugState)
         let Some(foot) = colony.cells.first() else { continue };
         let d = (f32::from(foot.x) + 0.5 - f.a.x).hypot(f32::from(foot.y) + 0.5 - f.a.y);
         let tissue = colony.tissue_c();
-        if d > bd.smell_fine || tissue <= speck_c(w, colony) {
+        if d > bd.smell_fine || tissue <= least_c(w, colony, f.a.c) {
             continue;
         }
         let found = Found { i, size: size_of(tissue) };
@@ -312,6 +381,12 @@ fn inputs(w: &World, cache: &Cache, def: &AnimalDef, bd: &BerghiaDef, f: &Forage
     x[BIN_WARY] = f32::from(u8::from(c.wary_s > 0.0));
     x[BIN_ONE] = 1.0;
     x[BIN_DOING + c.doing as usize] = 1.0;
+    if let Some(k) = sought(w, bd, f, c) {
+        let o = &w.animals.foragers[k].a;
+        x[BIN_PARTNER] = (1.0 - (o.x - f.a.x).hypot(o.y - f.a.y) / bd.partner_fine).max(0.01);
+    }
+    x[BIN_SPERM] = f32::from(c.spirals_left) / f32::from(def.body.broods_per_mating.max(1));
+    x[BIN_RIPE] = f32::from(u8::from(ripe(def, bd, &f.a, c)));
     x.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
 }
 
@@ -330,6 +405,9 @@ pub(crate) fn slug_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
     c.no_way_s = (c.no_way_s - dt_s).max(0.0);
     c.wary_s = (c.wary_s - dt_s).max(0.0);
     c.memory.fade(dt_s);
+    if c.sperm.is_some() {
+        c.since_mated_s += dt_s;
+    }
     let share = (f.a.reserve / (def.body.reserve_max * f.a.c)).clamp(0.0, 1.0);
     // (at half its reserve `retreat_harm`, a third more or less when empty or full)
     let hurt = f64::from(f.a.harm - c.harm_before) > bd.retreat_harm * (4.0 / 3.0 - 2.0 / 3.0 * share);
@@ -352,14 +430,15 @@ pub(crate) fn slug_decide(w: &World, cache: &Cache, def: &AnimalDef, f: &mut For
             Doing::Search => c.walked >= EXPLORE_FINE || (c.doing_s >= SEARCH_LEAST_S && (good_here || !around.smelled.is_empty())),
             Doing::Follow => around.smelled.is_empty(),
             Doing::Attack => !good_here || x[BIN_GUT] >= 1.0,
+            Doing::Mate => x[BIN_PARTNER] <= 0.0,
+            Doing::Lay => x[BIN_RIPE] <= 0.5,
         };
     if hurt || over || (must_rest && c.doing != Doing::Rest) || c.doing_s >= bd.option_max_s || c.doing_s == 0.0 {
-        if c.doing == Doing::Rest && !c.hidden {
+        if matches!(c.doing, Doing::Rest | Doing::Lay) && !c.hidden {
             c.home = None; // it could not get there
         }
         let days = c.doing_s / 86_400.0;
         crab_net::learn(&c.genome, &mut c.mind, &x, days, c.learning);
-        // (the option drawn is the one that is credited, the last two too)
         let opt = if must_rest {
             Doing::Rest.opt()
         } else if c.wary_s > 0.0 {
@@ -398,7 +477,19 @@ fn moves(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, c: &mut Slu
     }
     let walker = Walker { w, def, a: &f.a, blocked: f.blocked };
     match c.doing {
-        Doing::Rest => to_shelter(cache, c, &walker),
+        Doing::Rest | Doing::Lay => to_shelter(cache, c, &walker),
+        Doing::Mate => {
+            let bd = def.berghia.as_ref();
+            let Some(o) = bd.and_then(|bd| sought(w, bd, f, c)).map(|k| &w.animals.foragers[k].a) else { return walker.explore() };
+            let beside = |p: Place| p.layer() == o.layer && (f32::from(p.x) + 0.5 - o.x).hypot(f32::from(p.y) + 0.5 - o.y) <= PARTNER_AT;
+            match Place::of(w, &f.a).and_then(|from| route::way(w, from, PARTNER_WAY, beside)) {
+                Some(way) => route::follow(w, &f.a, &way),
+                None => {
+                    c.done = true;
+                    walker.explore()
+                }
+            }
+        }
         Doing::Search => walker.explore(),
         Doing::Attack => standing(),
         Doing::Follow => {
@@ -446,6 +537,70 @@ fn to_shelter(cache: &Cache, c: &mut SlugState, walker: &Walker) -> [f32; S_OUT]
     route::follow(w, a, &way)
 }
 
+/// The slugs' matings of a step, in forager order, after all have moved: one that seeks a partner and has come to it mates
+/// with it. Each is both sexes: both keep the other's sperm in place of any they had. Both are rewarded by their own `w_mate`.
+pub(crate) fn slugs_mate(w: &World, foragers: &mut [Forager]) {
+    for k in 0..foragers.len() {
+        let me = &foragers[k];
+        let Some(def) = w.animals.defs.get(me.a.species as usize) else { continue };
+        let (Some(bd), Some(c)) = (&def.berghia, &me.slug) else { continue };
+        if c.doing != Doing::Mate || c.done || me.a.c < bd.mate_c {
+            continue;
+        }
+        let Some(j) = partner(foragers, bd, me, MATES_WITHIN).filter(|&j| foragers[j].a.layer == me.a.layer) else { continue };
+        for (to, from) in [(k, j), (j, k)] {
+            let sperm = foragers[from].slug.as_ref().map(|c| Box::new(c.genome.clone()));
+            let Some(c) = foragers[to].slug.as_deref_mut() else { continue };
+            (c.sperm, c.spirals_left, c.since_mated_s) = (sperm, def.body.broods_per_mating, 0.0);
+            c.mind.reward += c.genome.learn.w_mate;
+        }
+        if let Some(c) = foragers[k].slug.as_deref_mut() {
+            c.done = true;
+        }
+    }
+}
+
+/// The slugs' spirals of a step: one that lays and has come to its shelter leaves a spiral there, paid from its reserve, of as
+/// many eggs as its size and its age at laying allow (`first_eggs`), at most half its reserve.
+pub(crate) fn slugs_lay(w: &mut World, foragers: &mut [Forager]) {
+    for f in foragers {
+        let Some(def) = w.animals.defs.get(f.a.species as usize).cloned() else { continue };
+        let (Some(bd), Some(c)) = (&def.berghia, f.slug.as_deref_mut()) else { continue };
+        if c.doing != Doing::Lay || c.done || !c.hidden || !ripe(&def, bd, &f.a, c) {
+            continue;
+        }
+        let b = &def.body;
+        let young = bd.first_eggs * 2.0f64.powi(c.spirals.min(30) as i32);
+        let eggs = (b.brood_size * f.a.c / b.c_adult).min(young).min(0.5 * f.a.reserve / b.c_egg).floor();
+        let Some(father) = c.sperm.clone().filter(|_| eggs >= 1.0) else { continue };
+        f.a.reserve -= eggs * b.c_egg;
+        f.a.brood_s = bd.spiral_rest_days * 86_400.0;
+        c.spirals += 1;
+        c.spirals_left = c.spirals_left.saturating_sub(1);
+        if c.spirals_left == 0 {
+            c.sperm = None;
+        }
+        c.mind.reward += c.genome.learn.w_mate;
+        c.done = true;
+        let (x, y) = fine_cell(w, f.a.x, f.a.y);
+        let id = w.animals.next_id;
+        w.animals.next_id += 1;
+        w.animals.nursery.spirals.push(crate::animal::nursery::Spiral {
+            id,
+            species: f.a.species,
+            mother: f.a.id,
+            at: crate::animal::nursery::Spot { layer: f.a.layer, on_face: f.a.on_face, x: x as u16, y: y as u16 },
+            eggs,
+            c_each: b.c_egg,
+            left_s: b.brood_days * 86_400.0,
+            parents: Box::new((c.genome.clone(), *father)),
+        });
+        w.animals.water.today.eggs += eggs;
+        w.animals.water.today.fertilised += eggs;
+        w.animals.species_today_mut(f.a.species).eggs += eggs;
+    }
+}
+
 /// What a slug of `c` mol structural carbon burns at rest in a day at 25 degrees, mol C.
 fn upkeep(def: &AnimalDef, c: f64) -> f64 {
     def.body.resp_25 * c
@@ -478,7 +633,7 @@ pub(crate) fn slugs_eat(w: &mut World, foragers: &mut [Forager]) -> bool {
             continue;
         }
         let ext = colony.cells.iter().map(|k| f64::from(k.ext)).fold(0.0, f64::max).clamp(0.0, 1.0);
-        let speck = speck_c(w, colony);
+        let speck = least_c(w, colony, f.a.c);
         let regrow = w.corals.species[colony.species as usize].anemone.as_ref().map_or(0.0, |an| an.regrow_chance);
         let mut rng = Rng::new(w.cfg.seed ^ SALT_STING, w.step, f.a.id);
         // the bite
@@ -527,7 +682,7 @@ pub(crate) fn slugs_eat(w: &mut World, foragers: &mut [Forager]) -> bool {
 
 /// Takes `share` of all its tissue and reserve from the anemone `i` of `Corals::colonies`, and with `whole` the anemone out
 /// of the tank. Its matter is the caller's to book. Whether its shape changed.
-fn shrink(w: &mut World, i: usize, share: f64, whole: bool) -> bool {
+pub(crate) fn shrink(w: &mut World, i: usize, share: f64, whole: bool) -> bool {
     let id = w.corals.colonies[i].id;
     if whole {
         w.corals.remove([&w.grid, &w.front], id);
@@ -577,6 +732,7 @@ pub fn add(w: &mut World, layer: Layer3, on_face: bool, x: u16, y: u16) -> Optio
     let mut f = Forager::of(&def, sp as u16, id);
     f.a.c = bd.c_bought;
     f.a.reserve = 0.5 * def.body.reserve_max * f.a.c;
+    f.a.age_s = bd.lay_from_days * 86_400.0;
     (f.a.layer, f.a.on_face, f.a.x, f.a.y) = (layer, on_face, f32::from(x) + 0.5, f32::from(y) + 0.5);
     f.slug = Some(Box::new(SlugState::new(starting_genome(&def, bd.seed))));
     w.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
@@ -816,5 +972,105 @@ pub(crate) mod tests {
         assert!(c.doing == Doing::Follow && c.done && c.no_way_s > 0.0, "{c:?}");
         slug_decide(&w, &cache, &def, &mut f, DT_S);
         assert_eq!(f.slug.unwrap().doing, Doing::Search);
+    }
+
+    /// At night a slug on the written behaviour, half full, and a second one eight or more fine cells from it, no anemone near.
+    fn pair() -> World {
+        let mut w = with_slug(0, 1, 0.0);
+        let id = anemone(&w).unwrap().id;
+        let (_, _, e) = w.corals.remove([&w.grid, &w.front], id).unwrap();
+        w.ledger.exported.add(e);
+        w.animals.polyps.clear();
+        w.shape_changed(Layer::Rock, &[]);
+        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        let far = |s: &(usize, usize)| (s.0 as f32 - x).hypot(s.1 as f32 - y);
+        let (x, y) = w.rock_sites().into_iter().filter(|s| far(s) >= 8.0).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        add(&mut w, Layer3::Rock, false, x as u16, y as u16).unwrap();
+        slug(&mut w).written = true;
+        for (k, f) in w.animals.foragers.iter_mut().enumerate() {
+            f.a.reserve *= 0.8; // (too little to lay)
+            f.slug.as_mut().unwrap().genome.diet[0] = 0.5 + 0.1 * k as f32;
+        }
+        w.ledger.exported = crate::inventory::Elements::default();
+        w
+    }
+
+    #[test]
+    fn two_grown_slugs_meet_and_both_keep_sperm() {
+        let mut w = pair();
+        let met = (0..90).any(|_| {
+            w.step();
+            w.animals.foragers.iter().all(|f| f.slug.as_ref().unwrap().sperm.is_some())
+        });
+        assert!(met, "{:?}", w.animals.foragers.iter().map(|f| (f.a.x, f.a.y, f.slug.as_ref().unwrap().doing)).collect::<Vec<_>>());
+        for (k, f) in w.animals.foragers.iter().enumerate() {
+            let c = f.slug.as_ref().unwrap();
+            assert_eq!((c.sperm.as_ref().unwrap().diet[0], c.spirals_left), (0.5 + 0.1 * (1 - k) as f32, 14));
+            assert!(c.mind.reward > 1.0 || c.doing_s <= DT_S, "rewarded");
+        }
+        // satisfied: neither seeks the other for a week, then both do
+        let bd = def_of(&w).berghia.unwrap();
+        let f = w.animals.foragers[0].clone();
+        let mut c = f.slug.clone().unwrap();
+        assert!(sought(&w, &bd, &f, &c).is_none());
+        c.since_mated_s = 7.0 * 86_400.0;
+        assert_eq!(sought(&w, &bd, &f, &c), Some(1));
+        w.animals.check().unwrap();
+        // one that has gone is sought no more
+        w.animals.foragers.truncate(1);
+        assert!(sought(&w, &bd, &f, &c).is_none());
+    }
+
+    #[test]
+    fn a_small_slug_neither_mates_nor_is_sought() {
+        let mut w = pair();
+        w.animals.foragers[1].a.c = 5.0e-5;
+        let bd = def_of(&w).berghia.unwrap();
+        for f in &w.animals.foragers {
+            assert!(sought(&w, &bd, f, f.slug.as_ref().unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn a_ripe_slug_lays_in_its_shelter_and_pays() {
+        let mut w = pair();
+        w.animals.foragers.truncate(1);
+        let def = def_of(&w);
+        let f = &mut w.animals.foragers[0];
+        f.a.reserve = 0.25 * f.a.c;
+        let c = f.slug.as_mut().unwrap();
+        (c.sperm, c.spirals_left) = (Some(Box::new(c.genome.clone())), 2);
+        let start = w.inventory();
+        let laid = (0..60).any(|_| {
+            w.step();
+            !w.animals.nursery.spirals.is_empty()
+        });
+        assert!(laid, "{:?}", slug(&mut w).doing);
+        assert!(w.drift_since(start) < 1e-9, "{}", w.drift_since(start));
+        w.animals.check().unwrap();
+        let s = w.animals.nursery.spirals[0].clone();
+        assert_eq!((s.eggs, s.c_each, slug(&mut w).spirals, slug(&mut w).spirals_left), (70.0, def.body.c_egg, 1, 1));
+        assert!(slug(&mut w).hidden);
+        // it rests; each later spiral is twice as large up to its size's, and the last sperm is gone with the second
+        let mut all = std::mem::take(&mut w.animals.foragers);
+        slugs_lay(&mut w, &mut all);
+        assert_eq!(w.animals.nursery.spirals.len(), 1);
+        for (spirals, want) in [(1, 140.0), (9, 1500.0 * all[0].a.c / def.body.c_adult)] {
+            let f = &mut all[0];
+            f.a.brood_s = 0.0;
+            let c = f.slug.as_mut().unwrap();
+            (c.doing, c.done, c.spirals, c.sperm) = (Doing::Lay, false, spirals, Some(Box::new(c.genome.clone())));
+            slugs_lay(&mut w, &mut all);
+            assert_eq!(w.animals.nursery.spirals.last().unwrap().eggs, f64::floor(want));
+        }
+        assert!(all[0].slug.as_ref().unwrap().sperm.is_none());
+    }
+
+    #[test]
+    fn a_small_slug_finds_pieces_a_grown_one_does_not() {
+        let w = with_slug(0, 0, 0.0);
+        let k = anemone(&w).unwrap();
+        assert_eq!(least_c(&w, k, 1.33e-4), speck_c(&w, k));
+        assert!(least_c(&w, k, 2.1e-6) < 0.1 * speck_c(&w, k));
     }
 }

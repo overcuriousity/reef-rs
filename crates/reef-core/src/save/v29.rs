@@ -1,6 +1,6 @@
 //! Format 29: before the nudibranch Berghia (2026-12-30, design 2026-12-30-berghia-design.md).
 //!
-//! Differences from format 30: `Forager` had no `slug`.
+//! Differences from format 30: `Forager` had no `slug`, `Animals` no `nursery`.
 //!
 //! Upgrading format 29 -> 30 changes nothing in the tank.
 
