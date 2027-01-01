@@ -208,7 +208,7 @@ fn sold_animal_index(world: &World, name: &str) -> Option<usize> {
 
 pub(crate) fn suggested_sim_animals(world: &World, def: &reef_core::animal::species::AnimalDef) -> Option<u32> {
     let f = def.forager.as_ref().filter(|f| f.sold)?;
-    // (grammas are territorial: one a tank)
+    // (grammas are territorial: one a tank is advised, more can be bought)
     let most = if def.gramma.is_some() { 1 } else { u32::MAX };
     Some(((world.cfg.gross_litres() / (f.stocking_l_per_head * f64::from(def.represents))).round() as u32).min(most))
 }

@@ -629,8 +629,8 @@
 //!   for client compatibility but is ignored: the animal receives its species' starting rule dials.
 //!   Refused (422) for an unknown species (`there is no
 //!   animal species`), one not sold (`NAME is not sold in the shop`), `glass` outside the
-//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`), a tank holding
-//!   `animal.max_foragers` foragers (200);
+//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`); never for how many
+//!   animals the tank holds;
 //!   `{"RemoveAnimal":{"id":n}}` takes forager n out: all it is made of leaves the tank.
 //!   Refused (422) for a swarm animal (`animal N is one of a swarm ...`) and an unknown id
 //!   (`there is no animal N`).

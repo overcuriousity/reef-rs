@@ -608,6 +608,22 @@ fn better_hole(w: &World, cache: &Cache, c: &mut FishState, at: Cell, me: u64) {
     }
 }
 
+/// Two fish that chose the same hole in one step: the one with more structural carbon has it, the first
+/// at a tie; the other chooses anew.
+pub(crate) fn one_fish_a_hole(foragers: &mut [Forager]) {
+    let mut fish: Vec<_> = foragers.iter_mut().filter_map(|f| Some((f.a.c, f.fish.as_deref_mut()?))).collect();
+    fish.sort_by(|a, b| b.0.total_cmp(&a.0)); // (stable: forager order at a tie)
+    let mut taken = Vec::new();
+    for (_, c) in fish {
+        let Some(slot) = c.home else { continue };
+        if taken.contains(&slot) {
+            (c.home, c.hidden, c.done) = (None, false, true);
+        } else {
+            taken.push(slot);
+        }
+    }
+}
+
 /// Puts a fish whose cell was closed by rock or coral into the nearest open one of either layer.
 fn free(w: &World, f: &mut Forager) {
     let at = cell_of(w, f);
@@ -784,18 +800,9 @@ pub fn add(w: &mut World, slot: u32) -> Option<u64> {
 const LET_IN_FINE: f32 = 33.0;
 
 /// `Command::AddAnimal` of a gramma: let into the open water of `layer` nearest to the fine cell (x, y);
-/// it finds a hole by itself. Refused where one lives already (grammas are territorial; design: one a
-/// tank), and while ammonia or nitrite is above what its species bears without stress.
-pub(crate) fn buy(w: &mut World, sp: usize, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
-    let def = &w.animals.defs[sp];
-    if w.animals.foragers.iter().any(|f| f.fish.is_some()) {
-        return Err(format!("only one {} per tank, and it has one already", def.name));
-    }
-    for (what, field, tol) in [("ammonia", Field::Tan, def.body.tan_tol), ("nitrite", Field::No2, def.body.no2_tol)] {
-        if w.conc_pool()[field as usize] > def.body.stress_floor * tol {
-            return Err(format!("too much {what} for a {}", def.name));
-        }
-    }
+/// it finds a hole by itself. Neither another gramma nor foul water stops the keeper (owner's rule,
+/// 2027-01-01).
+pub(crate) fn buy(w: &mut World, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
     let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
     let cells = (0..w.grid.h as u16).flat_map(|cy| (0..w.grid.w as u16).map(move |cx| (layer, cx, cy)));
     let near = cells.filter(|c| layer != Layer3::Back && far(*c, x, y) <= LET_IN_FINE && open(w, *c));
@@ -1099,7 +1106,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_shop_sells_one_gramma_into_clean_water() {
+    fn the_shop_sells_a_gramma_into_any_water_and_beside_another() {
         let mut w = crate::testutil::small_world(3);
         w.shift_clock(12 * 3600);
         w.animals.foragers.clear();
@@ -1107,23 +1114,35 @@ pub(crate) mod tests {
             let brain = crate::equipment::BrainChoice::Naive;
             w.apply(Command::AddAnimal { species: "gramma".into(), brain, layer: Layer3::Front, glass: false, x: 20, y: 20 })
         };
-        let tan = w.pool[Field::Tan as usize];
-        w.pool[Field::Tan as usize] = 1.0e3;
-        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("ammonia"));
-        w.pool[Field::Tan as usize] = tan;
-        let no2 = w.pool[Field::No2 as usize];
-        w.pool[Field::No2 as usize] = 1.0e3;
-        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("nitrite"));
-        w.pool[Field::No2 as usize] = no2;
         let before = w.inventory();
         buy(&mut w).unwrap();
         assert!(w.drift_since(before) < 1e-12);
         let f = w.animals.foragers.last().unwrap();
         assert_eq!(f.a.c, 1.4e-2);
         assert!((f.a.x - 20.0).hypot(f.a.y - 20.0) < 33.0 && f.a.layer == Layer3::Front);
-        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("already"));
-        steps(&mut w, 2);
-        assert!(fish(&mut w).home.is_some(), "it has found a hole");
+        buy(&mut w).unwrap();
+        steps(&mut w, 3); // (they choose the same hole at first; one of them chooses anew)
+        let homes: Vec<_> = w.animals.foragers.iter().map(|f| f.fish.as_ref().unwrap().home).collect();
+        assert!(homes.len() == 2 && homes[0].is_some() && homes[1].is_some(), "{homes:?}");
+        assert_ne!(homes[0], homes[1], "each has a hole of its own");
+        // foul water does not stop the keeper: it harms the fish
+        (w.pool[Field::Tan as usize], w.pool[Field::No2 as usize]) = (1.0e3, 1.0e3);
+        buy(&mut w).unwrap();
+        steps(&mut w, 7); // (its body steps once a minute)
+        assert!(w.animals.foragers.iter().all(|f| f.a.harm > 0.0));
+    }
+
+    #[test]
+    fn of_two_fish_at_one_hole_the_bigger_has_it() {
+        let w = with_fish(12);
+        let small = w.animals.foragers.last().unwrap().clone();
+        let mut big = small.clone();
+        big.a.c *= 2.0;
+        let mut both = [small, big];
+        one_fish_a_hole(&mut both);
+        let [small, big] = both.map(|f| f.fish.unwrap());
+        assert!(small.home.is_none() && !small.hidden && small.done);
+        assert!(big.home.is_some());
     }
 
     #[test]

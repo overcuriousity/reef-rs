@@ -3552,3 +3552,9 @@ in the two `species.toml` files.
   photons, where it was 58 % for both. Pink goes from 95 to 96 %, purple from 90 to 92 %. The green
   forms may grow faster for it; that was not simulated.
 - The stocks' networks were not made anew. A tank takes the new values at `reef migrate`.
+
+## 2027-01-01: the keeper can always overstock
+
+No value changed. `animal.max_foragers` (200) no longer stops the keeper from buying; it still stops
+young from settling and live rock from bringing crabs. A second gramma, and a gramma in water with
+ammonia or nitrite, are sold too. The stocking numbers of the species files are advice only.
