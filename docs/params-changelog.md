@@ -3591,7 +3591,7 @@ Written before any run that uses it. It replaces the section above: the owner wa
 `bold_after_days` and the hunger term of `retreat_harm` are gone.
 
 - **Stinging cells are a store.** What a slug eats of anemones fills it (`store_c` 0.3 of its carbon), they wear out by half in `store_days` 3, and when an animal seizes it a quarter
-  (`discharge`) goes off. The harm is `crab_harm` 1.0 x store x (slug's / crab's carbon)^(2/3). All assumptions.
+  (`discharge`) goes off. It hurts by `crab_harm` 1.0 x store x (slug's / crab's carbon)^(2/3). All assumptions.
 - **The crab lets go by the reflex it has for any harm** (above 0.05 at once); less harm and it eats the slug. So a slug of 12 mm with a full store holds a grown crab off about three times in a row,
   a small or starved one not at all.
 - **The crab learns of each kind of prey** (`animal::prey_memory`): half of the surprise between the meal it saw and what came of it, forgotten by half in 3 days (assumptions). It goes for
@@ -3601,3 +3601,6 @@ Written before any run that uses it. It replaces the section above: the owner wa
   (`pain_s` 600). A sting above `flinch_harm` 0.005 makes it turn and choose anew, the same for all.
 - **Which anemone:** before, it was blind to those its memory called not worth it. Now it smells all and reads what it remembers of the one that draws it most (nearness x (1 - hurt)).
 - The old rules stay in `seed_rule` only, to which its first network is fitted: what it is born with, which it may leave and unlearn. That network is fitted anew.
+- **Changed the same day after an outcome was seen:** the discharge counted as harm to the crab's body, and harm is also its chance to die (`animal::body`), so one sting of 0.1 killed
+  a crab one time in five. In the first three to four days of the third run a crab died in two of three tanks, none without slugs. No source says such slugs kill crabs. Now a sting
+  hurts (the crab lets go and learns as before) but does no lasting harm: `crab_pain` in place of `crab_harm`, the same number.

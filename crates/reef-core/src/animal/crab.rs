@@ -908,15 +908,15 @@ fn strike(
             // seized, a slug discharges some of the stinging cells it carries
             let my_c = foragers[k].a.c;
             let bd = w.animals.defs.get(foragers[i].a.species as usize).and_then(|d| d.berghia.as_ref());
-            let harm = bd.map_or(0.0, |bd| crate::animal::berghia::seized(bd, &mut foragers[i], my_c));
+            let pain = bd.map_or(0.0, |bd| crate::animal::berghia::seized(bd, &mut foragers[i], my_c));
             let (species, meal) = (foragers[i].a.species, meal(def, &foragers[i].a));
-            // (hurt so much by anything, it drops what it does: `crab_decide`)
-            let lets_go = harm > HARM_JUMP;
+            // (hurt so much by anything, it drops what it does, as in `crab_decide`)
+            let lets_go = pain > HARM_JUMP;
             let me = &mut foragers[k];
-            me.a.harm = (me.a.harm + harm).min(1.0);
             if let Some(c) = me.crab.as_mut() {
-                let cost = c.genome.learn.w_harm * harm;
+                let cost = c.genome.learn.w_harm * pain;
                 c.mind.reward -= cost;
+                c.done |= lets_go;
                 me.prey.met(species, meal, if lets_go { 0.0 } else { meal } - cost);
             }
             if lets_go {
@@ -1821,8 +1821,8 @@ pub(crate) mod tests {
             w.animals.foragers[1].slug.as_mut().unwrap().hidden = false;
             hunt(&mut w);
             assert_eq!(w.animals.foragers.len(), if eaten { 1 } else { 2 });
-            assert_eq!(w.animals.foragers[0].a.harm > HARM_JUMP, !eaten);
-            assert_eq!(state(&w).gut_c > 0.0, eaten);
+            assert!(state(&w).done && state(&w).mind.reward < 0.0);
+            assert_eq!((w.animals.foragers[0].a.harm, state(&w).gut_c > 0.0), (0.0, eaten));
             if !eaten {
                 assert!((w.animals.foragers[1].slug.as_ref().unwrap().store - 0.75).abs() < 1e-12);
             }
@@ -1835,21 +1835,21 @@ pub(crate) mod tests {
         let mut w = hunter_and_slug(1.0);
         let mut tries = 0;
         for _ in 0..10 {
-            let harm = w.animals.foragers[0].a.harm;
+            state_mut(&mut w).done = false;
             hunt(&mut w);
-            tries += u32::from(w.animals.foragers[0].a.harm > harm);
+            tries += u32::from(state(&w).done);
         }
         assert!((1..=2).contains(&tries) && w.animals.foragers.len() == 2, "{tries}");
         let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
         w.animals.list.push(crate::animal::tests::animal(900, x + 1.5, y));
+        state_mut(&mut w).done = false;
         hunt(&mut w);
         assert!(w.animals.list.is_empty());
         // days later it has half forgotten
         w.animals.foragers[0].prey.fade(6.0 * 86_400.0);
         (state_mut(&mut w).done, state_mut(&mut w).gut_c) = (false, 0.0);
-        let harm = w.animals.foragers[0].a.harm;
         hunt(&mut w);
-        assert!(w.animals.foragers[0].a.harm > harm);
+        assert!(state(&w).done && state(&w).gut_c == 0.0);
     }
 
     #[test]

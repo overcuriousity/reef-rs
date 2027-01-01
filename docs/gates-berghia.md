@@ -64,3 +64,6 @@ conditions. The runs without slugs are not touched by the change and go on.
 
 **Second run, 2027-01-01, broken off.** It used a fixed time for which a stung crab left slugs alone. The owner wants no hard coded behaviour, so that and the slug's own forced rules were replaced
 (`docs/params-changelog.md`, "nothing of its behaviour or the crab's is forced"). Third run with slugs under the same conditions; the runs without slugs go on, unchanged by it.
+
+**Third run, broken off on day 3 to 4.** No slug was lost, but the stings killed crabs: one of four in two of the three tanks, none in the tanks without slugs. No condition covers that; it was a fault
+(a sting's pain was booked as injury; `docs/params-changelog.md`). Fourth run with slugs under the same conditions.

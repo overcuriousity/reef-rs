@@ -82,7 +82,7 @@ own_c = { value = 2.1e-6, unit = "mol C from which a young one is a slug of its 
 store_c = { value = 0.3, unit = "anemone eaten that fills its store of stinging cells, share of its structural carbon", source = "assumption: about half a day of eating; the store comes from its food alone" }
 store_days = { value = 3.0, unit = "days in which the stored cells wear out by half", source = "assumption: sea slugs renew theirs within days; no value was found for this species" }
 discharge = { value = 0.25, unit = "share of the store discharged when seized", source = "assumption: the appendages on the side the claws touch" }
-crab_harm = { value = 1.0, unit = "harm of a full store to a crab as heavy as the slug; by slug per crab carbon to the power 2/3", source = "assumption, a surface against a body as sting_harm: 0.1 to a grown crab from a slug of 12 mm, 0.3 from one of 20 mm" }
+crab_pain = { value = 1.0, unit = "how much a full store hurts a crab as heavy as the slug, as harm of that size would, without lasting harm; by slug per crab carbon to the power 2/3", source = "assumption, a surface against a body as sting_harm: 0.1 to a grown crab from a slug of 12 mm, 0.3 from one of 20 mm" }
 
 [berghia.seed]
 lr_policy = { value = 0.01, unit = "-", source = "author's call, as the crab" }

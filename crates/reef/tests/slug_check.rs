@@ -36,7 +36,11 @@ fn state(w: &World) -> Value {
     let heads: serde_json::Map<_, _> =
         w.animals.defs.iter().enumerate().map(|(k, d)| (d.name.clone(), json!(w.animals.heads_of(k as u16)))).collect();
     let young = n.groups.iter().map(|g| g.n).sum::<f64>();
-    json!({ "anemones": anemones, "corals": corals, "slugs": each, "spirals": n.spirals.len(), "young": young, "heads": heads })
+    // (the crabs, and what each has learned of slugs)
+    let sp = w.animals.defs.iter().position(|d| d.name == "berghia").unwrap_or(0) as u16;
+    let crabs: Vec<Value> = w.animals.foragers.iter().filter(|f| f.crab.is_some())
+        .map(|f| json!({ "id": f.a.id, "harm": f.a.harm, "reserve": f.a.reserve / f.a.c, "of_slugs": f.prey.expects(sp, 0.0) })).collect();
+    json!({ "crabs": crabs, "anemones": anemones, "corals": corals, "slugs": each, "spirals": n.spirals.len(), "young": young, "heads": heads })
 }
 
 /// The saved tank `TANK` with `SLUGS` (5) slugs from the shop, spread over the rock, until day `DAYS` (30), fed as the

@@ -484,12 +484,12 @@ pub struct BerghiaDef {
     pub young_starve_days: f64,
     pub own_c: f64,
     /// The stinging cells it carries: how much anemone fills its store, share of its structural carbon, in how long
-    /// they wear out by half, days, the share of them it discharges when seized, and the harm of a full store's
-    /// discharge to a crab as heavy as it is.
+    /// they wear out by half, days, the share of them it discharges when seized, and how much a full store's
+    /// discharge hurts a crab as heavy as it is, as harm of that size would. It does no lasting harm.
     pub store_c: f64,
     pub store_days: f64,
     pub discharge: f64,
-    pub crab_harm: f64,
+    pub crab_pain: f64,
     /// The learning numbers it starts with.
     pub seed: Learning,
 }
@@ -1087,7 +1087,7 @@ impl AnimalDef {
                     ("berghia.stings_per_h", g.stings_per_h),
                     ("berghia.sting_harm", g.sting_harm),
                     ("berghia.light_dislike", g.light_dislike),
-                    ("berghia.crab_harm", g.crab_harm),
+                    ("berghia.crab_pain", g.crab_pain),
                     ("berghia.lay_from_days", g.lay_from_days),
                     ("berghia.remate_days", g.remate_days),
                     ("berghia.first_meal_days", g.first_meal_days),

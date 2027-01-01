@@ -720,12 +720,12 @@ pub(crate) fn shrink(w: &mut World, i: usize, share: f64, whole: bool) -> bool {
 }
 
 /// The slug `f` is seized by an animal of `by_c` mol structural carbon and discharges some of the stinging cells it
-/// carries: the harm to that animal.
+/// carries: how much that hurts that animal, as harm of that size would; it does it no lasting harm.
 pub(crate) fn seized(bd: &BerghiaDef, f: &mut Forager, by_c: f64) -> f32 {
     let Some(c) = f.slug.as_deref_mut() else { return 0.0 };
-    let harm = bd.crab_harm * c.store * (f.a.c / by_c).powf(2.0 / 3.0);
+    let pain = bd.crab_pain * c.store * (f.a.c / by_c).powf(2.0 / 3.0);
     c.store *= 1.0 - bd.discharge;
-    harm.min(1.0) as f32
+    pain.min(1.0) as f32
 }
 
 /// Takes what the slug digests in `dt_s` out of its gut: carbon, nitrogen and phosphorus, mol.
