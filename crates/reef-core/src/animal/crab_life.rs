@@ -136,6 +136,10 @@ pub(crate) fn crabs_mate(w: &World, foragers: &mut [Forager]) {
     }
 }
 
+/// How long ago the hatchery's crab at most last ate, s: 11 of the 12 crabs in the three tanks of
+/// the whole-fish check (2026-12-30) had eaten within about the hour.
+const HATCHERY_MEAL_S: f64 = 3600.0;
+
 /// The reserve the hatchery's crab is kept at, mol C.
 fn hatchery_reserve(def: &AnimalDef, f: &Forager) -> f64 {
     0.5 * def.body.reserve_max * f.a.c
@@ -175,13 +179,16 @@ impl World {
     }
 
     /// Puts the hatchery's crab (`add_hatchery_crab`) back to half its fullest reserve and to no
-    /// harm; what that gives or takes is booked as imported.
+    /// harm; what that gives or takes is booked as imported. To the crab its last meal is never
+    /// longer ago than `HATCHERY_MEAL_S`: with nothing else to eat beside the frag it would nip
+    /// all night, as a crab in a tank with films and prey does not.
     pub fn keep_hatchery_crab(&mut self) {
         for f in self.animals.foragers.iter_mut().filter(|f| f.crab.is_some()) {
             let Some(def) = self.animals.defs.get(f.a.species as usize) else { continue };
             let to = hatchery_reserve(def, f);
             self.ledger.imported.add(crate::inventory::biomass_elements().scaled(to - f.a.reserve));
             (f.a.reserve, f.a.harm) = (to, 0.0);
+            f.a.since_meal_s = f.a.since_meal_s.min(HATCHERY_MEAL_S);
         }
     }
 

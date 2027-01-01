@@ -118,6 +118,15 @@ test("the_fit_gives_the_servers_reason", () => {
   assert.deepEqual(fitRows({ ...no, reason: null }), [["Fits", "no"]]);
 });
 
+test("a_current_it_lives_in_can_be_too_slow_to_grow_in", () => {
+  const a = soft();
+  Object.assign(a.needs, { flow_min: 0.0247, flow_grow: 0.119 });
+  assert.equal(sheetRows(a).find((r) => r.label === "current").value, "≥ 0.02 m/s; grows from 0.12");
+  const at = (flow_m_s) => fitRows({ can_place: true, par_noon: 240, light: "ok", flow_m_s, flow: "ok", flow_grow: 0.119 })[2][1];
+  assert.equal(at(0.05), "0.05 m/s (ok, slow growth)");
+  assert.equal(at(0.15), "0.15 m/s (ok)");
+});
+
 test("living_sections_formats_corals_animals_and_microbes", () => {
   const s = livingSections({
     window_days: 30,

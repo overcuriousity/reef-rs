@@ -160,7 +160,7 @@ struct Prepared {
 
 const DAY_S: f64 = 86400.0;
 /// Energy from burning one mol of reserve carbon, kJ.
-const BURN_KJ: f64 = BURN_RESERVE.energy_kj;
+pub(super) const BURN_KJ: f64 = BURN_RESERVE.energy_kj;
 
 fn level(expr: &[f32; N_OUT], out: usize) -> f64 {
     (expr[out] as f64).clamp(0.0, 1.0)

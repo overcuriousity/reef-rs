@@ -30,15 +30,17 @@ section 11). Fed copy of the live tank at lamp 1000: Pocillopora's bleaching sha
 no longer used (owner). The 30-day fed runs at 1000 and 1500 were left running
 (`~/coral-run/npq-*.txt`): read their ends and write them here.
 
-**Still open: xenia builds no tissue.** It no longer bleaches (0 %), but the open water's
-phosphate is held near 0.005 µmol/L: light-fixing strains leak pure-carbon dissolved organic
-matter that the heterotroph strain builds into Redfield biomass with the water's phosphate
-(documented in nature: bacteria fed on algal exudate out-compete algae for phosphorus). The owner
-expects stage 3's organisms to resolve it (grazers eat the films and the heterotrophs' biomass
-and give phosphorus back to the water); it is therefore one of stage 3's checks (section 9). Only
-if xenia still builds no tissue with them is a variable phosphorus quota of the microbes the
-next step (**owner** then). Details: `docs/handoff-2026-12-09-npq-films-deploy.md`
-and pull request #24's last comment.
+**Xenia, checked again 2026-12-31 with the animals of stages 3 and 4:** the water holds 0.4 to 1.4 µmol/L
+phosphate now, not 0.005, so the microbes' rules need no variable phosphorus quota. Xenia grows, but slowly:
+0.4 to 1.1 % of host carbon a day on top of the rock in three full half tanks. There it has light but little
+current (mostly 0.04 m/s), and the oxygen its algae make cannot leave; in water moving four times that, 0.9 to
+1.6 %. Details: `docs/gates-stage4.md`.
+
+**Open: the page's light for a place is that of the brightest single cell a frag takes.** A frag against the
+rock's face shades itself: places the page calls good for xenia (395 PAR) gave its tissue 47 in the mean, and it
+starved there. The mean on the tissue against `par_min` is not the answer for every coral (Pocillopora grows at
+such places, by its food), so the verdict wants the frag's own daily balance there: light with its own shade,
+current and food (**build**).
 
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
 below are untested and unranked. Report findings to the owner before changing the model. For
@@ -114,8 +116,8 @@ that runs it next:
   `tank_flow_m_s` against `tools/place-frags` as below, and with the flow solve also that the
   frags' places are not in still water.
 
-After stage 3 the corals are hatched once more, with copepods as prey and the crab's nip
-(section 9).
+**Done 2026-12-31:** xenia, Pocillopora and Montipora hatched with copepods as prey, the crab's nip and the
+gramma's water, and compared in full tanks (`docs/gates-stage4.md`). What follows is the older plan.
 
 **measure**, after section 1. The stocks in the program are the first full hatch of 2026-12-06,
 bred before the score counted skeleton, before the 2026-12-07 rules on oxygen, water and food,
@@ -303,7 +305,7 @@ end of the stage are in the spec (section 12), the design in
 `docs/superpowers/specs/2026-12-07-stage3-cast-design.md` and
 `docs/superpowers/specs/2026-12-07-stage3-animal-framework-design.md`. It is built on the branch
 `stage3` and tracked there. On master it waits for: the rebase onto master (master is at format 12; stage 3
-becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, among them: **does xenia build tissue now?** (section 1:
+becomes 13, or 14 if the flow solve of section 11 merges first: **owner** decides the order), stage 3's own checks, among them (done 2026-12-31, sections 1 and 2): **does xenia build tissue now?** (section 1:
 the open water's phosphate was held near 0.005 µmol/L by the microbes; the owner expects stage 3's
 organisms to free it; run the fed coral probe at lamp 1000 with the animals in and compare xenia's
 host carbon and the water's phosphate with `~/coral-run/npq-1000.txt` on the production server,
@@ -345,8 +347,8 @@ As listed in the spec, section 12, in this order:
   before the food). The keeper at the glass (spec section 6.6) is left to a later patch (owner, 2026-12-28).
 - **Montipora capricornis (plating), added 2026-12-12** ahead of this order at the owner's
   request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock
-  is the hatch of 2026-12-13, bred in a fresh seed-7 tank's water, not the live tank's; the
-  stock-against-naive check in the tank is still to run.
+  was the hatch of 2026-12-13, replaced by that of 2026-12-31; the stock-against-naive check in the
+  tank is done with it (`docs/gates-stage4.md`).
 - **Later patches, the rest of the cast:** eight more corals, six small animals, twelve
   hitchhikers, nine fish (spec section 12).
 - **Then:** conditions under which more species breed; other tank sizes validated; resizing a
