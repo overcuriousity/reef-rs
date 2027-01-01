@@ -96,8 +96,8 @@ const colony = (id, species = 0, form = 0, layer = 0, alive = true, vx = 0, extr
   ({ id, species, form, layer, cells: 1, alive, flow: [vx, 0, 0], ...extra });
 
 function setUp({ cells = [], tips = [], stalks = [], patches = [], colonies = [colony(1)], kinds = null,
-  front = null, light = 120, mats = materials(), species = baseSpecies(), emptyShapes = false, options = {} } = {}) {
-  const h = hello(species);
+  front = null, light = 120, mats = materials(), species = baseSpecies(), emptyShapes = false, holes = [], options = {} } = {}) {
+  const h = { ...hello(species), holes };
   // (the fixtures' light is the full reference lamp at the surface; FIXTURE_EXPOSURE is the
   // exposure their expected values were made for)
   const scene = new Scene(h, kinds, { grain: 0, rockTexture: 0, shafts: 0, exposure: FIXTURE_EXPOSURE, ...options });
@@ -932,6 +932,35 @@ function oneCopepod(x, y, onSurface) {
   bytes.set([0, 0, 0, onSurface ? 1 : 0], 12);
   return parseAnimals(bytes);
 }
+
+test("a_fish_in_its_hole_is_seen_in_the_mouth_and_nowhere_else", () => {
+  const kinds = new Uint8Array(W * H);
+  for (let y = 10; y < 30; y++) for (let x = 2; x < 18; x++) kinds[y * W + x] = 1;
+  const set = setUp({ kinds, colonies: [], holes: [[10, 20, 27, 18]] });
+  set.tank.hello.animal_species = [{ name: "gramma" }];
+  // one fish, 5 cm long, in the front layer before fine cell (21, 41)
+  const bytes = new Uint8Array(4 + 12 + 4 + 4 + 6);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(0, 1, true);
+  dv.setUint32(4, 9, true);
+  dv.setUint16(8, 210, true);
+  dv.setUint16(10, 410, true);
+  bytes.set([0, 1, 1, 0], 12);
+  dv.setUint32(20, 1, true);
+  dv.setUint32(24, 9, true);
+  bytes.set([8, 50], 28);
+  set.tank.animals = parseAnimals(bytes);
+  set.cs.draw(set.tank, set.corals, 0);
+  let seen = 0;
+  for (let y = 0; y < set.scene.height; y++) for (let x = 0; x < PW; x++) {
+    if (!changed(set, x, y)) continue;
+    assert.equal(set.scene.holeAt[set.scene.rockAt[y * PW + x]], 1, `outside the mouth at ${x}, ${y}`);
+    seen++;
+  }
+  assert.ok(seen > 60, `${seen} art pixels of it`);
+  const [cx, cy] = project(PW, 42, 82, DEPTH.rock);
+  assert.equal(set.cs.animalAt(set.tank, cx, cy), 0, "a click finds it");
+});
 
 test("a_copepod_settling_on_the_sand_glides_there_and_never_jumps", () => {
   // the review of 2026-12-09: the bed's snap and the rim's pull belonged to the new picture

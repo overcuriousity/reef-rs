@@ -30,6 +30,7 @@ pub mod plume;
 pub mod pool;
 pub mod reactions;
 pub mod rng;
+pub mod rock_holes;
 pub mod save;
 pub mod strain;
 #[cfg(test)]
