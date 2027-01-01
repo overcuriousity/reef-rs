@@ -76,3 +76,14 @@ The condition itself says that moonlight is no lamp light. The limit is now 50 (
 was crawled while the lamp was on on day 1, and 5 % on day 6. Nothing in the animals was changed; the runs go on from day 5.
 
 The holes got another shape and other places while the fifth run was under way (PR 55). The runs go on with the earlier holes: the rules by which slugs and crabs find and use them are the same.
+
+**Result of the fifth run, 2027-01-01 (first whole check): missed.** Condition 2 failed in the tank of seed 10.
+
+| seed | slugs alive, of 5 (at least 3) | taken by crabs / died | crawled without lamp light, days 6 to 30 (at least 2/3) | anemones, day 0 to 30 | their tissue, mol C |
+|---|---|---|---|---|---|
+| 10 | **2** | 1 / 2 | 0.83 | 24 to 10 | 0.0053 to 0.0050 |
+| 11 | 3 | 1 / 1 | 0.92 | 25 to 11 | 0.0075 to 0.0065 |
+| 12 | 3 | 1 / 1 | 0.95 | 26 to 5 (day 29) | 0.0044 to 0.0021 (day 29) |
+
+The four that died on their own died of the harm of stings: the sum of their daily harm predicts 3.7. So a sting's harm is set from the lifespan now (`docs/params-changelog.md`). By the coordinator's
+decision the three tanks with slugs run again (sixth run), under unchanged conditions, with the holes' final shape; the tanks without slugs are those of the fifth run.
