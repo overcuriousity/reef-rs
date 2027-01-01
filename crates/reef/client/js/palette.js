@@ -469,16 +469,23 @@ export const ANIMAL_SNAP_STEPS = 3;
 export const ANIMAL_STEP_MS = 10000;
 
 // The holes in the rock (holes.js), as factors on the rock's light. Display choices.
-// - HOLE_DARK: inside, under the upper lip; HOLE_FLOOR: on its floor at the lower lip; HOLE_SHALLOW: what a
-//   hole of HOLE_NARROW_MM is lighter by, falling to nothing at HOLE_WIDE_MM (a narrow one is not deep).
+// - HOLE_DARK: inside, under the upper lip; HOLE_FLOOR: on its floor at the lower lip; a
+//   hole of HOLE_NARROW_MM is a pit instead, lit as HOLE_PIT says at its upper and its lower edge; the two blend
+//   up to HOLE_WIDE_MM.
 // - HOLE_LIP: how much lighter the lower lip and darker the upper one is.
 // - HOLE_ROUGH: how far the mouth's edge wanders from an oval, a share of its size.
+// - HOLE_CRACK: how many times wider than high a hole is where it begins to look like a crack and where it is one;
+//   HOLE_CRACK_BEND: how far a crack winds up and down, a share of half its height; HOLE_RAGGED_PX: how far
+//   its edge is broken in and out, pixels.
 // - HOLE_ANIMAL: the light on a fish in its hole; a crab on the floor has the light that falls in there.
-export const HOLE_DARK = 0.07;
-export const HOLE_FLOOR = 0.5;
-export const HOLE_SHALLOW = 0.4;
+export const HOLE_DARK = 0.1;
+export const HOLE_FLOOR = 0.65;
+export const HOLE_PIT = [0.28, 0.95];
 export const HOLE_NARROW_MM = 6;
 export const HOLE_WIDE_MM = 16;
 export const HOLE_LIP = 0.3;
 export const HOLE_ROUGH = 0.13;
-export const HOLE_ANIMAL = 0.75;
+export const HOLE_CRACK = [1.35, 1.9];
+export const HOLE_CRACK_BEND = 0.45;
+export const HOLE_RAGGED_PX = 1.3;
+export const HOLE_ANIMAL = 0.95;

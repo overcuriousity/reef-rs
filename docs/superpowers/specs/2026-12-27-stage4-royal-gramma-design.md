@@ -120,7 +120,8 @@ way round; full, it stops eating.
 | explore | looks around the tank |
 
 **The hole** is one of the rock's own holes (`rock_holes.rs`, owner 2027-01-01): they come from the rock and its
-seed, before any animal, and never move. The fish takes the nearest it sees that it fits into, and another when it
+seed, before any animal, and never move. The large ones are cracks, mostly where rock hangs over; the small ones
+are round and lie in groups. The fish takes the nearest it sees that it fits into, and another when it
 outgrows it; with none in sight it looks along the rock. One animal to a hole. A gramma does not take
 one a crab holds, and a crab does not drive it out.
 
