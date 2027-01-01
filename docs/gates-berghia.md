@@ -70,3 +70,7 @@ conditions. The runs without slugs are not touched by the change and go on.
 
 **Fourth run, stopped on day 3 to 4** with all slugs and all crabs alive in every tank: crabs and slugs now hide in the rock's holes, which changes where they meet. Fifth run: all six tanks, with
 and without slugs, from the same saved tanks (whose crabs and fish look for a hole first) and under the same conditions.
+
+**The measure of condition 3 corrected on day 5 to 8 of the fifth run.** It took more than 10 umol/m2/s for lamp light, but the full moon of this tank is 13, so the nights around full moon counted as day.
+The condition itself says that moonlight is no lamp light. The limit is now 50 (the lamp reaches 1,050), for days 6 to 30; days 1 to 5 are left out of condition 3. By the hour, in the tank of seed 10, 19 % of the way
+was crawled while the lamp was on on day 1, and 5 % on day 6. Nothing in the animals was changed; the runs go on from day 5.

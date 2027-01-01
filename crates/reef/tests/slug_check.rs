@@ -75,7 +75,8 @@ fn the_whole_slug() {
         for _ in 0..day_steps {
             let before: Vec<(u64, f32, f32)> = slugs(&w).map(|f| (f.a.id, f.a.x, f.a.y)).collect();
             w.step();
-            let lit = usize::from(w.lamp_at(w.step).iter().sum::<f64>() > 10.0);
+            // (the full moon is 13 umol/m2/s, the lamp up to 1,050)
+            let lit = usize::from(w.lamp_at(w.step).iter().sum::<f64>() > 50.0);
             for f in slugs(&w).filter(|f| !f.slug.as_ref().expect("a slug").hidden) {
                 if let Some(b) = before.iter().find(|b| b.0 == f.a.id) {
                     crawled[lit] += f64::from((f.a.x - b.1).hypot(f.a.y - b.2));
