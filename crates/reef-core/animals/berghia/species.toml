@@ -81,6 +81,7 @@ young_starve_days = { value = 3.0, unit = "days without food until death, mean",
 own_c = { value = 2.1e-6, unit = "mol C from which a young one is a slug of its own", source = "derived: 3 mm (design), as c_adult" }
 armed_days = { value = 3.0, unit = "days after a meal for which it carries stinging cells", source = "assumption: the design's 'last days'" }
 drives_off = { value = 0.8, unit = "chance that an armed one drives a crab off", source = "assumption: 'often' (design); no rate was found" }
+wary_h = { value = 12.0, unit = "h for which a crab it stung leaves slugs alone", source = "assumption: the rest of the night; no duration was found" }
 crab_harm = { value = 0.02, unit = "harm to that crab", source = "author's call" }
 
 [berghia.seed]

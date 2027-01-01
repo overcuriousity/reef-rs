@@ -123,6 +123,9 @@ pub struct Forager {
     /// other has. Format 30.
     #[serde(default)]
     pub slug: Option<Box<berghia::SlugState>>,
+    /// How long a crab that a slug has stung still leaves slugs alone, s. Format 30.
+    #[serde(default)]
+    pub stung_s: f64,
 }
 
 /// An empty aragonite shell left on the substrate when a shelled animal dies.
@@ -397,7 +400,7 @@ impl Forager {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
             fish: None,
-            slug: None,
+            slug: None, stung_s: 0.0,
         }
     }
 }
@@ -574,6 +577,9 @@ impl Animals {
                 None if !is_fish => {}
                 _ => return Err(at("a fish without its state, or another animal with one")),
             }
+            if !f.stung_s.is_finite() || f.stung_s < 0.0 {
+                return Err(at("how long it leaves slugs alone is no time"));
+            }
             let is_slug = self.defs[f.a.species as usize].rule == Some(rule::Rule::Berghia);
             match &f.slug {
                 Some(c) if is_slug => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
@@ -707,7 +713,7 @@ pub(crate) mod tests {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
             fish: None,
-            slug: None,
+            slug: None, stung_s: 0.0,
         }
     }
 

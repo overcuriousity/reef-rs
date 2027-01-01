@@ -145,7 +145,7 @@ impl Animals {
                     shell_mol: 0.0,
                     crab: None,
                     fish: None,
-                    slug: None,
+                    slug: None, stung_s: 0.0,
                 }
             })
             .collect();

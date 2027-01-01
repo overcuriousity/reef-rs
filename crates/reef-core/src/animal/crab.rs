@@ -314,7 +314,7 @@ impl Around {
         for a in w.animals.list.iter().chain(w.animals.foragers.iter().filter(|f| !in_shelter(f)).map(|f| &f.a)) {
             let (dx, dy) = (a.x - f.a.x, a.y - f.a.y);
             let d2 = dx * dx + dy * dy;
-            if d2 <= (2.0 * reach).powi(2) && is_prey(w, def, &f.a, a) {
+            if d2 <= (2.0 * reach).powi(2) && is_prey(w, def, f, a) {
                 prey_n += 1;
                 if nearest.is_none_or(|n| d2 < n.0) {
                     nearest = Some((d2, dx, dy));
@@ -447,14 +447,16 @@ fn in_shelter(f: &Forager) -> bool {
     f.crab.as_ref().is_some_and(|c| c.hidden) || f.slug.as_ref().is_some_and(|c| c.hidden)
 }
 
-/// Whether the crab `me` of species `def` would eat `a`, which must be in its layer and not
-/// heavier than itself; only a grown crab eats its own kind.
-fn is_prey(w: &World, def: &AnimalDef, me: &Animal, a: &Animal) -> bool {
+/// Whether the crab `f` of species `def` would eat `a`, which must be in its layer and not
+/// heavier than itself; only a grown crab eats its own kind, and one
+/// that a slug has stung lately leaves slugs alone.
+fn is_prey(w: &World, def: &AnimalDef, f: &Forager, a: &Animal) -> bool {
+    let me = &f.a;
     a.id != me.id
         && a.layer == me.layer
         && a.c <= me.c
         && (a.species != me.species || crab_life::is_adult(def, me))
-        && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage))
+        && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage) && !(f.stung_s > 0.0 && d.berghia.is_some()))
 }
 
 /// The nearest living coral cell within `reach` fine cells of `a` in its layer, from the rock's
@@ -826,6 +828,7 @@ pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forage
     for id in ids {
         let Some(k) = foragers.iter().position(|f| f.a.id == id) else { continue };
         let Some(def) = w.animals.defs.get(foragers[k].a.species as usize).cloned() else { continue };
+        foragers[k].stung_s = (foragers[k].stung_s - DT_S).max(0.0);
         let (Some(cd), Some(c)) = (&def.crab, &foragers[k].crab) else { continue };
         let mut rng = Rng::new(w.cfg.seed ^ SALT_STRIKE, w.step, id);
         let wants = appetite(&def, &foragers[k].a);
@@ -871,7 +874,7 @@ fn strike(
     let room = def.body.reserve_max * me.c - me.reserve;
     let near = |a: &Animal| {
         let d2 = (a.x - me.x).powi(2) + (a.y - me.y).powi(2);
-        (d2 <= reach.powi(2) && is_prey(w, def, me, a) && (wants >= 1.0 || def.body.assim * a.carbon() <= room)).then_some(d2)
+        (d2 <= reach.powi(2) && is_prey(w, def, &foragers[k], a) && (wants >= 1.0 || def.body.assim * a.carbon() <= room)).then_some(d2)
     };
     let nearest = |all: &mut dyn Iterator<Item = (usize, &Animal)>| {
         all.filter_map(|(i, a)| Some((near(a)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
@@ -899,7 +902,8 @@ fn strike(
             let fed_s = foragers[i].a.since_meal_s;
             let slug = w.animals.defs.get(foragers[i].a.species as usize).and_then(|d| d.berghia.as_ref());
             if let Some(bd) = slug.filter(|bd| fed_s < bd.armed_days * 86_400.0 && rng.unit() < bd.drives_off) {
-                // stung by what the slug carries, it lets go
+                // stung by what the slug carries, it lets go and leaves slugs alone for a time
+                foragers[k].stung_s = bd.wary_h * 3600.0;
                 foragers[k].a.harm = (foragers[k].a.harm + bd.crab_harm as f32).min(1.0);
                 if let Some(c) = foragers[k].crab.as_mut() {
                     c.done = true;
@@ -1802,6 +1806,16 @@ pub(crate) mod tests {
             assert_eq!(w.animals.foragers.len(), if eaten { 1 } else { 2 });
             assert!(state(&w).done && (w.animals.foragers[0].a.harm > 0.0) != eaten);
             assert_eq!(state(&w).gut_c > 0.0, eaten);
+            if !eaten {
+                // it hunts again at once, but not the slug until the time is over
+                let harm = w.animals.foragers[0].a.harm;
+                w.animals.foragers[0].crab.as_mut().unwrap().done = false;
+                hunt(&mut w);
+                assert!(!state(&w).done && w.animals.foragers[0].a.harm == harm);
+                w.animals.foragers[0].stung_s = 0.0;
+                hunt(&mut w);
+                assert!(state(&w).done && w.animals.foragers[0].a.harm > harm);
+            }
             assert!(w.drift_since(before) < 1e-12);
         }
     }

@@ -55,3 +55,7 @@ run with the network before this one and was not repeated.
 - Reported beside it: stings, spirals, young that reach 3 mm, slugs lost to crabs and to the overflow. Thirty days are too short for an egg laid in them to
   become a slug of 3 mm (about 11 days in the egg, 2 adrift, 3 weeks of growth), so the last says nothing.
 - A failed condition goes to the owner before anything is changed.
+
+**First run, 2027-01-01, broken off.** In the tank of seed 12 crabs ate four of the five slugs on the first day, so condition 2 could not be met there. Cause: a crab that a slug had
+stung let go and struck again within seconds (19 stings and 4 slugs eaten in 40 minutes). It was changed (`docs/params-changelog.md`) and the three runs with slugs start again under the same
+conditions. The runs without slugs are not touched by the change and go on.

@@ -133,7 +133,7 @@ impl Animals {
             shell_mol: f.shell_mol,
             crab: f.crab,
             fish: None,
-            slug: None,
+            slug: None, stung_s: 0.0,
         };
         crate::animal::Animals {
             list: all(self.list),

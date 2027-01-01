@@ -241,7 +241,7 @@ impl Animals {
                     shell_mol: f.shell_mol,
                     crab: None,
                     fish: None,
-                    slug: None,
+                    slug: None, stung_s: 0.0,
                 })
                 .collect(),
             next_id: self.next_id,

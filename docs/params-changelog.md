@@ -3578,3 +3578,9 @@ Written before any run that uses it. Not in any release.
 - The crab has slugs as prey, and eats spirals and groups its claws reach. A slug that ate within three days drives it off four times in five.
 - The gramma takes the slug's larvae. Those of the snail and the crab it still does not, though it might: tanks with them were checked without.
 - Author's call: eggs in a spiral do not breathe (as the crab's under their mother).
+
+## 2027-01-01: Berghia: a stung crab stays away
+
+- New: `wary_h` 12. A crab that a slug has stung leaves slugs alone for 12 hours, the rest of the night. An assumption: no duration was found. Before, it let go but
+  struck again within seconds, up to ten times in five minutes, until the slug was eaten, so the four times in five counted for nothing. **Changed after an outcome was seen:** in the
+  first run of the 30-day check crabs ate four of five slugs on day 1 in the tank of seed 12 (`docs/gates-berghia.md`).

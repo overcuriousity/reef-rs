@@ -487,6 +487,7 @@ pub struct BerghiaDef {
     /// the harm to that crab.
     pub armed_days: f64,
     pub drives_off: f64,
+    pub wary_h: f64,
     pub crab_harm: f64,
     /// The learning numbers it starts with.
     pub seed: Learning,
@@ -1086,6 +1087,7 @@ impl AnimalDef {
                     ("berghia.lay_from_days", g.lay_from_days),
                     ("berghia.remate_days", g.remate_days),
                     ("berghia.first_meal_days", g.first_meal_days),
+                    ("berghia.wary_h", g.wary_h),
                     ("berghia.armed_days", g.armed_days),
                     ("berghia.seed.w_mate", f64::from(g.seed.w_mate)),
                     ("berghia.seed.w_harm", f64::from(g.seed.w_harm)),

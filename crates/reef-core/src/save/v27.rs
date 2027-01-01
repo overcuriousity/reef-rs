@@ -47,7 +47,7 @@ pub struct Forager {
 
 impl Forager {
     pub(crate) fn upgrade(self) -> crate::animal::Forager {
-        crate::animal::Forager { a: self.a.into(), state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None, fish: None, slug: None }
+        crate::animal::Forager { a: self.a.into(), state: self.state, blocked: self.blocked, shell_mol: self.shell_mol, crab: None, fish: None, slug: None, stung_s: 0.0 }
     }
 
     /// Current foragers as these formats store them, the crabs left out.
