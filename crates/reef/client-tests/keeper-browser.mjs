@@ -118,7 +118,7 @@ try {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
   check(/^45 × /.test(await page.textContent('#aquarium [data-a="new"] p:not(.note)')), "the size follows the slider");
-  check(/^Front 0\.83 : 1, this window 1\.60 : 1$/.test(await page.textContent('#aquarium [data-new="shape"]')),
+  check(/^Front 0\.83 : 1, window 1\.60 : 1$/.test(await page.textContent('#aquarium [data-new="shape"]')),
     `the tank's front is shown beside the window's shape (${await page.textContent('#aquarium [data-new="shape"]')})`);
   await page.click('#aquarium [data-a="new"] button:has-text("Next")');
   const four = () => page.$$eval("#aquarium .rockscapes img", (imgs) => imgs.filter((i) => i.naturalWidth > 0).map((i) => i.src));
@@ -139,7 +139,7 @@ try {
   const summary = await page.textContent('#aquarium [data-a="new"]');
   check(/\d L/.test(summary) && !/Archived first/.test(summary), "the summary names the litres and no archive");
   await page.click('#aquarium [data-a="new"] button:has-text("Start the run-in")');
-  check(await waitResult(page, "a", /its run-in is under way/), "the new aquarium is made");
+  check(await waitResult(page, "a", /run-in started/), "the new aquarium is made");
   // two days of six steps: it is live at once
   const live = await page.waitForFunction(
     () => document.getElementById("status").textContent === "" && document.getElementById("caption").textContent === "" &&
@@ -237,7 +237,7 @@ try {
   await download.saveAs(file);
   check(/^reef-\d{4}-\d{2}-\d{2}-day\d+\.reef$/.test(download.suggestedFilename()), `the file is named ${download.suggestedFilename()}`);
   await page.setInputFiles('#aquarium [data-a="import"]', file);
-  check(await waitResult(page, "a", /the aquarium was loaded/), `the saved file loads again (${await result(page, "a")})`);
+  check(await waitResult(page, "a", /loaded/), `the saved file loads again (${await result(page, "a")})`);
   await page.waitForFunction(() => /UTC: replaced by an import/.test(document.querySelector('[data-a="list"]').textContent), null,
     { timeout: 30_000 }).catch(() => {});
   check(/UTC: replaced by an import/.test(await page.textContent('[data-a="list"]')), "the list shows the archived aquarium");

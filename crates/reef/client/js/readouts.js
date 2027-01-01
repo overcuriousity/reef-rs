@@ -260,6 +260,19 @@ function figureOfDays(days) {
   return Number.isInteger(days) ? String(days) : days.toFixed(2);
 }
 
+// A species' Latin name without what its definition remarks in brackets ("Trochus sp. (trade
+// trochus: ...)").
+export const latinName = (latin) => (latin ? String(latin).replace(/\s*\(.*\)\s*$/, "") : latin);
+
+// A command of the log (`SetAlkTarget { eq_m3: 3.2 }`) as short words: its name, and its value
+// where it has a single plain one ("set alk target: 3.2").
+export function commandText(text) {
+  const [, name, body = ""] = /^(\w+)\s*(?:\{(.*)\})?/s.exec(String(text)) || [null, String(text)];
+  const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  const only = /^\s*\w+: ([\w.-]+)\s*$/.exec(body);
+  return only ? `${words}: ${only[1]}` : words;
+}
+
 // An event of a frame in plain words. `polypOf` maps a colony id to the polyp whose tissue it
 // is (the frames' `polyp_colonies`): such a colony is named as its Aiptasia, the number the
 // page shows. Null for a polyp's colony that died: the polyp's own `PolypDied` tells it.
@@ -279,7 +292,7 @@ export function eventText(event, polypOf = new Map()) {
       return `strain ${e.id}: removed (strain limit)`;
     case "Command":
       // (a key holder's command, or the server's own: a rollback, a fast forward's start)
-      return `command: ${e.text}`;
+      return commandText(e.text);
     case "FlowRefreshed":
       return e.converged ? `flow refreshed (${e.iterations} steps)` : `flow refreshed (unsettled)`;
     case "CoralDied":

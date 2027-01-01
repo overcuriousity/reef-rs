@@ -789,11 +789,11 @@ const LET_IN_FINE: f32 = 33.0;
 pub(crate) fn buy(w: &mut World, sp: usize, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
     let def = &w.animals.defs[sp];
     if w.animals.foragers.iter().any(|f| f.fish.is_some()) {
-        return Err(format!("the tank has a {} already, and two would fight", def.name));
+        return Err(format!("only one {} per tank, and it has one already", def.name));
     }
     for (what, field, tol) in [("ammonia", Field::Tan, def.body.tan_tol), ("nitrite", Field::No2, def.body.no2_tol)] {
         if w.conc_pool()[field as usize] > def.body.stress_floor * tol {
-            return Err(format!("there is too much {what} in the water for a {}", def.name));
+            return Err(format!("too much {what} for a {}", def.name));
         }
     }
     let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);

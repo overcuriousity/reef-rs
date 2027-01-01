@@ -19,9 +19,9 @@ export function tooLarge(bytes) {
 }
 
 const WHY = {
-  NewAquarium: "replaced by a new aquarium",
-  Import: "replaced by an import",
-  Restore: "replaced by a restore",
+  NewAquarium: "before a new aquarium",
+  Import: "before an import",
+  Restore: "before a restore",
   AbandonedRunIn: "abandoned run-in",
 };
 
@@ -35,7 +35,7 @@ function utc(unixS) {
 export function rowsOf(answer) {
   const copies = [...((answer && answer.copies) || [])].sort((a, b) => b.day - a.day).map((c) => ({
     kind: "copy",
-    label: `Daily copy, tank day ${c.day}`,
+    label: `Day ${c.day}`,
     day: c.day,
     body: { copy: c.day },
   }));
@@ -149,11 +149,11 @@ export class Aquarium {
       none: ["Aquarium: none"],
       runin: state && state.mode.RunIn ? progressLines(progressOf(state, this.pace.value)) : [],
       failed: state && state.mode.RunIn ? [
-        `Run-in: failed (day ${state.mode.RunIn.max_days}); tank stopped`,
+        `Run-in: failed (day ${state.mode.RunIn.max_days})`,
         ...progressLines(progressOf(state, null)).slice(1, 4),
       ] : [],
-      ff: ["Fast forward running."],
-      live: [`Live, tank day ${this.liveDay() ?? "?"}.`],
+      ff: ["Fast forward running"],
+      live: [`Live, day ${this.liveDay() ?? "?"}`],
     }[mode];
     this.part("state").replaceChildren(...lines.map((l) => this.el("p", l)));
     this.part("abandon").hidden = mode !== "runin";
@@ -201,7 +201,7 @@ export class Aquarium {
       const answer = await this.api.get("api/restore", key);
       if (key === this.keyNow()) this.showList(rowsOf(answer));
     } catch (err) {
-      if (key === this.keyNow()) this.say(`the list could not be read: ${err.text || err.message}`, true);
+      if (key === this.keyNow()) this.say(`list not read: ${err.text || err.message}`, true);
       this.onRefused(err);
     }
   }
@@ -209,7 +209,7 @@ export class Aquarium {
   showList(rows) {
     const list = this.part("list");
     if (rows.length === 0) {
-      list.replaceChildren(this.el("li", "Nothing yet."));
+      list.replaceChildren(this.el("li", "None"));
       return;
     }
     list.replaceChildren(...rows.map((row) => {
@@ -243,12 +243,12 @@ export class Aquarium {
 
   async restore(row) {
     const text = row.kind === "copy" ?
-      `Go back to the daily copy of tank day ${row.day}?\n\nEverything that happened in the tank since that copy is lost.` :
-      `Restore this archived aquarium?\n\n${row.label}\n\nThe aquarium you have now is archived first.`;
-    if (!this.doc.defaultView.confirm(text)) return this.say("nothing was restored");
+      `Restore day ${row.day}?\n\nEverything since then is lost.` :
+      `Restore this aquarium?\n\n${row.label}\n\nThe current one is archived.`;
+    if (!this.doc.defaultView.confirm(text)) return this.say("cancelled");
     const answer = await this.send("restoring", (key) => this.api.post("api/restore", row.body, key));
     if (!answer) return;
-    this.say(row.kind === "copy" ? `the tank is back at its copy of day ${row.day}` : "the archived aquarium is back");
+    this.say(row.kind === "copy" ? `restored: day ${row.day}` : "restored");
     this.changed();
   }
 
@@ -260,39 +260,38 @@ export class Aquarium {
     link.click();
     link.remove();
     URL.revokeObjectURL(link.href);
-    this.say(`saved as ${saved.name || "aquarium.reef"}`);
+    this.say(`saved: ${saved.name || "aquarium.reef"}`);
   }
 
   async importTank(file) {
-    if (tooLarge(file.size)) return this.say("the file is larger than 64 MB; nothing was sent", true);
+    if (tooLarge(file.size)) return this.say("file over 64 MB", true);
     const day = this.liveDay();
-    const text = `Load the aquarium in ${file.name}?` +
-      (day !== null ? `\n\nYour aquarium of tank day ${day} is archived first.` : "");
-    if (!this.doc.defaultView.confirm(text)) return this.say("nothing was loaded");
-    const answer = await this.send("loading the file", (key) => this.api.postFile("api/import", file, key));
+    const text = `Load ${file.name}?` +
+      (day !== null ? `\n\nThe current aquarium (day ${day}) is archived.` : "");
+    if (!this.doc.defaultView.confirm(text)) return this.say("cancelled");
+    const answer = await this.send("loading", (key) => this.api.postFile("api/import", file, key));
     if (!answer) return;
     this.say(typeof answer.carried_over_from === "number" ?
-      `loaded (from format ${answer.carried_over_from}, not settled)` :
-      "the aquarium was loaded");
+      `loaded (converted from format ${answer.carried_over_from})` :
+      "loaded");
     this.changed();
   }
 
   async abandon() {
     const sure = this.doc.defaultView.confirm(
-      "Abandon the run-in?\n\nThe unfinished aquarium is archived and none is left. It can be restored from the " +
-      "list, and then takes its run-in up again.");
-    if (!sure) return this.say("the run-in goes on");
-    const answer = await this.send("abandoning the run-in", (key) => this.api.post("api/run-in/abandon", {}, key));
+      "Abandon the run-in?\n\nThe aquarium is archived. Restoring it resumes the run-in.");
+    if (!sure) return this.say("cancelled");
+    const answer = await this.send("abandoning", (key) => this.api.post("api/run-in/abandon", {}, key));
     if (!answer) return;
-    this.say("the run-in was abandoned; the aquarium is in the archive");
+    this.say("run-in abandoned, aquarium archived");
     this.changed();
   }
 
   async goLive() {
     const sure = this.doc.defaultView.confirm(
-      "Go live with this aquarium as it is?\n\nIts run-in did not finish: ammonia or nitrite may harm what you put in.");
-    if (!sure) return this.say("the tank stands still");
+      "Go live anyway?\n\nThe run-in did not finish. Ammonia or nitrite may harm animals and corals.");
+    if (!sure) return this.say("cancelled");
     const answer = await this.send("going live", (key) => this.api.post("api/run-in/go-live", {}, key));
-    if (answer) this.say("the aquarium is live");
+    if (answer) this.say("live");
   }
 }

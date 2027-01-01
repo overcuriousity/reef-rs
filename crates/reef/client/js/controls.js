@@ -130,22 +130,22 @@ export function commandFor(form, values) {
 export function explain(status, text, reading = false) {
   switch (status) {
     case 0:
-      return `the server did not answer (${text})`;
+      return `no answer (${text})`;
     case 401:
-      return "that key was not accepted";
+      return "wrong key";
     case 409:
-      return "a fast forward is already running";
+      return "fast forward running";
     case 413:
-      return "the request was too large";
+      return "request too large";
     case 400:
     case 422:
       return text;
     case 429:
-      return reading ? "too many questions; trying again shortly" : "too many wrong keys; controls are paused for a minute";
+      return reading ? "too many requests; retrying" : "too many tries; wait a minute";
     case 503:
-      return "the tank is busy; try again";
+      return "busy; try again";
     default:
-      return `the server answered ${status}: ${text}`;
+      return `error ${status}: ${text}`;
   }
 }
 
@@ -181,5 +181,5 @@ export async function sendCommand(api, key, body) {
 
 // What an accepted command's answer says.
 export function acceptedText(answer) {
-  return answer.saved ? "accepted" : "accepted; not yet on disk";
+  return answer.saved ? "accepted" : "accepted, not saved yet";
 }

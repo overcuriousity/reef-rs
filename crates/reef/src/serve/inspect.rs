@@ -2182,7 +2182,8 @@ mod tests {
         w.pool[Field::Alk as usize] *= 0.2;
         let known = Known::of(&w);
         let poc = sheet(&w, &known, "pocillopora_damicornis");
-        assert!(poc["sheet"]["summary"].as_str().unwrap().contains("cauliflower coral"));
+        assert!(poc["sheet"]["summary"].as_str().unwrap().contains("Cauliflower coral"));
+        assert!(poc["sheet"]["care"][0]["source"].is_null(), "a source is for the sheet's file only");
         assert!(!poc["sheet"]["care"].as_array().unwrap().is_empty());
         assert_eq!(poc["stress_light_conditions"], STRESS_LIGHT_CONDITIONS);
         assert_eq!(poc["forms"][0]["name"], "pink");

@@ -409,11 +409,11 @@ function statusText(status, d) {
     case "connecting":
       return "connecting...";
     case "lost":
-      return `connection lost; trying again in ${d.retryS} s`;
+      return `connection lost; retry in ${d.retryS} s`;
     case "full":
-      return `the tank has all the viewers it can take; trying again in ${d.retryS} s`;
+      return `too many viewers; retry in ${d.retryS} s`;
     case "mismatch":
-      return `the server speaks protocol ${d.got}; this page reads protocol ${PROTOCOL} only. Reload the page.`;
+      return "page out of date; reload it";
     default:
       return status;
   }
@@ -621,7 +621,7 @@ connect(streamUrl(), tank, {
       showLamp();
       showQuick(hover, t.frame.readings);
       if ((hover.offsetHeight || 0) !== lastHoverH) placeCorner();
-      storageError.textContent = t.frame.storage_error ? `the tank could not save: ${t.frame.storage_error}` : "";
+      storageError.textContent = t.frame.storage_error ? `not saved: ${t.frame.storage_error}` : "";
       readouts.frame(t.frame);
       // a colony taken out (here or elsewhere) is no longer selected
       selection.frame();

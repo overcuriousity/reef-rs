@@ -19,9 +19,9 @@ test("the_mode_is_read_from_a_state", () => {
 });
 
 test("everyone_is_told_what_the_tank_does", () => {
-  assert.equal(captionOf({ mode: "NoTank" }), "No aquarium yet.");
+  assert.equal(captionOf({ mode: "NoTank" }), "No aquarium");
   assert.equal(captionOf(runIn()), "Running in: day 9");
-  assert.equal(captionOf(runIn({ failed: true })), "The run-in did not finish.");
+  assert.equal(captionOf(runIn({ failed: true })), "Run-in failed");
   assert.equal(captionOf({ mode: "Live" }), "");
   assert.equal(captionOf({ mode: { FastForward: { done: 1, total: 2 } } }), "");
 });
@@ -52,18 +52,18 @@ test("the_progress_reads_as_labels_and_values", () => {
     "Nitrite: 0.40 µmol/L (below 1)",
     "Diatom film: 300 mg C/m²",
     "Bloom: peak 420, ends ≤ 210",
-    "Ends in about 8 minutes to about 78 minutes",
+    "Ends in ~8 min to ~78 min",
   ]);
   assert.equal(progressLines(progressOf(runIn({ brown: 200 }), 0.01))[5], "Bloom: passed, peak 420");
   assert.equal(progressLines(progressOf(runIn({ brown: 0, brown_peak: 0 }), 0.01))[5], "Bloom: passed, peak 0");
   // a rule without a condition on the film (infinite share: null on the wire) shows no lines for it
   assert.equal(progressLines(progressOf(runIn({ bloom_fall: null }), 0.01)).length, 5);
-  assert.equal(progressLines(progressOf(runIn({ day: 20, no2: 0.002 }), 0.01))[6], "Ends within about 60 minutes");
+  assert.equal(progressLines(progressOf(runIn({ day: 20, no2: 0.002 }), 0.01))[6], "Ends within ~60 min");
   assert.equal(progressLines(progressOf(runIn({ no2: 0.002 }), 0.01))[3], "Nitrite: 2.00 µmol/L (not below 1)");
   assert.ok(progressLines(progressOf(runIn({ tan: null }), null))[2].includes("none yet"));
-  assert.equal(durationText(null), "not known yet");
-  assert.equal(durationText(30), "about a minute");
-  assert.equal(durationText(7200), "about 2.0 hours");
+  assert.equal(durationText(null), "unknown");
+  assert.equal(durationText(30), "~1 min");
+  assert.equal(durationText(7200), "~2.0 h");
 });
 
 test("the_pace_is_tank_days_per_second", () => {

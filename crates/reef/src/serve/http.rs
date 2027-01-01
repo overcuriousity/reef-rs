@@ -85,8 +85,8 @@ pub const MAX_CLIENTS: usize = 10_000;
 pub const MAX_ASKING: usize = 32;
 /// History reads at once, server-wide.
 pub const MAX_READING: usize = 2;
-const CONTROLS_OFF: &str = "controls are disabled: no access key is set";
-const WRONG_KEY: &str = "the right access key is needed";
+const CONTROLS_OFF: &str = "controls off: no key is set";
+const WRONG_KEY: &str = "wrong key";
 
 static CLIENT: Dir = include_dir!("$CARGO_MANIFEST_DIR/client");
 
@@ -541,7 +541,7 @@ async fn ask(app: &AppState, request: Request, ok: StatusCode, failed: StatusCod
 
 /// 503, asking to try again in a second.
 fn busy() -> Response {
-    let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "the simulation is busy; try again");
+    let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "busy; try again");
     r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static(BUSY_RETRY_AFTER_S));
     r
 }
@@ -822,7 +822,7 @@ async fn limit_questions(
     next: Next,
 ) -> Response {
     if !app.questions.allow(client_ip(peer.ip(), req.headers(), app.behind_proxy)) {
-        let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many questions; try again in a second");
+        let mut r = error(StatusCode::TOO_MANY_REQUESTS, "too many requests; try again");
         r.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
         return r;
     }
