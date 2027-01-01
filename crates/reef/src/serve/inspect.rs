@@ -419,6 +419,7 @@ fn species(world: &World, known: &Known, name: &str) -> Result<Value, InspectErr
             "par_min": needs.par_min,
             "par_stress": needs.par_stress,
             "flow_min": needs.flow_min,
+            "flow_grow": needs.flow_grow,
             "temp_max_c": needs.temp_max_c,
             "omega_min": needs.omega_min,
             "feeds_on": needs.feeds_on,
@@ -496,6 +497,7 @@ fn fit(world: &World, known: &Known, name: &str, layer: Layer, x: usize, y: usiz
         "light": level_name(f.light),
         "flow_m_s": f.flow_m_s,
         "flow_min": needs.flow_min,
+        "flow_grow": needs.flow_grow,
         "flow": level_name(f.flow),
     }))
 }
@@ -2287,7 +2289,7 @@ mod tests {
         assert_eq!(v["can_place"], false);
         let why = w.corals.can_place_shop([&w.grid, &w.front], 1, Layer::Rock, x, y, &w.params).unwrap_err();
         assert_eq!(v["reason"], why);
-        for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min"] {
+        for key in ["par_noon", "par_min", "par_stress", "flow_m_s", "flow_min", "flow_grow"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         // where a frag can stand

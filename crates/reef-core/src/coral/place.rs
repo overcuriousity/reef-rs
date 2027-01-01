@@ -295,6 +295,7 @@ mod tests {
             par_min,
             par_stress,
             flow_min,
+            flow_grow: flow_min,
             temp_max_c: 30.0,
             omega_min: None,
             feeds_on: vec!["particles", "drifting microbes"],
