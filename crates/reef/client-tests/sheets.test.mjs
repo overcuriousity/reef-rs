@@ -181,3 +181,11 @@ test("sheets_panel_fetches_living_summary_on_open", async () => {
   assert.ok(body.children.length > 0);
   panel.setOpen(false);
 });
+
+test("a_slugs_sheet_says_how_many_anemones_there_are_and_that_it_starves_without", () => {
+  const row = (value) => sheetRows({ kind: "animal", checks: [{ need: "anemones", met: value > 0, value }] })[0];
+  assert.deepEqual(row(12), { label: "food", value: "glass anemones only", met: true, note: "tank: 12" });
+  assert.match(row(0).note, /none, it would starve/);
+  const berghia = { name: "berghia", plan: "Forager", heads: 2, spirals: 3, young: 41 };
+  assert.match(JSON.stringify(livingSections({ animals: [berghia] })), /egg spirals 3 · young under 3 mm 41/);
+});

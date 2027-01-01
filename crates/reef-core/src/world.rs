@@ -2312,6 +2312,9 @@ impl World {
             let what = if glass { "glass" } else { "surface" };
             return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
         };
+        if def.berghia.is_some() {
+            return crate::animal::berghia::buy(self, sp, layer, fx, fy);
+        }
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);

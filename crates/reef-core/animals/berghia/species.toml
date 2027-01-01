@@ -47,7 +47,7 @@ sink_speed = { value = 0.02, unit = "m per s", source = "assumption: a soft body
 
 [forager]
 walks_glass = false
-sold = false
+sold = true
 stocking_l_per_head = { value = 45.0, unit = "litres of tank per real slug", source = "keepers: one per 10 to 12 gallons (12)" }
 rock_chance = { value = 0.0, unit = "chance per new tank", source = "design: none comes with live rock" }
 

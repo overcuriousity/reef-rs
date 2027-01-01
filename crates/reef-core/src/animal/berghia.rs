@@ -721,7 +721,33 @@ pub(crate) fn digested(bd: &BerghiaDef, c: &mut SlugState, dt_s: f64) -> [f64; 3
     out
 }
 
-/// Puts a slug of the size the shop will sell, half its reserve full, at the fine cell (x, y) of `layer` or of the rock's
+/// How long a grown slug is, mm (the design: `c_adult` is that of 20 mm).
+const ADULT_MM: f64 = 20.0;
+/// How long its brown lasts without food, s (design: two to three days; it is digested anemone in its appendages).
+const BROWN_S: f64 = 2.5 * 86_400.0;
+
+/// How long a slug of `c` mol structural carbon is, mm.
+pub fn length_mm(def: &AnimalDef, c: f64) -> f64 {
+    ADULT_MM * (c / def.body.c_adult).max(0.0).cbrt()
+}
+
+/// How brown its appendages still are `since_meal_s` after its last meal, 1 to 0.
+pub fn brown(since_meal_s: f64) -> f64 {
+    (1.0 - since_meal_s / BROWN_S).clamp(0.0, 1.0)
+}
+
+/// `Command::AddAnimal` of a slug: set down at the fine cell (x, y) of `layer`, where it has something to stand on.
+/// Refused while ammonia or nitrite is above what its species bears without stress; a tank without anemones is the
+/// keeper's affair (design).
+pub(crate) fn buy(w: &mut World, sp: usize, layer: Layer3, x: usize, y: usize) -> Result<u64, String> {
+    let def = &w.animals.defs[sp];
+    if let Some(what) = crate::animal::gramma::unfit_water(w, def) {
+        return Err(format!("there is too much {what} in the water for a {}", def.name));
+    }
+    add(w, layer, false, x as u16, y as u16).ok_or_else(|| "it is no slug".into())
+}
+
+/// Puts a slug of the size the shop sells, half its reserve full, at the fine cell (x, y) of `layer` or of the rock's
 /// face; booked as imported. Its id, or `None` where there is no slug species.
 pub fn add(w: &mut World, layer: Layer3, on_face: bool, x: u16, y: u16) -> Option<u64> {
     let sp = w.animals.defs.iter().position(|d| d.berghia.is_some())?;
@@ -776,6 +802,33 @@ pub(crate) mod tests {
 
     fn anemone(w: &World) -> Option<&crate::coral::Colony> {
         w.corals.colonies.iter().find(|c| w.corals.is_anemone(c))
+    }
+
+    #[test]
+    fn the_shop_sells_slugs_into_clean_water_with_or_without_anemones() {
+        use crate::equipment::{BrainChoice, Command};
+        let mut w = crate::testutil::small_world(3);
+        w.animals.foragers.clear();
+        let (x, y) = w.rock_sites()[0];
+        let buy = |w: &mut World| {
+            let species = "berghia".into();
+            w.apply(Command::AddAnimal { species, brain: BrainChoice::Naive, layer: Layer3::Rock, glass: false, x, y })
+        };
+        let no2 = w.pool[Field::No2 as usize];
+        w.pool[Field::No2 as usize] = 1.0e3;
+        assert!(format!("{:?}", buy(&mut w).unwrap_err()).contains("nitrite"));
+        w.pool[Field::No2 as usize] = no2;
+        let before = w.inventory();
+        buy(&mut w).unwrap();
+        buy(&mut w).unwrap();
+        assert!(w.drift_since(before) < 1e-12);
+        let f = w.animals.foragers.last().unwrap();
+        let def = &w.animals.defs[usize::from(f.a.species)];
+        assert!((length_mm(def, f.a.c) - 12.0).abs() < 0.1 && f.slug.is_some());
+        assert!((f.a.x - x as f32).hypot(f.a.y - y as f32) < 5.0);
+        assert_eq!((brown(0.0), brown(1.25 * 86_400.0), brown(3.0 * 86_400.0)), (1.0, 0.5, 0.0));
+        w.step();
+        assert_eq!(w.animals.foragers.len(), 2);
     }
 
     #[test]

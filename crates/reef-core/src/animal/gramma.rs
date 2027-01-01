@@ -819,6 +819,16 @@ pub fn add(w: &mut World, slot: u32) -> Option<u64> {
 /// How far from the asked place the shop's fish may be let in, fine cells (author's call: 10 cm).
 const LET_IN_FINE: f32 = 33.0;
 
+/// What the open water holds more of than an animal of `def` bears without stress.
+pub(crate) fn unfit_water(w: &World, def: &AnimalDef) -> Option<&'static str> {
+    let pool = w.conc_pool();
+    let over = |field: Field, tol: f64| pool[field as usize] > def.body.stress_floor * tol;
+    if over(Field::Tan, def.body.tan_tol) {
+        return Some("ammonia");
+    }
+    over(Field::No2, def.body.no2_tol).then_some("nitrite")
+}
+
 /// `Command::AddAnimal` of a gramma: let into the open water of `layer` nearest to the fine cell (x, y);
 /// it finds a hole by itself. Refused where one lives already (grammas are territorial; design: one a
 /// tank), and while ammonia or nitrite is above what its species bears without stress.
@@ -827,10 +837,8 @@ pub(crate) fn buy(w: &mut World, sp: usize, layer: Layer3, x: usize, y: usize) -
     if w.animals.foragers.iter().any(|f| f.fish.is_some()) {
         return Err(format!("the tank has a {} already, and two would fight", def.name));
     }
-    for (what, field, tol) in [("ammonia", Field::Tan, def.body.tan_tol), ("nitrite", Field::No2, def.body.no2_tol)] {
-        if w.conc_pool()[field as usize] > def.body.stress_floor * tol {
-            return Err(format!("there is too much {what} in the water for a {}", def.name));
-        }
+    if let Some(what) = unfit_water(w, def) {
+        return Err(format!("there is too much {what} in the water for a {}", def.name));
     }
     let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
     let cells = (0..w.grid.h as u16).flat_map(|cy| (0..w.grid.w as u16).map(move |cx| (layer, cx, cy)));

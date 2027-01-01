@@ -39,3 +39,19 @@ Data and the script that judges them: `berghia/learning-test/` in the project's 
 
 `reef seed-berghia`, 3 days, 6 slugs: 90.9 % of 3,988 samples of another tank (90 needed), 88.4 % of the 2,441 hard ones (80 needed). The learning test above was
 run with the network before this one and was not repeated.
+
+## The whole slug in whole tanks (part 4)
+
+**Conditions, written on 2027-01-01 before the first run**; they are the design's. `crates/reef/tests/slug_check.rs`, `the_whole_slug`.
+
+- Tanks: the three saved half tanks of the gramma's 30-day check at day 30, with the fish (seeds 10, 11, 12), carried over to this format: crabs, a gramma,
+  snails, Pocillopora, glass anemones, copepods, amphipods, bristle worms. Each runs 30 days with five slugs from the shop, spread over the rock, and 30 days
+  without, fed as the page advises.
+- In every tank, on day 30:
+  1. less anemone tissue with the slugs than without;
+  2. at least three of the five bought slugs alive, or fewer than three anemones left;
+  3. at least two thirds of the way all slugs crawled outside their shelters was crawled without lamp light (at most 10 umol/m2/s; moonlight is no lamp light);
+  4. no coral dead that lives on day 30 of the same tank without slugs.
+- Reported beside it: stings, spirals, young that reach 3 mm, slugs lost to crabs and to the overflow. Thirty days are too short for an egg laid in them to
+  become a slug of 3 mm (about 11 days in the egg, 2 adrift, 3 weeks of growth), so the last says nothing.
+- A failed condition goes to the owner before anything is changed.

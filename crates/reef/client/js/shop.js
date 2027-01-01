@@ -6,7 +6,8 @@
 // The first part is pure; `Shop` is the page's.
 
 import { ART_OF_SPECIES } from "./coralscene.js";
-import { CRAB_GHOST_RGB, GRAMMA_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
+import { berghiaSprite } from "./berghia.js";
+import { BERGHIA_GHOST_RGB, CRAB_GHOST_RGB, GRAMMA_GHOST_RGB, animalGhostImage, ghostShape } from "./ghost.js";
 import { levelWords, snapAt, spotsOf, verdictOf } from "./placing.js";
 import { DEPTH, unproject } from "./projection.js";
 import { fitRows, sheetRows } from "./sheets.js";
@@ -678,8 +679,9 @@ export class Shop {
       const valid = d.card.swims ? place.open : animalSurfaceNearby(tank.scene, place.layer, place.x, place.y);
       const viewKind = place.layer === "glass" ? "foot" : "side";
       const crab = d.card.species === "crab";
-      const sprite = d.card.swims ? grammaSprite({}) : crab ? crabSprite({}) : trochusSprite(viewKind, 0);
-      const tints = d.card.swims ? GRAMMA_GHOST_RGB : crab ? CRAB_GHOST_RGB : undefined;
+      const slug = d.card.species === "berghia";
+      const sprite = d.card.swims ? grammaSprite({}) : slug ? berghiaSprite({}) : crab ? crabSprite({}) : trochusSprite(viewKind, 0);
+      const tints = d.card.swims ? GRAMMA_GHOST_RGB : slug ? BERGHIA_GHOST_RGB : crab ? CRAB_GHOST_RGB : undefined;
       const img = animalGhostImage(sprite, place.art.x, place.art.y, valid, tints);
       d.drawn = `${place.layer}:${Math.round(place.art.x)}:${Math.round(place.art.y)}:${valid}`;
       if (tank) tank.ghost(img, "__raw__");
