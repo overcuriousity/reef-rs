@@ -232,6 +232,19 @@ export const GRAMMA_GHOST_RGB = [
   [232, 190, 70],
 ];
 
+// The same for a slug's (berghia.js indices 1..8).
+export const BERGHIA_GHOST_RGB = [
+  null,
+  [186, 182, 176],
+  [238, 238, 232],
+  [30, 26, 26],
+  [190, 180, 168],
+  [176, 152, 124],
+  [158, 118, 82],
+  [134, 86, 50],
+  [150, 146, 140],
+];
+
 // Translucent ghost image of an animal sprite (`{ w, h, px, ax, ay }`) anchored at picture art
 // pixel (`px`, `py`): in `tints` (by default the trochus's) when `valid`, grey when `!valid`.
 export function animalGhostImage(sprite, px, py, valid = true, tints = ANIMAL_VALID_RGB) {

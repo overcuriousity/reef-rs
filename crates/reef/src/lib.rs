@@ -4,6 +4,7 @@
 pub mod experiment;
 pub mod hatch;
 pub mod migrate;
+pub mod seed_berghia;
 pub mod seed_crab;
 pub mod seed_gramma;
 pub mod serve;

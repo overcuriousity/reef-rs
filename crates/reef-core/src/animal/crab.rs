@@ -315,7 +315,7 @@ impl Around {
         for a in w.animals.list.iter().chain(w.animals.foragers.iter().filter(|f| !in_shelter(f)).map(|f| &f.a)) {
             let (dx, dy) = (a.x - f.a.x, a.y - f.a.y);
             let d2 = dx * dx + dy * dy;
-            if d2 <= (2.0 * reach).powi(2) && is_prey(w, def, &f.a, a) {
+            if d2 <= (2.0 * reach).powi(2) && is_prey(w, def, f, a) {
                 prey_n += 1;
                 if nearest.is_none_or(|n| d2 < n.0) {
                     nearest = Some((d2, dx, dy));
@@ -407,14 +407,17 @@ pub(crate) fn crab_reward(def: &AnimalDef, drives: &Learning, gained_c: f64, d_h
     (gained_c / upkeep) as f32 - drives.w_harm * d_harm.max(0.0) - drives.w_stress * stress * (dt_s / 86_400.0) as f32
 }
 
-/// How many times its resting breathing the forager `f` breathes: more for a crab or a fish out of
+/// How many times its resting breathing the forager `f` breathes: more for a crab, a fish or a slug out of
 /// its shelter.
 pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
     match (&def.crab, &f.crab) {
         (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
         _ => match (&def.gramma, &f.fish) {
             (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
-            _ => 1.0,
+            _ => match (&def.berghia, &f.slug) {
+                (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
+                _ => 1.0,
+            },
         },
     }
 }
@@ -440,19 +443,27 @@ fn claws(def: &AnimalDef, cd: &CrabDef, a: &Animal) -> f32 {
     cd.strike_reach_fine * speed_scale(a.c, def.body.c_adult) as f32
 }
 
-/// Whether `f` is a crab in its shelter, out of the others' reach.
+/// Whether `f` is a crab or a slug in its shelter, out of the others' reach.
 fn in_shelter(f: &Forager) -> bool {
-    f.crab.as_ref().is_some_and(|c| c.hidden)
+    f.crab.as_ref().is_some_and(|c| c.hidden) || f.slug.as_ref().is_some_and(|c| c.hidden)
 }
 
-/// Whether the crab `me` of species `def` would eat `a`, which must be in its layer and not
-/// heavier than itself; only a grown crab eats its own kind.
-fn is_prey(w: &World, def: &AnimalDef, me: &Animal, a: &Animal) -> bool {
+/// Whether the crab `f` of species `def` would eat `a`, which must be in its layer and not
+/// heavier than itself, and of which it expects something good by what it has learned of its kind (`PreyMemory`); only a
+/// grown crab eats its own kind.
+fn is_prey(w: &World, def: &AnimalDef, f: &Forager, a: &Animal) -> bool {
+    let me = &f.a;
     a.id != me.id
         && a.layer == me.layer
         && a.c <= me.c
         && (a.species != me.species || crab_life::is_adult(def, me))
         && w.animals.defs.get(a.species as usize).is_some_and(|d| def.eats(&d.name, a.stage))
+        && f.prey.expects(a.species, meal(def, a)) > 0.0
+}
+
+/// What eating `a` is worth to a crab, days of its upkeep as `crab_reward` counts them.
+fn meal(def: &AnimalDef, a: &Animal) -> f32 {
+    (def.body.assim * a.carbon() / (def.body.resp_25 * def.body.c_adult)) as f32
 }
 
 /// The nearest living coral cell within `reach` fine cells of `a` in its layer, from the rock's
@@ -516,8 +527,11 @@ pub(crate) fn open_holes(w: &World) -> Vec<(RockHole, PoolSite)> {
 }
 
 /// How wide and how high a crab of `c` mol structural carbon is, mm: as wide as its claws reach
-/// (`claws`), half as high (author's call: a xanthid is flat).
+/// (`claws`), half as high (author's call: a xanthid is flat). A slug by its own rule.
 pub(crate) fn girth(def: &AnimalDef, c: f64) -> (f64, f64) {
+    if def.berghia.is_some() {
+        return crate::animal::berghia::girth(def, c);
+    }
     let wide = def.crab.as_ref().map_or(0.0, |cd| f64::from(cd.strike_reach_fine)) * speed_scale(c, def.body.c_adult) * FINE_M * 1000.0;
     (wide, wide / 2.0)
 }
@@ -559,7 +573,7 @@ fn way_home<'a>(w: &World, cache: &'a Cache, slot: u32, a: &Animal) -> Option<(&
 }
 
 /// Where an animal in the shelter `site` stands.
-fn side_of(site: &PoolSite) -> Side {
+pub(crate) fn side_of(site: &PoolSite) -> Side {
     match (site.face, site.layer) {
         (true, _) => Side::Face,
         (_, Layer3::Front) => Side::Front,
@@ -589,7 +603,7 @@ pub(crate) fn nearest_shelter(w: &World, cache: &Cache, a: &Animal, within: usiz
 
 /// After so many steps held back it lets go and falls free (author's call, the trochus's
 /// `blocked_escape_steps`).
-const ESCAPE_STEPS: u32 = 12;
+pub(crate) const ESCAPE_STEPS: u32 = 12;
 /// Harm that rises by more than this in a step makes it drop what it does (author's call).
 const HARM_JUMP: f32 = 0.05;
 /// A choice that finds nothing for so long is over, s (author's call).
@@ -597,11 +611,11 @@ const LACK_S: f64 = 60.0;
 /// Less food than this (`CIN_FOOD_HERE`) is none (author's call).
 const NO_FOOD: f32 = 0.05;
 /// It explores so far before it chooses again, fine cells (author's call: 9 cm).
-const EXPLORE_FINE: f32 = 30.0;
+pub(crate) const EXPLORE_FINE: f32 = 30.0;
 /// It looks for a shelter so far about it, and gives up a home farther than `HOME_FAR` for one
 /// near it, fine cells (author's calls: 12 and 30 cm).
-const SHELTER_WITHIN: usize = 40;
-const HOME_FAR: usize = 100;
+pub(crate) const SHELTER_WITHIN: usize = 40;
+pub(crate) const HOME_FAR: usize = 100;
 /// The spread of its turns while it explores, radians a step (author's call).
 const EXPLORE_TURN: f64 = 0.35;
 /// How often it tries to cross between the front and the rock layer while it explores
@@ -763,12 +777,12 @@ fn to_shelter(cache: &Cache, c: &mut CrabState, walker: &Walker) -> [f32; S_OUT]
     route::follow(w, a, &way)
 }
 
-/// A crab about to walk.
-struct Walker<'a> {
-    w: &'a World,
-    def: &'a AnimalDef,
-    a: &'a Animal,
-    blocked: bool,
+/// A crab or a slug about to walk.
+pub(crate) struct Walker<'a> {
+    pub w: &'a World,
+    pub def: &'a AnimalDef,
+    pub a: &'a Animal,
+    pub blocked: bool,
 }
 
 impl Walker<'_> {
@@ -799,7 +813,7 @@ impl Walker<'_> {
     }
 
     /// On with small turns, now and then trying the other layer. It does not climb the glass.
-    fn explore(&self) -> [f32; S_OUT] {
+    pub(crate) fn explore(&self) -> [f32; S_OUT] {
         let mut rng = Rng::new(self.w.cfg.seed ^ SALT_WALK, self.w.step, self.a.id);
         let mut o = self.ahead((EXPLORE_TURN * rng.gauss()) as f32);
         if rng.unit() < EXPLORE_CROSS {
@@ -847,6 +861,7 @@ pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forage
     for id in ids {
         let Some(k) = foragers.iter().position(|f| f.a.id == id) else { continue };
         let Some(def) = w.animals.defs.get(foragers[k].a.species as usize).cloned() else { continue };
+        foragers[k].prey.fade(DT_S);
         let (Some(cd), Some(c)) = (&def.crab, &foragers[k].crab) else { continue };
         let mut rng = Rng::new(w.cfg.seed ^ SALT_STRIKE, w.step, id);
         let wants = appetite(&def, &foragers[k].a);
@@ -857,6 +872,13 @@ pub(crate) fn crabs_hunt(w: &mut World, cache: &Cache, foragers: &mut Vec<Forage
         } else {
             0.0
         };
+        let Some(k) = foragers.iter().position(|f| f.a.id == id) else { continue };
+        let (me, hunts) = (&foragers[k].a, foragers[k].crab.as_ref().is_some_and(|c| c.opt == Opt::Hunt && !c.done && !c.hidden));
+        // the slugs' eggs and young its claws reach, where it caught nothing else
+        let strikes = if hunts && caught_c == 0.0 { 1.0 - (-wants * cd.strike_per_s * DT_S).exp() } else { 0.0 };
+        let room = (def.body.reserve_max * me.c - me.reserve).max(0.0) / def.body.assim;
+        let at = (crate::animal::berghia::coral_layer(me.layer, me.on_face), (me.x, me.y), claws(&def, cd, me));
+        let caught_c = caught_c + crate::animal::nursery::clawed(w, &def.eats_animals, at.0, at.1, at.2, room, strikes, wants * cd.pool_take_per_day, &mut rng);
         if caught_c <= 0.0 {
             continue;
         }
@@ -885,7 +907,7 @@ fn strike(
     let room = def.body.reserve_max * me.c - me.reserve;
     let near = |a: &Animal| {
         let d2 = (a.x - me.x).powi(2) + (a.y - me.y).powi(2);
-        (d2 <= reach.powi(2) && is_prey(w, def, me, a) && (wants >= 1.0 || def.body.assim * a.carbon() <= room)).then_some(d2)
+        (d2 <= reach.powi(2) && is_prey(w, def, &foragers[k], a) && (wants >= 1.0 || def.body.assim * a.carbon() <= room)).then_some(d2)
     };
     let nearest = |all: &mut dyn Iterator<Item = (usize, &Animal)>| {
         all.filter_map(|(i, a)| Some((near(a)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
@@ -905,12 +927,34 @@ fn strike(
             a.carbon()
         }
         (_, Some((_, i))) => {
-            if u >= chance(wants * cd.crack_per_s) {
+            // a slug has no shell to crack
+            let soft = foragers[i].slug.is_some();
+            if u >= chance(wants * if soft { cd.strike_per_s } else { cd.crack_per_s }) {
+                return 0.0;
+            }
+            // seized, a slug discharges some of the stinging cells it carries
+            let my_c = foragers[k].a.c;
+            let bd = w.animals.defs.get(foragers[i].a.species as usize).and_then(|d| d.berghia.as_ref());
+            let pain = bd.map_or(0.0, |bd| crate::animal::berghia::seized(bd, &mut foragers[i], my_c));
+            let (species, meal) = (foragers[i].a.species, meal(def, &foragers[i].a));
+            // (hurt so much by anything, it drops what it does, as in `crab_decide`)
+            let lets_go = pain > HARM_JUMP;
+            let me = &mut foragers[k];
+            if let Some(c) = me.crab.as_mut() {
+                let cost = c.genome.learn.w_harm * pain;
+                c.mind.reward -= cost;
+                c.done |= lets_go;
+                me.prey.met(species, meal, if lets_go { 0.0 } else { meal } - cost);
+            }
+            if lets_go {
                 return 0.0;
             }
             let prey = foragers.remove(i);
             outs.remove(i);
             w.leave_shell(&prey);
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(prey.gut()) {
+                w.pool[field as usize] += v;
+            }
             let rep = w.animals.represented(prey.a.species);
             w.animals.species_today_mut(prey.a.species).crab_took(rep, prey.carbon());
             prey.carbon()
@@ -1694,6 +1738,9 @@ pub(crate) mod tests {
     fn state(w: &World) -> &CrabState {
         w.animals.foragers[0].crab.as_ref().unwrap()
     }
+    fn state_mut(w: &mut World) -> &mut CrabState {
+        w.animals.foragers[0].crab.as_mut().unwrap()
+    }
 
     #[test]
     fn the_bite_comes_after_the_delay_and_is_conserved() {
@@ -1774,6 +1821,71 @@ pub(crate) mod tests {
         assert!(caught(0.97, &[large]).is_empty());
         assert_eq!(caught(0.97, &[large, small]), [901], "the nearest it has room for");
         assert_eq!(caught(0.5, &[large, small]), [900], "a hungry one takes the nearest");
+    }
+
+    /// A crab that is sure to strike, and a bought slug beside it with `store` of its stinging cells.
+    fn hunter_and_slug(store: f64) -> World {
+        let (mut w, x, y) = sure_hunter();
+        crate::animal::berghia::add(&mut w, Layer3::Rock, false, x as u16 + 1, y as u16).unwrap();
+        let c = w.animals.foragers.last_mut().unwrap().slug.as_mut().unwrap();
+        (c.gut, c.store) = ([1e-6, 1e-7, 1e-8], store);
+        w.ledger.imported.add(crate::food::food_elements([1e-6, 1e-7, 1e-8]));
+        w
+    }
+
+    #[test]
+    fn a_crab_lets_go_of_a_slug_full_of_stinging_cells_and_eats_an_empty_one() {
+        for (store, eaten) in [(1.0, false), (0.1, true)] {
+            let mut w = hunter_and_slug(store);
+            let before = w.inventory();
+            // (in its shelter it is safe)
+            w.animals.foragers[1].slug.as_mut().unwrap().hidden = true;
+            hunt(&mut w);
+            assert!(w.animals.foragers.len() == 2 && w.animals.foragers[0].a.harm == 0.0);
+            w.animals.foragers[1].slug.as_mut().unwrap().hidden = false;
+            hunt(&mut w);
+            assert_eq!(w.animals.foragers.len(), if eaten { 1 } else { 2 });
+            assert!(state(&w).done && state(&w).mind.reward < 0.0);
+            assert_eq!((w.animals.foragers[0].a.harm, state(&w).gut_c > 0.0), (0.0, eaten));
+            if !eaten {
+                assert!((w.animals.foragers[1].slug.as_ref().unwrap().store - 0.75).abs() < 1e-12);
+            }
+            assert!(w.drift_since(before) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_stung_crab_learns_to_leave_slugs_and_still_takes_other_prey() {
+        let mut w = hunter_and_slug(1.0);
+        let mut tries = 0;
+        for _ in 0..10 {
+            state_mut(&mut w).done = false;
+            hunt(&mut w);
+            tries += u32::from(state(&w).done);
+        }
+        assert!((1..=2).contains(&tries) && w.animals.foragers.len() == 2, "{tries}");
+        let (x, y) = (w.animals.foragers[0].a.x, w.animals.foragers[0].a.y);
+        w.animals.list.push(crate::animal::tests::animal(900, x + 1.5, y));
+        state_mut(&mut w).done = false;
+        hunt(&mut w);
+        assert!(w.animals.list.is_empty());
+        // days later it has half forgotten
+        w.animals.foragers[0].prey.fade(6.0 * 86_400.0);
+        (state_mut(&mut w).done, state_mut(&mut w).gut_c) = (false, 0.0);
+        hunt(&mut w);
+        assert!(state(&w).done && state(&w).gut_c == 0.0);
+    }
+
+    #[test]
+    fn a_hunting_crab_eats_a_spiral_in_reach() {
+        let (mut w, x, y) = sure_hunter();
+        let at = crate::animal::nursery::Spot { layer: Layer3::Rock, on_face: false, x: x as u16 + 1, y: y as u16 };
+        crate::animal::nursery::tests::spiral(&mut w, at, 500.0, 1e6);
+        w.ledger.imported.add(crate::inventory::biomass_elements().scaled(500.0 * 2.7e-8));
+        let before = w.inventory();
+        hunt(&mut w);
+        assert!(w.animals.nursery.spirals.is_empty() && state(&w).done && (state(&w).gut_c - 1.35e-5).abs() < 1e-12);
+        assert!(w.drift_since(before) < 1e-12);
     }
 
     #[test]

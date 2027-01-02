@@ -233,6 +233,11 @@ pub fn world_part(world: &World) -> Value {
                     c.eggs + c.larvae + c.settled
                 })
                 .sum();
+            // a slug's egg spirals and its young until they are slugs of their own
+            let nursery = &world.animals.nursery;
+            carbon_c += nursery.carbons().filter(|c| c.0 == sp).map(|c| c.1).sum::<f64>();
+            let spirals = nursery.spirals.iter().filter(|s| s.species == sp).count();
+            let young: f64 = nursery.groups.iter().filter(|g| g.species == sp).map(|g| g.n).sum();
             let heads = visible + hidden;
             let d = world.animals.species_yesterday(i);
             json!({
@@ -243,6 +248,8 @@ pub fn world_part(world: &World) -> Value {
                 "visible_heads": visible,
                 "hidden_heads": hidden,
                 "larvae": larvae,
+                "spirals": spirals,
+                "young": young,
                 "shells": shells,
                 "shed_shells": shed,
                 "carbon_c": carbon_c,

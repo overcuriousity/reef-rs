@@ -266,6 +266,7 @@ fn animal_feeds_on(def: &reef_core::animal::species::AnimalDef) -> Vec<&'static 
             Food::Particles => push("detritus"),
             Food::DriftingCells => push("drifting cells"),
             Food::KeeperFood => push("added food"),
+            Food::Species(_) if def.berghia.is_some() => push("glass anemones"),
             Food::Species(_) => push("small animals"),
         }
     }
@@ -316,6 +317,36 @@ fn animal_grazeable_c(world: &World, def: &reef_core::animal::species::AnimalDef
     edible
 }
 
+/// How many living glass anemones the tank holds.
+fn anemones(world: &World) -> usize {
+    world.corals.colonies.iter().filter(|c| c.alive && world.corals.is_anemone(c)).count()
+}
+
+/// What a slug does and expects (see `wire`).
+fn slug(
+    world: &World,
+    def: &reef_core::animal::species::AnimalDef,
+    bd: &reef_core::animal::species::BerghiaDef,
+    f: &reef_core::animal::Forager,
+    c: &reef_core::animal::berghia::SlugState,
+) -> Value {
+    use reef_core::animal::berghia::{brown, length_mm};
+    let young = &world.animals.nursery;
+    let expects = |k: usize, size: &str| json!({ "size": size, "known": c.memory.known(k), "hurt": c.memory.hurt(k) });
+    json!({
+        "doing": format!("{:?}", c.doing).to_lowercase(),
+        "hidden": c.hidden,
+        "gut": c.gut[0] / (bd.gut_share * f.a.c),
+        "length_mm": length_mm(def, f.a.c),
+        "brown": brown(f.a.since_meal_s),
+        "can_lay": c.spirals_left > 0,
+        "spirals": c.spirals,
+        "unhatched": young.spirals.iter().filter(|s| s.mother == f.a.id).count(),
+        "stings": c.stings,
+        "expects": [expects(0, "small"), expects(1, "middle"), expects(2, "large")],
+    })
+}
+
 /// A sold animal species' sheet, needs, and live checks against the tank now.
 fn animal_species(world: &World, idx: usize) -> Value {
     let def = &world.animals.defs[idx];
@@ -330,6 +361,11 @@ fn animal_species(world: &World, idx: usize) -> Value {
     // a fish lives on what the feeder gives: half of what the advice names for it keeps it (author's call:
     // it burns about 4 % of its carbon a day, the advice is 10 %)
     let food = match &def.gramma {
+        // a slug eats the tank's glass anemones, and nothing else
+        None if def.berghia.is_some() => {
+            let n = anemones(world);
+            json!({ "need": "anemones", "met": n > 0, "value": n })
+        }
         Some(gd) => {
             let c = gd.c_bought * (1.0 + 0.5 * def.body.reserve_max);
             let need = 0.5 * def.body.feed_share * c / world.params.equipment.food_c;
@@ -818,6 +854,9 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
                 "length_mm": reef_core::animal::gramma::length_mm(def, f.a.c),
                 "expects": c.memory.map(),
             });
+        }
+        if let (Some(bd), Some(c)) = (&def.berghia, &f.slug) {
+            v["slug"] = slug(world, def, bd, f, c);
         }
     }
     Ok(v)
@@ -2689,6 +2728,21 @@ mod tests {
         let map = v["expects"].as_array().unwrap();
         assert!(map.iter().all(|c| c.as_array().unwrap().len() == 24));
         assert!(map[0][10].as_f64().unwrap() > 0.1 && map[0][20].as_f64().unwrap() < 1e-3);
+    }
+
+    #[test]
+    fn the_shop_says_a_slug_needs_anemones_and_a_slug_answers_what_it_does() {
+        let sheet = |w: &World| answer(w, &Question::Species { name: "berghia".into() }, false).unwrap();
+        let food = |v: &Value| v["checks"].as_array().unwrap().iter().find(|c| c["need"] == "anemones").unwrap().clone();
+        let none = sheet(&crate::test_world::small(3, 0));
+        assert_eq!((food(&none)["met"].as_bool(), none["needs"]["feeds_on"][0].as_str()), (Some(false), Some("glass anemones")));
+        let mut w = crate::test_world::with_polyp(3);
+        assert_eq!((food(&sheet(&w))["met"].as_bool(), food(&sheet(&w))["value"].as_u64()), (Some(true), Some(1)));
+        let id = reef_core::animal::berghia::add(&mut w, Layer3::Rock, false, 10, 20).unwrap() as u32;
+        w.animals.foragers.last_mut().unwrap().slug.as_mut().unwrap().memory.met(2, 0.01, 2.0);
+        let v = answer(&w, &Question::Animal { id }, false).unwrap()["slug"].clone();
+        assert_eq!((v["doing"].as_str(), v["can_lay"].as_bool(), v["length_mm"].as_f64().unwrap().round()), (Some("rest"), Some(false), 12.0));
+        assert!(v["expects"][2]["hurt"].as_f64().unwrap() > 0.3 && v["expects"][0]["known"].as_f64() == Some(0.0));
     }
 
     #[test]

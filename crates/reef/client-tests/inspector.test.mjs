@@ -535,3 +535,16 @@ test("a_fishs_card_reads_plainly_and_shows_what_it_expects", () => {
   assert.match(body(), /most at10:00/);
   assert.match(body(), /place from left3 of 4/);
 });
+
+test("a_slugs_card_reads_plainly_and_shows_what_it_expects_of_anemones", () => {
+  const { inspector, body } = crabCard();
+  inspector.showAnimal(21);
+  const { crab: _, ...plain } = CRAB;
+  const slug = { doing: "follow", hidden: false, gut: 0.42, length_mm: 12.2, brown: 1, can_lay: true, spirals: 3, unhatched: 2,
+    stings: [1, 0, 4], expects: [{ size: "small", known: 0.5, hurt: 0.05 }, { size: "middle", known: 0, hurt: 0 }, { size: "large", known: 0.7, hurt: 0.8 }] };
+  const a = { ...plain, species: "berghia", latin: "Berghia stephanieae", rule: "Berghia", dials: [], since_meal_h: 60, slug };
+  inspector.renderAnimal(a);
+  for (const said of [/doingfollowing the smell of an anemone/, /length12 mm/, /full42 %/, /last meal2\.5 days ago/, /stings5/,
+    /egg spirals3 \(2 unhatched\)/, /smallharmless/, /middleunknown/, /largesting a lot/]) assert.match(body(), said);
+  assert.doesNotMatch(body(), /rule|sex|blocked|NaN|undefined/);
+});

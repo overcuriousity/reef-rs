@@ -145,6 +145,7 @@ impl Animals {
                     shell_mol: 0.0,
                     crab: None,
                     fish: None,
+                    slug: None, prey: Default::default(),
                 }
             })
             .collect();

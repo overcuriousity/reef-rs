@@ -17,6 +17,10 @@ export const DOING = ["shelter", "graze", "hunt", "nip", "explore", "mate"];
 // The same for a fish.
 export const FISH_BYTES = 6;
 export const FISH_DOING = ["hide", "hover", "forage", "wait", "explore"];
+// The same for a slug, and bytes per egg spiral.
+export const SLUG_BYTES = 7;
+export const SLUG_DOING = ["rest", "search", "follow", "attack", "mate", "lay"];
+export const SPIRAL_BYTES = 6;
 // The layers as the picture numbers them.
 export const ROCK = 0;
 export const FRONT = 1;
@@ -32,7 +36,9 @@ export const PICK_PX = 2;
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
 // rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
 // 1 to 4 in 16 steps), `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`, and `fish`,
-// one from a fish's id to `{ doing, hidden, startled, lengthMm }`.
+// one from a fish's id to `{ doing, hidden, startled, lengthMm }`, `slug`, one from a slug's id to
+// `{ doing, hidden, lengthMm, brown }` (0 to 1), and `spirals`, the egg spirals in the same arrays as the
+// animals (`n`, `id`, `x`, `y`, `layer`, `flags`, `heading`) with `across`, mm.
 // Null when the length does not fit.
 export function parseAnimals(bytes) {
   if (bytes.length < 4) return null;
@@ -44,7 +50,13 @@ export function parseAnimals(bytes) {
   const fishAt = end + 4 + crabs * CRAB_BYTES;
   if (bytes.length < fishAt + 4) return null;
   const fish = dv.getUint32(fishAt, true);
-  if (bytes.length !== fishAt + 4 + fish * FISH_BYTES) return null;
+  const slugAt = fishAt + 4 + fish * FISH_BYTES;
+  if (bytes.length < slugAt + 4) return null;
+  const slugs = dv.getUint32(slugAt, true);
+  const spiralAt = slugAt + 4 + slugs * SLUG_BYTES;
+  if (bytes.length < spiralAt + 4) return null;
+  const spirals = dv.getUint32(spiralAt, true);
+  if (bytes.length !== spiralAt + 4 + spirals * SPIRAL_BYTES) return null;
   const out = {
     n,
     id: new Uint32Array(n),
@@ -57,7 +69,35 @@ export function parseAnimals(bytes) {
     heading: new Float32Array(n),
     crab: new Map(),
     fish: new Map(),
+    slug: new Map(),
+    spirals: {
+      n: spirals,
+      id: new Uint32Array(spirals),
+      x: new Float32Array(spirals),
+      y: new Float32Array(spirals),
+      layer: new Uint8Array(spirals),
+      flags: new Uint8Array(spirals).fill(1),
+      heading: new Float32Array(spirals),
+      across: new Uint8Array(spirals),
+    },
   };
+  for (let i = 0; i < slugs; i++) {
+    const at = slugAt + 4 + i * SLUG_BYTES;
+    const s = bytes[at + 4];
+    out.slug.set(dv.getUint32(at, true),
+      { doing: SLUG_DOING[s & 7] ?? "rest", hidden: (s & 8) !== 0, lengthMm: bytes[at + 5], brown: bytes[at + 6] / 255 });
+  }
+  for (let i = 0; i < spirals; i++) {
+    const at = spiralAt + 4 + i * SPIRAL_BYTES;
+    const s = out.spirals;
+    const x = dv.getUint16(at, true), y = dv.getUint16(at + 2, true);
+    // (its id spreads it in its layer's depth: the same place, the same depth)
+    s.id[i] = x * 65536 + y;
+    s.x[i] = x / 10;
+    s.y[i] = y / 10;
+    s.layer[i] = bytes[at + 4];
+    s.across[i] = bytes[at + 5];
+  }
   for (let i = 0; i < fish; i++) {
     const at = fishAt + 4 + i * FISH_BYTES;
     const s = bytes[at + 4];
@@ -93,8 +133,11 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
   return [p.px, p.py, p.depth];
 }
 
-// Whether animal `i` is a crab or a fish in its hole in the rock.
-export const inHole = (animals, i) => (animals.crab?.get(animals.id[i]) ?? animals.fish?.get(animals.id[i]))?.hidden === true;
+// Whether animal `i` is a crab, a fish or a slug in its hole in the rock.
+export const inHole = (animals, i) => {
+  const id = animals.id[i];
+  return (animals.crab?.get(id) ?? animals.fish?.get(id) ?? animals.slug?.get(id))?.hidden === true;
+};
 
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
 // first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
