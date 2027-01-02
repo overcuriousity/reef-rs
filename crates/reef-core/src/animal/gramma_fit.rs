@@ -32,12 +32,14 @@ pub fn record(w: &mut World, fish: usize, steps: u64) -> Vec<Sample> {
     all
 }
 
-/// Where the choice matters most: food or prey in sight or food expected, by day, and the light coming or going.
-pub const HARD: [(&str, Kind); 4] = [
+/// Where the choice matters most: food or prey in sight or food expected, by day, the light coming or going, and a person it is
+/// shy of.
+pub const HARD: [(&str, Kind); 5] = [
     ("food in sight", |x| x[GIN_FOOD] > SEED_FOOD && x[GIN_LIGHT] > SEED_DAY_LIGHT),
     ("food expected", |x| x[GIN_EXPECT] > SEED_EXPECT && x[GIN_LIGHT] > SEED_DAY_LIGHT),
     ("prey in sight", |x| x[GIN_PREY] > SEED_PREY && x[GIN_LIGHT] > SEED_DAY_LIGHT),
     ("dusk or dawn", |x| x[GIN_LIGHT] > 0.0 && x[GIN_LIGHT] < 3.0 * SEED_DAY_LIGHT),
+    ("shy of who is there", |x| x[GIN_SHY] > SEED_SHY && x[GIN_LIGHT] > SEED_DAY_LIGHT),
 ];
 
 /// Whether the choice at `x` matters most (`HARD`).
@@ -46,7 +48,7 @@ pub fn hard(x: &[f32; N_CIN]) -> bool {
 }
 
 /// `samples`, each followed by the same place met with another reserve and gut, at another thing,
-/// one in three each with other food in sight, another expectation and other prey, and the rule's
+/// one in three each with other food in sight, another expectation, other prey and a person there, and the rule's
 /// choice then: a fish meets food for minutes of its day only.
 pub fn varied(samples: &[Sample]) -> Vec<Sample> {
     let mut rng = Rng::new(0xF154, 1, 0);
@@ -65,6 +67,9 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
         }
         if u() < 1.0 / 3.0 {
             y[GIN_PREY] = u();
+        }
+        if u() < 1.0 / 3.0 {
+            y[GIN_SHY] = u();
         }
         y[GIN_DOING..GIN_DOING + Doing::ALL.len()].fill(0.0);
         y[GIN_DOING + (u() * Doing::ALL.len() as f32) as usize % Doing::ALL.len()] = 1.0;
@@ -87,7 +92,7 @@ mod tests {
         let more = varied(&[all[0]; 100]);
         assert_eq!(more.len(), 200);
         assert!(more.iter().all(|(x, opt)| seed_rule(x).opt() == *opt));
-        for (what, is) in &HARD[..3] {
+        for (what, is) in HARD[..3].iter().chain(&HARD[4..]) {
             assert!(more.iter().filter(|(x, _)| is(x)).count() > 15, "{what}");
         }
     }
@@ -103,5 +108,15 @@ mod tests {
         assert!(of_hard.len() >= 200, "{}", of_hard.len());
         let (all, hard) = (agreement(&g, &samples), agreement(&g, &of_hard));
         assert!(all >= AGREE && hard >= AGREE_HARD, "{all:.3} of all, {hard:.3} of the hard ones");
+        // and with a person there, of whom it is more or less shy
+        let mut rng = Rng::new(7, 0, 0);
+        let with: Vec<Sample> = samples.iter().step_by(4).map(|(x, _)| {
+            let mut x = *x;
+            x[GIN_SHY] = rng.unit() as f32;
+            (x, seed_rule(&x).opt())
+        }).collect();
+        let of_shy: Vec<Sample> = with.iter().copied().filter(|(x, _)| HARD[4].1(x)).collect();
+        let (all, shy) = (agreement(&g, &with), agreement(&g, &of_shy));
+        assert!(of_shy.len() >= 200 && all >= AGREE && shy >= AGREE, "{all:.3} of all, {shy:.3} of {} shy ones", of_shy.len());
     }
 }

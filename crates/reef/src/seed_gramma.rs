@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use reef_core::animal::crab_fit::{AGREE, AGREE_HARD, Sample, agreement, fit, write};
-use reef_core::animal::gramma::Doing;
+use reef_core::animal::crab_fit::{AGREE, AGREE_HARD, Sample, agreement, fit, fit_sense, write};
+use reef_core::animal::gramma::{Doing, GIN_SHY, starting_genome};
 use reef_core::animal::gramma_fit::{HARD, hard, record, varied};
 use reef_core::config::STEPS_PER_DAY;
 use reef_core::{Params, World, WorldConfig};
@@ -16,6 +16,8 @@ pub struct Settings {
     pub days: f64,
     pub fish: usize,
     pub epochs: usize,
+    /// Keep the shipped network and fit only what it makes of a person at the glass.
+    pub person_only: bool,
 }
 
 /// The samples kept for the gate's test, at most.
@@ -44,10 +46,8 @@ fn watch(s: &Settings) -> [Vec<Sample>; 2] {
 /// Watches, fits, and writes `stock.bin` and `samples.bin` into `out`; refused, with nothing
 /// written, if the network misses the gate.
 pub fn run(out: &Path, s: &Settings) -> Result<String, String> {
-    let learn = reef_core::animal::species::built_in_animals()
-        .into_iter()
-        .find_map(|d| d.gramma.map(|g| g.seed))
-        .ok_or("no gramma species")?;
+    let def = reef_core::animal::species::built_in_animals().into_iter().find(|d| d.gramma.is_some()).ok_or("no gramma species")?;
+    let learn = def.gramma.as_ref().ok_or("no gramma species")?.seed;
     let [seen, new] = watch(s);
     if seen.is_empty() || new.is_empty() {
         return Err("no fish was watched".into());
@@ -56,9 +56,16 @@ pub fn run(out: &Path, s: &Settings) -> Result<String, String> {
         let n = seen.iter().filter(|(_, o)| *o == doing.opt()).count();
         eprintln!("  {doing:?}: {:.1} %", 100.0 * n as f64 / seen.len() as f64);
     }
-    let g = fit(&varied(&seen), learn, s.epochs, hard);
+    let g = if s.person_only {
+        fit_sense(&starting_genome(&def, learn), GIN_SHY, &varied(&seen), s.epochs, hard)
+    } else {
+        fit(&varied(&seen), learn, s.epochs, hard)
+    };
     let every = (2 * new.len()).div_ceil(KEPT).max(1);
-    let kept: Vec<Sample> = varied(&new.iter().copied().step_by(every).collect::<Vec<_>>());
+    let mut kept: Vec<Sample> = varied(&new.iter().copied().step_by(every).collect::<Vec<_>>());
+    if s.person_only {
+        kept.retain(|(x, _)| x[GIN_SHY] > 0.0); // with nobody there it chooses as the shipped one, to the bit
+    }
     let of_hard: Vec<Sample> = kept.iter().copied().filter(|(x, _)| hard(x)).collect();
     let (all, on_hard) = (agreement(&g, &kept), agreement(&g, &of_hard));
     let line = format!(
@@ -75,6 +82,12 @@ pub fn run(out: &Path, s: &Settings) -> Result<String, String> {
     if all < AGREE || on_hard < AGREE_HARD {
         return Err(format!("the network {line}: too little, nothing is written"));
     }
-    write(out, &g, &kept).map_err(|e| format!("{}: {e}", out.display()))?;
+    if s.person_only {
+        // (the shipped samples still hold: nobody is there in them)
+        std::fs::write(out.join("stock.bin"), reef_core::animal::crab_fit::stored(&g))
+    } else {
+        write(out, &g, &kept)
+    }
+    .map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(line)
 }

@@ -229,6 +229,8 @@ pub struct AnimalDef {
     pub gramma: Option<GrammaDef>,
     /// What the slug can do and the numbers its learning starts with; only with `Rule::Berghia`.
     pub berghia: Option<BerghiaDef>,
+    /// How it threatens, bites and learns of its rivals; only a gramma has it yet.
+    pub fighter: Option<crate::animal::contest::FighterDef>,
     /// The file's `[larva]`: a species whose females carry their eggs and release larvae. Read
     /// both kinds of larvae through `larva()`.
     pub larva: Option<LarvaDef>,
@@ -591,6 +593,8 @@ struct AnimalFile {
     #[serde(default)]
     berghia: Option<BerghiaDef>,
     #[serde(default)]
+    fighter: Option<crate::animal::contest::FighterDef>,
+    #[serde(default)]
     larva: Option<LarvaDef>,
     #[serde(rename = "prey", default)]
     prey: Vec<PreyEntry>,
@@ -735,7 +739,7 @@ impl AnimalDef {
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
         }
-        for at in ["crab", "gramma", "berghia"] {
+        for at in ["crab", "gramma", "berghia", "fighter"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
                 if let Some(toml::Value::Table(seed)) = t.get_mut("seed") {
                     plain_all(seed, &[], &format!("{at}.seed"))?;
@@ -803,6 +807,7 @@ impl AnimalDef {
             crab: f.crab,
             gramma: f.gramma,
             berghia: f.berghia,
+            fighter: f.fighter,
             larva: f.larva,
             prey_stage,
             pool: f.pool,
@@ -1064,6 +1069,20 @@ impl AnimalDef {
                 }
             }
             (None, false) => {}
+        }
+        if let Some(d) = &self.fighter {
+            if self.gramma.is_none() {
+                return Err("only a species on the rule Gramma has a [fighter] table".into());
+            }
+            for (what, v) in d.numbers() {
+                above_zero(what, v)?;
+            }
+            for (what, v) in &d.numbers()[2..6] {
+                share(what, *v)?;
+            }
+            for (what, v) in &d.numbers()[11..] {
+                share(what, *v)?;
+            }
         }
         match (&self.berghia, self.rule == Some(Rule::Berghia)) {
             (None, true) => return Err("a species on the rule Berghia needs its [berghia] table".into()),

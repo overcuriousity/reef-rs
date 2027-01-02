@@ -54,7 +54,7 @@ const ACID_PER_DAY: f64 = 0.02;
 const GRAIN_MOL: f64 = 5.0e-6;
 const SPLINTER_MOL: f64 = 1.0e-6;
 
-/// The body of a dead forager. Format 30.
+/// The body of a dead forager. Format 33.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Corpse {
     /// The id the animal had.

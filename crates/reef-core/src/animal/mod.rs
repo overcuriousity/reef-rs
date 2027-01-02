@@ -6,6 +6,7 @@ pub mod berghia;
 pub mod berghia_fit;
 pub mod body;
 pub mod brain;
+pub mod contest;
 pub mod corpse;
 pub mod crab;
 pub mod food_memory;
@@ -114,7 +115,7 @@ pub struct Forager {
     /// Aragonite CaCO3 held in its shell, mol. Format 22.
     #[serde(default)]
     pub shell_mol: f64,
-    /// Bone of a fish, mol apatite. Format 30.
+    /// Bone of a fish, mol apatite. Format 33.
     #[serde(default)]
     pub bone_mol: f64,
     /// A crab's network, what it learned and what it is doing; every forager on the rule
@@ -242,7 +243,7 @@ pub struct Animals {
     /// Empty CaCO3 shells resting on rock or sand. Format 22.
     #[serde(default)]
     pub shells: Vec<EmptyShell>,
-    /// The bodies of dead foragers, in the order they died. Format 30.
+    /// The bodies of dead foragers, in the order they died. Format 33.
     #[serde(default)]
     pub corpses: Vec<corpse::Corpse>,
     /// The anemones' polyps, the animal halves whose tissue is a colony each (`polyp`), in

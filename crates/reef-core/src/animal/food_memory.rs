@@ -100,10 +100,15 @@ impl FoodMemory {
     /// The place with the strongest expectation from `hour` to half an hour later, and how strong
     /// it is; `None` where nothing is expected.
     pub fn best(&self, hour: f64) -> Option<(usize, f32)> {
+        self.best_by(hour, |_| 1.0)
+    }
+
+    /// The same with what it expects at each place times `counts` of it.
+    pub fn best_by(&self, hour: f64, counts: impl Fn(usize) -> f32) -> Option<(usize, f32)> {
         let most = |place: usize| {
             (0..=AHEAD_PARTS).map(|i| self.expects(place, hour + AHEAD_H * i as f64 / AHEAD_PARTS as f64)).fold(0.0, f32::max)
         };
-        (0..self.places()).map(|p| (p, most(p))).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|b| b.1 > 0.0)
+        (0..self.places()).map(|p| (p, most(p) * counts(p))).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|b| b.1 > 0.0)
     }
 
     /// Whether it is the memory of a tank of `long` by `high` fine cells with every number in its

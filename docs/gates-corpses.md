@@ -23,3 +23,24 @@ Run by `crates/reef/tests/corpse_check.rs`.
 
 **Bacteria on the surfaces of the three tanks before it**, tenths of the slots, mol C per m³ of the film's water: median 12.6, 13.3 and 12.7; the
 highest tenth starts at 24.3, 23.7 and 21.8.
+
+### Result, 2027-01-02: missed, two of five conditions
+
+Data: the project's `corpses/early-check/`. Program: the commit before the merge of the fighting branch. Two of the twelve runs (seed 12, many and removed) were
+cut off by a time limit at hours 170 and 203, long after their peaks, and not repeated.
+
+| condition | seed 10 | seed 11 | seed 12 | |
+|---|---|---|---|---|
+| 1. soft tissue left after day 10, few | 0 % | 0 % | 0 % | met |
+| 2. stress by ammonia or want of oxygen, few | none | none | none | met |
+| 3. ammonia of day 10, few against none | +8 % | +7 % | +12 % | met |
+| 4. bacteria under each corpse against the same place without, at most | 1.08, 1.06 | 1.22, 1.05 | 1.05, 1.00 | **missed** (2 asked) |
+| 5. ammonia's peak, many, umol/L | 5.3 | 5.4 | 4.7 | **missed** (over 50 asked) |
+| 5. the same, taken out after six hours | 3.6 | 3.6 | 3.2 | lower, as asked |
+
+Beside it: of the few half was gone after about three days and all in the eighth to tenth day; of six grown grammas about a fifth was left after ten days. Copepods multiplied up to five
+times on the many. Without corpses ammonia peaked at 1.9 to 2.4. Books within 1e-12.
+
+**Likely reasons, not tested.** 4: a corpse has no bacteria of its own. Most of what rots goes into the open water, and only crumbs feed the film of the rock under it, which
+grazers, more of them by then, also eat. 5: the estimate in the design let all nitrogen out at once with nothing using it. In fact about an eighth of the tissue rots in a day, and the
+grown-in rock takes the ammonia up about as fast. Nothing was changed after the run.

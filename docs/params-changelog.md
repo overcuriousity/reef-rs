@@ -3650,6 +3650,7 @@ feet of anemones, crawl about at random, and come back to eat at 3 to 4 days (8)
 - Unchanged: they eat only small anemones. Keepers say the same: the young draw back from large ones (wetwebmedia.com/aiptasiaantoine.htm).
 - **Stays a fixed rule:** random crawling, and stopping at the smell of food. Until 3 mm the young are counted in groups and have no network of their own, since a spiral gives up to 2,000; each gets its own, a mix of its parents',
   at 3 mm. A group moves as one, so it finds food or starves as one. Light and stings do not turn them away.
+
 ## 2026-12-30: the gramma and the person at the glass
 
 Written before any multi-day run; none was made. The numbers stand in `animal/keeper.rs`. Read 2026-12-30.
@@ -3658,11 +3659,49 @@ Written before any multi-day run; none was made. The numbers stand in `animal/ke
   with food (Nilsson et al. 2008, Animal Cognition).
 - `TRACE_S` = 60 s: food counts for a visit up to a minute after the sight. The same cod learned it over 60 s; over 120 s one of two groups did.
 - `UNLEARN` = 0.02 per visit without food (author's call: slower than learning). Without visits nothing is forgotten: the cod still knew after 70 to 88 days.
-- `CALMS` = 0.9: what is left of its shyness after each visit it sees, and again after one with food (author's call). A new fish always flees at the first sight. Owners report a
+- `CALMS` = 0.9: what is left of its shyness after each visit it sees, and again after one with food (author's call). Owners report a
   new gramma hiding from who walks by for some days to three weeks, and not from who feeds it later (forum reports, no measurement was found).
 - `HAND` = 0.5: how shy a hand in the water leaves it at least. `STAYS_STEPS` = 6: a person counts as there for a minute after the last word of them (author's calls).
 - The fish goes to the person, not to the feeding ring: cod swam to the light first, too (Nilsson et al. 2008, second paper, as cited by the study on halibut in Behav. Processes 83:257).
-- The network was not fitted anew: the person is one more place where food is expected, and the stronger of the two expectations is read.
+- The person is one more place where food is expected, and the stronger of the two expectations is read.
+
+### 2027-01-02: whether it hides from them is its network's choice
+
+The owner wants no hard coded behaviour. Before, the sight sent it to its hole with a chance equal to its shyness. Now the network reads the shyness while
+somebody is there (`GIN_SHY`), and hides for it or not; what comes of that it learns from like from anything else.
+
+- `SEED_SHY` = 0.3: from there on the written behaviour hides, to which the first network is fitted (author's call). About a dozen visits without food, or half as many with it, bring it below.
+- Only the network's 16 weights for this sense were fitted (`reef seed-gramma --person-only --days 1`); with nobody there it chooses as the network of the 30-day check did, to the bit.
+  It agrees with the written behaviour in 94.6 % of the 555 samples of another tank with a person there.
+- Seen on the way: on the rock with holes (PR 55) the network, old or new, agrees in 89 % of new samples without a person, where the gate for a new fit is 90 %. Most misses are in the
+  dark, where the fish hides anyway. It passes on the samples it was shipped with. Not changed here.
+- Still fixed: that it chooses anew when somebody comes or goes, that it darts the faster the shyer it is, and the reflex to a hand in the water (as before).
+
+## 2027-01-02: grammas fight
+
+Written before any run of a tank day that uses it. Design: `docs/superpowers/specs/2027-01-02-fighting-design.md`. Not in any release.
+
+- New table `[fighter]` in `animals/gramma/species.toml`; only the two breathing numbers lean on a source, and that gives no amount. The rest are assumptions.
+- `animal/contest.rs`, author's calls or assumptions: the inborn leaning (`LEANING`), food at stake that reads as half (0.03 days of upkeep), how a difference in weight tells (2), the share of a
+  surprise learned of a rival (0.5) and of itself (0.2), forgotten by half in 5 days and in 1 day.
+- A bite of an equal hurts as 0.05 of harm would and does half of that as harm. It is no fright: a bitten gramma chooses what to do.
+- Of two grammas at one hole the heavier no longer simply has it: the one that holds it keeps it until it gives way. One without a hole tries for a held one unless it expects to lose.
+- A gramma alone lives exactly as before (test `alone_a_fish_lives_as_if_it_could_not_fight`).
+
+**Changed the same day after an outcome was seen** (the broken-off first try in `docs/gates-fighting.md`):
+
+- New: `spent_threat_s` 900, `spent_chase_s` 120, `rest_half_s` 1800. Threats, attacks and flights tire a fish; spent, it swims half as fast, its bite does not land, and it is inclined to stop or give way. Assumptions.
+- A rival that rests in its own hole is a neighbour and does not count as one that wants the fish's.
+- Learning: a step is cut that would overshoot its own surprise (as the crab's network does), `lr` is 0.1, and a reward an hour away counts 0.37 (before: a day away).
+
+**Changed the same day after the early test missed** (`docs/gates-fighting.md`), before its repeat:
+
+- `WEIGHT_TELLS` 2 to 3.3, and new `MEMORY_TELLS` 0.35, the most that remembered fights shift a fish's judgement of its strength (before: 2 for a rival and 1 for itself). In swordtails with less than 10 %
+  difference in side area old fights decided, at 10 to 20 % they and size about evened out, and at 20 to 30 % size alone told 77 % of the winners (Beaugrand et al. 1996). 77 % right is an expectation
+  of 0.54 at a weight difference over sum of 0.165. An earlier study of the same group (1991) found that a former loser had to be 40 % larger.
+- New: a fish remembers where it was beaten or bitten (`PLACE_RATE` 0.5), halved by an hour there in peace (`PLACE_HALF_S`) and by 5 days away. It draws places to hover, explore and wait less often there, and food there
+  counts as 83 fine cells farther (`DREAD_FINE`). How a fish weighs this memory is fixed; what is in it is learned. Author's calls.
+- `bite_injury` 0.5 to 0.02, an assumption: see the gates document.
 
 ## 2027-01-02: corpses, bones and how shells wear away
 

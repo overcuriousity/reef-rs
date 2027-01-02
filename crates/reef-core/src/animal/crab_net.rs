@@ -37,7 +37,7 @@ const DELTA_MAX: f32 = 10.0;
 
 /// Where the parts lie among the weights: the hidden layer's (a row per unit) and its biases,
 /// the policy's (a row per option) and its biases, the value's and its bias.
-const B1: usize = N_CHID * N_CIN;
+pub(crate) const B1: usize = N_CHID * N_CIN;
 const WP: usize = B1 + N_CHID;
 pub const BP: usize = WP + N_OPT * N_CHID;
 const WV: usize = BP + N_OPT;
@@ -67,6 +67,13 @@ pub struct Weights(pub Vec<f32>);
 impl Weights {
     pub(crate) fn zero() -> Weights {
         Weights(vec![0.0; N_W])
+    }
+
+    /// Makes of the input `sense` what `from` makes of it.
+    pub(crate) fn take_sense(&mut self, from: &Weights, sense: usize) {
+        for i in (sense..B1).step_by(N_CIN) {
+            self.0[i] = from.0[i];
+        }
     }
 
     /// `self = by * self + add`.

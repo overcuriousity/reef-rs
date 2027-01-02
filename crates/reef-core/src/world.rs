@@ -3882,7 +3882,8 @@ impl World {
             }
         }
         crate::animal::crab_life::crabs_contest(&mut kept, &held);
-        crate::animal::gramma::one_fish_a_hole(&mut kept);
+        crate::animal::gramma::one_fish_a_hole(self, cache, &mut kept);
+        crate::animal::gramma::fish_bite(self, &mut kept);
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
@@ -4000,7 +4001,8 @@ impl World {
         }
         if let Some(c) = f.fish.as_mut() {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
-            c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
+            c.earn(crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s));
+            c.contest.effort_s = 0.0;
         }
         if let Some(c) = f.slug.as_mut() {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));

@@ -169,7 +169,7 @@ Visitors without the key are not seen, and evaluation runs have no keeper.
 
 Built 2026-12-30, after the stage (`animal/keeper.rs`; numbers in `docs/params-changelog.md`). Settled there: the fish senses where
 the person stands, not how they move; there is one place, the last one told, for all key holders; a finger's last place holds for a minute;
-a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit.
+a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit. Whether it hides from them is its network's choice.
 
 ### 7. The page
 
@@ -179,8 +179,8 @@ a fast forward has nobody at the glass. A new gramma is shy of the person and ge
 - The inspector shows what it is doing, how full it is, and its memory as a small map: where and at
   what hours it expects food.
 - The shop advises one a tank and water with ammonia and nitrite at rest, but sells more, into any water
-  (owner, 2027-01-01); Remove takes it out. Of two at one hole the bigger has it; that they chase each
-  other is not simulated.
+  (owner, 2027-01-01); Remove takes it out. How they fight:
+  `2027-01-02-fighting-design.md`.
 - Automatic feeding gets a share for the fish, 10 % of its carbon a day, within the tank's cap. A small
   gramma burns about 4 %, a fifth dissolves and some is missed. A tank with a fish gets it in two meals,
   10:00 and 16:00, instead of one at noon; the fish can hold half a day's need at once.
