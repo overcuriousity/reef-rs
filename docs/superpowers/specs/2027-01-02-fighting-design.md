@@ -68,6 +68,8 @@ While a rival is in sight, or touched in the dark, the animal chooses anew every
 
 Added while building: threats and chases tire the animal (a grown one is spent after 15 minutes of threatening or 2 of chasing, and half rested after 30; assumptions). Without it, fights had no end.
 
+After the first early test: a fish judges its strength by size first and by old fights between near equals, as measured in swordtails, and it remembers places where it was beaten and goes there less.
+
 A fight has no script, no set length and no declared winner. It ends when one of them gives way or both let be. Whoever then stays at the hole has it. This replaces today’s rule that the bigger gramma simply gets it.
 
 ### What a bite does
