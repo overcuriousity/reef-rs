@@ -93,7 +93,7 @@ reach_fine = { value = 10.0, unit = "fine cells of 3 mm", source = "assumption: 
 hit = { value = 0.5, unit = "chance of a bite in ten seconds of attack on one that stands up to it", source = "assumption: keepers see mostly gaping mouths, and torn lips where two really fight" }
 hit_chase = { value = 0.1, unit = "the same on one that does not", source = "assumption: chases in the wild leave few wounds" }
 bite_pain = { value = 0.05, unit = "harm of that size would hurt so, for a biter of equal weight", source = "assumption" }
-bite_injury = { value = 0.5, unit = "share of the pain that is harm", source = "assumption" }
+bite_injury = { value = 0.02, unit = "share of the pain that is harm", source = "assumption: one bite in 500 by an equal ends in death; three kept together for months gape and seldom bite, and wild groups of 17 to 71 last; one that cannot get away is still bitten to death in days to weeks" }
 threat_resp_mult = { value = 4.0, unit = "times its resting breathing", source = "assumption: gaping and spread fins raise the breathing of Betta splendens (Castro et al. 2012); the amount was not read" }
 chase_resp_mult = { value = 8.0, unit = "times its resting breathing", source = "assumption: near the most a small reef fish can breathe" }
 spent_threat_s = { value = 900.0, unit = "s, for a grown one", source = "assumption" }

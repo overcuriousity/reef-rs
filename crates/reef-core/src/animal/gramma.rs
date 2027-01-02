@@ -129,6 +129,11 @@ impl FishState {
         self.contest.reward += reward;
     }
 
+    /// How much it expects to be beaten at (x, y), 0 to 1.
+    fn dreads(&self, x: f32, y: f32) -> f32 {
+        if self.contest.beaten.is_empty() { 0.0 } else { self.contest.dreads(self.memory.place_of(x, y)) }
+    }
+
     /// Checks its numbers, a fish of a species with `foods` foods; names the first fault.
     pub fn check(&self, foods: usize) -> Result<(), String> {
         crab_net::check(&self.genome, &self.mind, foods)?;
@@ -408,20 +413,27 @@ pub(crate) fn light_before(w: &World, at: Cell) -> f32 {
     l / (1.0 + l)
 }
 
-/// Looks about from `at`. Where the fish remembers, every place of the memory in its sight is
+/// Food where it is sure to be beaten is as good to it as food so much farther off, fine cells (author's call: as far as it
+/// notices a rival).
+const DREAD_FINE: f32 = 83.0;
+
+/// Looks about from `at`. Of the food and prey in its sight it has the nearest in mind, and rather one where it was not beaten. Where the fish remembers, every place of the memory in its sight is
 /// remembered: with its food in the first moments after food came into sight (`NEW_S`), and as empty
 /// while there has been none for a while (`QUIET_S`). What drifts about in between is not.
 fn look(w: &World, def: &AnimalDef, gd: &GrammaDef, c: &mut FishState, at: Cell, dt_s: f64) -> Around {
     let mut around = Around::default();
     c.unseen_s += dt_s;
     if !c.hidden && light_before(w, at) > SEED_DAY_LIGHT {
+        let (mut food_by, mut prey_by) = (f32::MAX, f32::MAX);
         let mut in_place = vec![0.0f64; c.memory.places()];
         for m in &w.food.morsels {
             let d = far(at, m.x, m.y);
             if sees(w, at, m.x, m.y, gd.sight_fine) {
                 around.food_c += m.left[0];
                 in_place[c.memory.place_of(m.x, m.y)] += m.left[0];
-                if around.nearest.is_none_or(|n| d < n.2) {
+                let felt = d + DREAD_FINE * c.dreads(m.x, m.y);
+                if felt < food_by {
+                    food_by = felt;
                     around.nearest = Some((m.x, m.y, d));
                 }
             }
@@ -430,7 +442,9 @@ fn look(w: &World, def: &AnimalDef, gd: &GrammaDef, c: &mut FishState, at: Cell,
             let d = far(at, a.x, a.y);
             if d <= gd.prey_sight_fine && catches(w, def, gd, a).is_some() && sees_animal(w, at, a, gd.prey_sight_fine) {
                 around.prey_c += a.carbon();
-                if around.prey.is_none_or(|p| d < p.1) {
+                let felt = d + DREAD_FINE * c.dreads(a.x, a.y);
+                if felt < prey_by {
+                    prey_by = felt;
                     around.prey = Some(((layer_of(a), (a.x as usize / FINE) as u16, (a.y as usize / FINE) as u16), d));
                 }
             }
@@ -458,7 +472,7 @@ fn look(w: &World, def: &AnimalDef, gd: &GrammaDef, c: &mut FishState, at: Cell,
             }
         }
     }
-    let remembered = c.memory.best(hour(w)).map(|(place, v)| {
+    let remembered = c.memory.best_by(hour(w), |place| 1.0 - c.contest.dreads(place)).map(|(place, v)| {
         let (x, y) = c.memory.middle(place);
         Goal { x, y, much: read_expected(v), by_keeper: false }
     });
@@ -573,13 +587,19 @@ fn held_hole(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, f: &Fora
     w.animals.foragers.iter().filter_map(doors_of).min_by(|a, b| near(a).total_cmp(&near(b)))
 }
 
-/// One of the open cells for which `fits`, by the fish's draw of the step.
-fn drawn_cell(w: &World, id: u64, fits: impl Fn(Cell) -> bool) -> Option<Cell> {
+/// One of the open cells for which `fits`, by the fish's draw of the step; the more it expects to be beaten at one the less
+/// likely.
+fn drawn_cell(w: &World, id: u64, c: &FishState, fits: impl Fn(Cell) -> bool) -> Option<Cell> {
     let (gw, gh) = (w.grid.w as u16, w.grid.h as u16);
     let all = [Layer3::Front, Layer3::Rock].into_iter().flat_map(|l| (0..gh).flat_map(move |y| (0..gw).map(move |x| (l, x, y))));
-    let cells: Vec<Cell> = all.filter(|c| fits(*c) && open(w, *c)).collect();
-    let k = (Rng::new(w.cfg.seed ^ SALT_PLACE, w.step, id).unit() * cells.len() as f64) as usize;
-    cells.get(k).copied()
+    let cells: Vec<Cell> = all.filter(|k| fits(*k) && open(w, *k)).collect();
+    let likely = |k: &Cell| f64::from(1.0 - c.dreads(middle(*k).0, middle(*k).1)).max(0.01);
+    let mut left = Rng::new(w.cfg.seed ^ SALT_PLACE, w.step, id).unit() * cells.iter().map(likely).sum::<f64>();
+    let drawn = cells.iter().find(|k| {
+        left -= likely(k);
+        left < 0.0
+    });
+    drawn.or(cells.last()).copied()
 }
 
 /// Whether the cell has rock beside, below, above or (in the front layer) behind it.
@@ -604,11 +624,11 @@ fn aim(w: &World, cache: &Cache, gd: &GrammaDef, f: &Forager, c: &FishState, at:
     let home = door_of(w, cache, c);
     match c.doing {
         Doing::Hide if held.is_some() => held,
-        Doing::Hide if c.home.is_none() && light_before(w, at) > SEED_DAY_LIGHT => drawn_cell(w, f.a.id, |k| by_rock(w, k)),
+        Doing::Hide if c.home.is_none() && light_before(w, at) > SEED_DAY_LIGHT => drawn_cell(w, f.a.id, c, |k| by_rock(w, k)),
         Doing::Hide => home,
         Doing::Hover => {
             let (hx, hy) = middle(home.unwrap_or(at));
-            drawn_cell(w, f.a.id, |k| far(k, hx, hy) <= gd.hover_fine && by_rock(w, k))
+            drawn_cell(w, f.a.id, c, |k| far(k, hx, hy) <= gd.hover_fine && by_rock(w, k))
         }
         Doing::Forage => None, // it follows the food or the prey (`swim`)
         Doing::Wait => {
@@ -617,7 +637,7 @@ fn aim(w: &World, cache: &Cache, gd: &GrammaDef, f: &Forager, c: &FishState, at:
             let front = (0..gh).flat_map(|y| (0..gw).map(move |x| (Layer3::Front, x, y))).filter(|k| open(w, *k));
             front.min_by(|a, b| far(*a, x, y).total_cmp(&far(*b, x, y)))
         }
-        Doing::Explore => drawn_cell(w, f.a.id, |_| true),
+        Doing::Explore => drawn_cell(w, f.a.id, c, |_| true),
     }
 }
 
@@ -769,7 +789,14 @@ fn rival_turn(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, d: &Fig
     }
     let rival = if c.startled_s > 0.0 { None } else { notice(w, cache, def, gd, d, f, c, at, around) };
     let u = Rng::new(w.cfg.seed ^ SALT_RIVAL, w.step, f.a.id).unit();
+    let was_decided = rival.as_ref().is_some_and(|r| c.contest.decided_with(r.id));
     let stance = c.contest.meet(d, rival.as_ref(), f.a.harm, u, dt_s, c.learning);
+    let here = c.memory.place_of(f.a.x, f.a.y);
+    if stance == Stance::GiveWay && !was_decided && rival.as_ref().is_some_and(|r| c.contest.decided_with(r.id)) {
+        c.contest.beaten_at(here);
+    } else if !c.hidden && rival.as_ref().is_none_or(|r| !matches!(r.to_me, Some(Stance::Threaten | Stance::Attack))) {
+        c.contest.in_peace_at(here, dt_s);
+    }
     c.contest.strain(d, if c.hidden { 1.0 } else { gd.active_resp_mult }, length_mm(def, f.a.c) / ADULT_MM, dt_s);
     let Some(r) = rival.filter(|_| stance != Stance::LetBe) else { return false };
     let Some(o) = w.animals.foragers.iter().find(|o| o.a.id == r.id) else { return false };
@@ -823,12 +850,14 @@ pub(crate) fn fish_bite(w: &World, foragers: &mut [Forager]) {
             let o = &mut foragers[j];
             let pain = contest::bite_pain(d, by, o.a.c);
             let harm = (d.bite_injury * f64::from(pain)) as f32;
+            let (x, y) = (o.a.x, o.a.y);
             o.a.harm = (o.a.harm + harm).min(1.0);
             if let Some(oc) = o.fish.as_deref_mut() {
                 // (what it does about a bite it chooses; it is no fright)
                 oc.harm_before += harm;
                 let w_harm = oc.genome.learn.w_harm;
                 oc.contest.bitten(pain, w_harm);
+                oc.contest.beaten_at(oc.memory.place_of(x, y));
                 oc.mind.reward -= w_harm * pain;
             }
         }
@@ -1637,10 +1666,43 @@ pub(crate) mod tests {
         assert_eq!(held_hole(&w, &cache, &def, gd, &f, &c, door), Some(door));
         let r = notice(&w, &cache, &def, gd, def.fighter.as_ref().unwrap(), &f, &c, door, &Around::default()).unwrap();
         assert!(r.hole);
-        // one that knows itself the weaker does not try
+        // one that is no heavier and has lost before does not try; its lost fights do not outweigh 30 % more weight
         let mut meek = c.clone();
-        meek.contest.of_itself = -1.0;
-        assert_eq!(held_hole(&w, &cache, &def, gd, &f, &meek, door), None);
+        meek.contest.of_itself = -0.3;
+        assert_eq!(held_hole(&w, &cache, &def, gd, &f, &meek, door), Some(door));
+        let mut even = f.clone();
+        even.a.c = w.animals.foragers[0].a.c;
+        assert_eq!(held_hole(&w, &cache, &def, gd, &even, &meek, door), None);
+    }
+
+    #[test]
+    fn it_goes_less_to_where_it_was_beaten() {
+        let mut w = with_fish(12);
+        let mut c = fish(&mut w).clone();
+        let id = w.animals.foragers.last().unwrap().a.id;
+        let all: Vec<Cell> = (0..300).filter_map(|k| {
+            w.step = k;
+            drawn_cell(&w, id, &c, |_| true)
+        }).collect();
+        let place = |k: &Cell| c.memory.place_of(middle(*k).0, middle(*k).1);
+        let bad = place(&all[0]);
+        let before = all.iter().filter(|k| place(k) == bad).count();
+        let mut after = c.clone();
+        (0..6).for_each(|_| after.contest.beaten_at(bad));
+        let there = (0..300).filter_map(|k| {
+            w.step = k;
+            drawn_cell(&w, id, &after, |_| true)
+        });
+        let after_n = there.filter(|k| place(k) == bad).count();
+        assert!(before > 2 && after_n < before / 2, "{before} {after_n}");
+        // and it waits for food elsewhere, if it expects some there
+        let other = (bad + 1) % c.memory.places();
+        c.memory.see(bad, 10.0, 1.0, 1200.0);
+        c.memory.see(other, 10.0, 0.5, 1200.0);
+        let goal = |c: &FishState| c.memory.best_by(10.0, |p| 1.0 - c.contest.dreads(p)).unwrap().0;
+        assert_eq!(goal(&c), bad);
+        c.contest = after.contest;
+        assert_eq!(goal(&c), other);
     }
 
     #[test]

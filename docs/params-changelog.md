@@ -3680,3 +3680,12 @@ Written before any run of a tank day that uses it. Design: `docs/superpowers/spe
 - New: `spent_threat_s` 900, `spent_chase_s` 120, `rest_half_s` 1800. Threats, attacks and flights tire a fish; spent, it swims half as fast, its bite does not land, and it is inclined to stop or give way. Assumptions.
 - A rival that rests in its own hole is a neighbour and does not count as one that wants the fish's.
 - Learning: a step is cut that would overshoot its own surprise (as the crab's network does), `lr` is 0.1, and a reward an hour away counts 0.37 (before: a day away).
+
+**Changed the same day after the early test missed** (`docs/gates-fighting.md`), before its repeat:
+
+- `WEIGHT_TELLS` 2 to 3.3, and new `MEMORY_TELLS` 0.35, the most that remembered fights shift a fish's judgement of its strength (before: 2 for a rival and 1 for itself). In swordtails with less than 10 %
+  difference in side area old fights decided, at 10 to 20 % they and size about evened out, and at 20 to 30 % size alone told 77 % of the winners (Beaugrand et al. 1996). 77 % right is an expectation
+  of 0.54 at a weight difference over sum of 0.165. An earlier study of the same group (1991) found that a former loser had to be 40 % larger.
+- New: a fish remembers where it was beaten or bitten (`PLACE_RATE` 0.5), halved by an hour there in peace (`PLACE_HALF_S`) and by 5 days away. It draws places to hover, explore and wait less often there, and food there
+  counts as 83 fine cells farther (`DREAD_FINE`). How a fish weighs this memory is fixed; what is in it is learned. Author's calls.
+- `bite_injury` 0.5 to 0.02, an assumption: see the gates document.

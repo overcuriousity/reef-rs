@@ -20,7 +20,7 @@ fn text(name: &str, d: &str) -> String {
 const FALLS: f64 = 0.8;
 
 /// The half tank of `SEED` with a gramma of each of the `WEIGHTS` (shares of the bought one's), two meals a day that each hold
-/// `FOOD` times what all their guts do, for `DAYS`; one JSON line a day into `OUT`.
+/// `FOOD` times what all their guts do, for `DAYS`, with `PREY=0` without its small animals; one JSON line a day into `OUT`.
 #[test]
 #[ignore = "the early test of fighting: runs whole tank days"]
 fn rivals() {
@@ -34,6 +34,11 @@ fn rivals() {
     let cfg = WorldConfig { length_cells: full.length_cells / 2, ..full };
     let mut w = World::create_without_rock_polyps(cfg, Params::default_params(), 0).expect("a tank");
     w.animals.foragers.clear();
+    if text("PREY", "1") == "0" {
+        w.animals.list.clear();
+        w.animals.pools.clear();
+        w.animals.water = Default::default();
+    }
     let holes = gramma::holes(&w);
     let gut_share = w.animals.defs.iter().find_map(|d| d.gramma.as_ref()).expect("the gramma").gut_share;
     let trace = text("TRACE", "0") == "1";
@@ -57,9 +62,18 @@ fn rivals() {
         let mut harm: HashMap<u64, f32> = HashMap::new();
         let mut fish_steps = 0u64;
         let mut homeless = 0u64;
+        // who died: its harm a step before, and the hour
+        let mut died = Vec::new();
         for _ in 0..steps {
             w.step();
             let hour = (w.clock.second_of_day(w.step) / 3600) as usize % 24;
+            harm.retain(|id, was| {
+                let lives = w.animals.foragers.iter().any(|f| f.a.id == *id);
+                if !lives {
+                    died.push(json!({"id": *id, "harm": *was, "hour": hour}));
+                }
+                lives
+            });
             let of: HashMap<u64, f64> = w.animals.foragers.iter().map(|f| (f.a.id, f.a.c)).collect();
             for f in w.animals.foragers.iter().filter(|f| f.fish.is_some()) {
                 let c = f.fish.as_ref().expect("a fish");
@@ -80,7 +94,7 @@ fn rivals() {
                 }
                 before.insert(f.a.id, now);
                 let was = harm.insert(f.a.id, f.a.harm).unwrap_or(f.a.harm);
-                bites += u32::from(f.a.harm - was > 0.005);
+                bites += u32::from(f.a.harm - was > 1e-5 && c.contest.pain > 0.0);
             }
         }
         w.drain_events();
@@ -88,8 +102,8 @@ fn rivals() {
         let line = json!({
             "seed": seed, "day": day, "food": food, "weights": weights, "holes": holes.len(), "grams": grams, "wall_s": begun.elapsed().as_secs_f64(),
             "down": down, "up": up, "stances": stances, "bites": bites, "by_hour": by_hour, "pairs": pairs, "fish_days": fish_steps as f64 / steps as f64, "homeless": homeless as f64 / steps as f64,
-            "alive": fish.len(), "tan": w.conc_pool()[Field::Tan as usize],
-            "fish": fish.iter().map(|(f, c)| json!({"id": f.a.id, "c": f.a.c, "reserve": f.a.reserve / f.a.c, "harm": f.a.harm, "home": c.home, "of_itself": c.contest.of_itself, "known": c.contest.known})).collect::<Vec<_>>(),
+            "alive": fish.len(), "died": died, "prey": w.animals.list.len(), "tan": w.conc_pool()[Field::Tan as usize],
+            "fish": fish.iter().map(|(f, c)| json!({"id": f.a.id, "c": f.a.c, "reserve": f.a.reserve / f.a.c, "harm": f.a.harm, "home": c.home, "of_itself": c.contest.of_itself, "known": c.contest.known, "beaten": c.contest.beaten})).collect::<Vec<_>>(),
         });
         writeln!(out, "{line}").expect("written");
     }

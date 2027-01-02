@@ -49,3 +49,23 @@ What the data show:
   attacks were (also) about a hole.
 - That six fish fight less each was a guess of the design, from keepers' advice; no source gives a number. There were 4 or 5 holes for the
   six, and the design itself says that fish fight more where holes run short.
+
+### The repeat
+
+**What changed after the miss, 2027-01-02** (reasons in `docs/params-changelog.md`):
+
+- How a difference in weight reads, and how much remembered fights can shift that, now follow contests of swordtails (Beaugrand et al. 1996). No rule says who wins: a lighter fish may still attack, and
+  a fish that lost may still try.
+- A fish remembers where it was beaten or bitten, and goes there less, until it has been there in peace or has forgotten it.
+- A bite injures 25 times less (`bite_injury` 0.5 to 0.02). Before, harm and healing together made one bite of an equal in 20 deadly, which no group could live with for long; now it is one in 500. This number
+  is an assumption and was set before the repeat, from how groups last, not from its deaths.
+
+**Conditions, written before the repeat.** Same tanks, seeds, days and fish. Middling and six as before, with the tank's small animals. Scarce, middling and plenty are run without small animals as well (`PREY=0`), so that
+only the meals feed the fish. All three, in all three seeds:
+
+1. as before, of the five runs together;
+2. as before, in the middling run with small animals;
+3. in the runs without small animals, in the two hours after the meals (10 and 16), over the five days more attacks in the middling run than in the scarce and than in the plentiful one.
+
+The old condition 4 (six fight less each than three) no longer decides: it rested on no source, and six fish for 4 or 5 holes lack holes, where the design expects more fights. It is counted as first written all the same. Deaths
+are recorded on their own.

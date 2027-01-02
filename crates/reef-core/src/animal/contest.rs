@@ -100,8 +100,12 @@ pub fn loss(food: f64, room: f64, its_room: f64) -> f64 {
 pub const N_IN: usize = 19;
 /// Food at stake that reads as half, days of upkeep (author's call: a thirtieth of a meal).
 const FOOD_HALF: f32 = 0.03;
-/// How a difference in weight reads as the chance to win (author's call: twice as heavy and it is nearly sure).
-const WEIGHT_TELLS: f32 = 2.0;
+/// How a difference in weight reads as the chance to win, and the most that what it remembers of fights can shift that. In
+/// swordtails whose sides differed by less than a tenth (in weight, a sixth) old fights decided, at 10 to 20 % they and size about
+/// evened out, and from 20 % on (a third in weight) size alone told 77 % of the winners (Beaugrand et al. 1996). That these
+/// numbers hold for other fish is an assumption; an earlier study of the same group found size weaker (1991).
+const WEIGHT_TELLS: f32 = 3.3;
+const MEMORY_TELLS: f32 = 0.35;
 /// The share of a surprise it learns from one meeting: of the rival, and of itself (assumptions, as `prey_memory`; of itself
 /// less, as winner and loser effects are weaker than size).
 const RATE: f32 = 0.5;
@@ -110,6 +114,10 @@ const RATE_SELF: f32 = 0.2;
 /// to 10 days; winner and loser effects last hours in some fish and weeks in others).
 const KNOWN_HALF_S: f64 = 5.0 * 86_400.0;
 const SELF_HALF_S: f64 = 86_400.0;
+/// How far a defeat or a bite at a place moves its expectation of trouble there toward sure, and how long it has to be there
+/// in peace until that is halved, s (author's calls). Away from it, it forgets as it does a rival.
+const PLACE_RATE: f32 = 0.5;
+const PLACE_HALF_S: f64 = 3600.0;
 /// Less than this it does not remember.
 const LEAST: f32 = 1e-3;
 /// A meeting is over when the rival has been out of its notice so long, s (author's call).
@@ -182,6 +190,8 @@ pub struct Contest {
     /// remembers.
     pub of_itself: f32,
     pub known: Vec<(u64, f32)>,
+    /// How much it expects to be beaten at each place, 0 to 1; the places are its species' own.
+    pub beaten: Vec<(u16, f32)>,
 }
 
 impl Default for Contest {
@@ -203,6 +213,7 @@ impl Default for Contest {
             effort_s: 0.0,
             of_itself: 0.0,
             known: Vec::new(),
+            beaten: Vec::new(),
         }
     }
 }
@@ -211,7 +222,33 @@ impl Contest {
     /// How sure it is to win against the rival `id`, -1 to 1: by weight, and by what it has learned.
     pub fn belief(&self, id: u64, heavier: f32) -> f32 {
         let known = self.known.iter().find(|(k, _)| *k == id).map_or(0.0, |k| k.1);
-        (WEIGHT_TELLS * heavier + known + self.of_itself).clamp(-1.0, 1.0)
+        let remembered = (known + self.of_itself).clamp(-MEMORY_TELLS, MEMORY_TELLS);
+        (WEIGHT_TELLS * heavier + remembered).clamp(-1.0, 1.0)
+    }
+
+    /// How much it expects to be beaten at `place`, 0 to 1.
+    pub fn dreads(&self, place: usize) -> f32 {
+        self.beaten.iter().find(|b| usize::from(b.0) == place).map_or(0.0, |b| b.1)
+    }
+
+    /// It was beaten or bitten at `place`.
+    pub fn beaten_at(&mut self, place: usize) {
+        match self.beaten.iter_mut().find(|b| usize::from(b.0) == place) {
+            Some(b) => b.1 += PLACE_RATE * (1.0 - b.1),
+            None => self.beaten.push((place as u16, PLACE_RATE)),
+        }
+    }
+
+    /// It is at `place` for `dt_s` and nobody threatens it: what it expects there fades.
+    pub fn in_peace_at(&mut self, place: usize, dt_s: f64) {
+        if let Some(b) = self.beaten.iter_mut().find(|b| usize::from(b.0) == place) {
+            b.1 *= (-std::f64::consts::LN_2 * dt_s / PLACE_HALF_S).exp() as f32;
+        }
+    }
+
+    /// Whether its meeting with `id` has been decided.
+    pub fn decided_with(&self, id: u64) -> bool {
+        self.with == Some(id) && self.decided
     }
 
     /// What its network reads of `r`, an animal with the harm `harm`.
@@ -304,10 +341,10 @@ impl Contest {
     fn decide(&mut self, id: u64, heavier: f32, won: bool) {
         let miss = if won { 1.0 } else { -1.0 } - self.belief(id, heavier);
         self.decided = true;
-        self.of_itself = (self.of_itself + RATE_SELF * miss).clamp(-1.0, 1.0);
+        self.of_itself = (self.of_itself + RATE_SELF * miss).clamp(-MEMORY_TELLS, MEMORY_TELLS);
         let known = self.known.iter().find(|(k, _)| *k == id).map_or(0.0, |k| k.1);
         self.known.retain(|(k, _)| *k != id);
-        self.known.push((id, (known + RATE * miss).clamp(-2.0, 2.0)));
+        self.known.push((id, (known + RATE * miss).clamp(-MEMORY_TELLS, MEMORY_TELLS)));
     }
 
     /// The rival of its meeting, if it gave way to it, whether it still sees it or not, and how much heavier it is than that one:
@@ -391,6 +428,11 @@ impl Contest {
             self.known.iter_mut().for_each(|k| k.1 *= by);
             self.known.retain(|k| k.1.abs() >= LEAST);
         }
+        if !self.beaten.is_empty() {
+            let by = left(KNOWN_HALF_S);
+            self.beaten.iter_mut().for_each(|b| b.1 *= by);
+            self.beaten.retain(|b| b.1 >= LEAST);
+        }
     }
 
     /// Whether its numbers are whole and in their range.
@@ -398,7 +440,7 @@ impl Contest {
         let long = |v: &Vec<f32>, n: usize| v.is_empty() || v.len() == n;
         let all = self.weights.iter().chain(&self.credit).chain(&self.value).chain(&self.value_credit);
         let one = [self.last_v, self.reward, self.pain, self.tired, self.of_itself];
-        let fine = all.chain(&one).chain(self.known.iter().map(|k| &k.1)).all(|v| v.is_finite());
+        let fine = all.chain(&one).chain(self.known.iter().map(|k| &k.1)).chain(self.beaten.iter().map(|b| &b.1)).all(|v| v.is_finite());
         let sized = long(&self.weights, 3 * N_IN) && long(&self.credit, 3 * N_IN) && long(&self.value, N_IN) && long(&self.value_credit, N_IN);
         let times = [self.since_s, self.effort_s].iter().all(|v| v.is_finite() && *v >= 0.0);
         let paired = self.weights.is_empty() == self.value.is_empty() && self.credit.is_empty() == self.value_credit.is_empty();
@@ -484,18 +526,48 @@ pub(crate) mod tests {
         let mut c = Contest::default();
         // (a draw of 1 - is the last stance, to give way)
         assert_eq!(c.meet(&d, Some(&attacked), 0.0, 0.999, 10.0, true), Stance::GiveWay);
-        assert!((c.belief(7, 0.0) + 0.7).abs() < 1e-6 && (c.belief(8, 0.0) + 0.2).abs() < 1e-6, "most against that one");
+        assert!((c.belief(7, 0.0) + 0.35).abs() < 1e-6 && (c.belief(8, 0.0) + 0.2).abs() < 1e-6, "most against that one");
         c.meet(&d, Some(&attacked), 0.0, 0.999, 10.0, true);
-        assert!((c.belief(7, 0.0) + 0.7).abs() < 1e-3, "one meeting counts once");
+        assert!((c.belief(7, 0.0) + 0.35).abs() < 1e-3, "one meeting counts once");
         let mut won = Contest::default();
         won.meet(&d, Some(&Rival { hole: true, ..rival(0.0) }), 0.0, 0.5, 10.0, true);
         won.it_gave_way(0.0);
         won.it_gave_way(0.0);
-        assert!((won.belief(7, 0.0) - 0.7).abs() < 1e-3);
+        assert!((won.belief(7, 0.0) - 0.35).abs() < 1e-3);
         for _ in 0..40 {
             won.meet(&d, None, 0.0, 0.0, 86_400.0, true);
         }
         assert!(won.belief(7, 0.0).abs() < 0.01 && won.with.is_none());
+    }
+
+    #[test]
+    fn old_fights_tell_between_equals_and_size_between_unequals() {
+        let d = fighter();
+        let mut c = Contest::default();
+        let by = |ratio: f64| heavier(ratio, 1.0);
+        for _ in 0..20 {
+            c.meet(&d, Some(&Rival { to_me: Some(Stance::Attack), ..rival(by(1.1)) }), 0.0, 0.999, 10.0, true);
+            (0..9).for_each(|_| {
+                c.meet(&d, None, 0.0, 0.0, 10.0, true);
+            });
+        }
+        assert!(c.belief(7, by(1.1)) < -0.1, "beaten by one a tenth lighter, it does not trust its weight");
+        assert!(c.belief(7, by(1.43)) > 0.2, "against one a third lighter it does");
+    }
+
+    #[test]
+    fn it_expects_trouble_where_it_was_beaten_until_it_finds_peace_there() {
+        let mut c = Contest::default();
+        c.beaten_at(3);
+        c.beaten_at(3);
+        assert!(c.dreads(3) == 0.75 && c.dreads(4) == 0.0);
+        c.in_peace_at(3, 3600.0);
+        assert!((c.dreads(3) - 0.375).abs() < 1e-6);
+        c.meet(&fighter(), None, 0.0, 0.0, 30.0 * 86_400.0, true);
+        assert!(c.dreads(3) < 0.01);
+        c.beaten_at(1);
+        c.beaten[0].1 = f32::NAN;
+        assert!(c.check().is_err());
     }
 
     #[test]
