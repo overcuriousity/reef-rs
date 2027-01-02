@@ -318,6 +318,10 @@ impl LogWriter {
             row.insert("par_surface".into(), json!(lamp[1..].iter().sum::<f64>()));
             row.insert("moon_lit".into(), json!(crate::light::moon_lit(world.clock.unix_s(step))));
             writeln!(out, "{}", serde_json::Value::Object(row))?;
+            // the prey the corals meet, for the coral hatchery's side world
+            if world.corals.colonies.iter().any(|c| c.alive && !world.corals.is_anemone(c)) {
+                writeln!(out, "{}", json!({ "step": step, "kind": "coral_prey", "c_m3": world.coral_prey_c_m3() }))?;
+            }
         }
         if step.is_multiple_of(STRAINS_EVERY) {
             let strains: Vec<_> = world
@@ -690,8 +694,8 @@ mod tests {
     }
 
     #[test]
-    fn save_format_28_roundtrip() {
-        assert_eq!(crate::save::VERSION, 30);
+    fn save_format_31_roundtrip() {
+        assert_eq!(crate::save::VERSION, 31);
         let dir = temp_dir("save28");
         let path = dir.join("world.reef");
         let w = crate::testutil::coral_world(3);

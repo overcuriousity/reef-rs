@@ -201,6 +201,22 @@ enum Cmd {
         fish: usize,
         #[arg(long, default_value_t = 1000)]
         epochs: usize,
+        /// Keep the shipped network; fit only what it makes of a person at the glass
+        #[arg(long)]
+        person_only: bool,
+    },
+    /// Fit the first slugs' (Berghia) network to the written behaviour, watched in two small tanks, offline
+    SeedBerghia {
+        /// Directory for stock.bin and samples.bin
+        #[arg(long)]
+        out: PathBuf,
+        /// Tank days the slugs are watched
+        #[arg(long, default_value_t = 3.0)]
+        days: f64,
+        #[arg(long, default_value_t = 6)]
+        slugs: usize,
+        #[arg(long, default_value_t = 1000)]
+        epochs: usize,
     },
     /// Fit the first crabs' network to the written behaviour, watched in two small tanks, offline
     SeedCrab {
@@ -391,8 +407,12 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("{}", reef::seed_crab::run(&out, &s)?);
             Ok(())
         }
-        Cmd::SeedGramma { out, days, fish, epochs } => {
-            println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs })?);
+        Cmd::SeedGramma { out, days, fish, epochs, person_only } => {
+            println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs, person_only })?);
+            Ok(())
+        }
+        Cmd::SeedBerghia { out, days, slugs, epochs } => {
+            println!("{}", reef::seed_berghia::run(&out, &reef::seed_berghia::Settings { days, slugs, epochs })?);
             Ok(())
         }
         Cmd::Hatch {
@@ -429,9 +449,10 @@ fn run(cli: Cli) -> Result<(), String> {
                         let found = reef::hatch::side_world::day_course_of_log(dir, &world.clock)?;
                         let peak = found.pom.iter().map(|p| p[0]).fold(0.0, f64::max);
                         println!(
-                            "the food follows the tank's day: particles {:.1} µmol C/L at their peak, {:.1} in the mean",
+                            "the food follows the tank's day: particles {:.1} µmol C/L at their peak, {:.1} in the mean; prey {:.1} µmol C/L in the mean",
                             peak * 1e3,
-                            found.mean_pom_c() * 1e3
+                            found.mean_pom_c() * 1e3,
+                            found.mean_prey_c() * 1e3
                         );
                         course = Some(found);
                     }
@@ -720,9 +741,10 @@ fn needs_text(n: &reef_core::coral::needs::Needs) -> String {
         (Some(lo), None) => format!("light from {lo:.0} µmol photons"),
         (Some(lo), Some(hi)) => format!("light from {lo:.0} µmol photons (stress above {hi:.0})"),
     };
-    let current = match n.flow_min {
-        None => "no current is enough".to_string(),
-        Some(v) => format!("current from {v:.2} m/s"),
+    let current = match (n.flow_min, n.flow_grow) {
+        (None, _) => "no current is enough".to_string(),
+        (Some(live), None) => format!("current from {live:.2} m/s"),
+        (Some(live), Some(grow)) => format!("current from {live:.2} m/s (grows from {grow:.2})"),
     };
     let saturation = n.omega_min.map_or(String::new(), |v| format!(", saturation above {v:.1}"));
     format!("needs: {light}, {current}, up to {:.0} °C{saturation}; feeds on {}", n.temp_max_c, n.feeds_on.join(", "))

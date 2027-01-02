@@ -23,7 +23,7 @@ pub fn growth_limit(def: &AnimalDef, f: &Forager) -> f64 {
             let stage = def.stages.get(f.a.stage as usize).map_or(f64::INFINITY, |s| s.c_share * def.body.c_adult);
             (c.size_c * cd.moult_growth).min(stage)
         }
-        _ if f.fish.is_some() => crate::animal::gramma::growth_limit(def, f),
+        _ if f.fish.is_some() || f.slug.is_some() => crate::animal::gramma::growth_limit(def, f),
         _ => f64::INFINITY,
     }
 }
@@ -136,26 +136,30 @@ pub(crate) fn crabs_mate(w: &World, foragers: &mut [Forager]) {
     }
 }
 
+/// How long ago the hatchery's crab at most last ate, s: 11 of the 12 crabs in the three tanks of
+/// the whole-fish check (2026-12-30) had eaten within about the hour.
+const HATCHERY_MEAL_S: f64 = 3600.0;
+
 /// The reserve the hatchery's crab is kept at, mol C.
 fn hatchery_reserve(def: &AnimalDef, f: &Forager) -> f64 {
     0.5 * def.body.reserve_max * f.a.c
 }
 
 impl World {
-    /// Puts one grown male crab with the starting network, nothing learned, into the shelter of
-    /// the rock layer (or its face) nearest the fine cell `at`, for the corals' hatchery; booked
+    /// Puts one grown male crab with the starting network, nothing learned, into the hole
+    /// in the rock it fits into nearest the fine cell `at`, for the corals' hatchery; booked
     /// as imported. False where there is no crab species or no shelter.
     pub fn add_hatchery_crab(&mut self, at: (usize, usize)) -> bool {
         let Some(sp) = self.animals.defs.iter().position(|d| d.crab.is_some()) else { return false };
         let def = self.animals.defs[sp].clone();
-        let (sites, _, _) = self.pool_sites();
+        let girth = crate::animal::crab::girth(&def, Forager::of(&def, sp as u16, 0).a.c);
         let far = |s: &crate::world::PoolSite| {
             s.cells.first().map(|&(x, y)| (i64::from(x) - at.0 as i64).pow(2) + (i64::from(y) - at.1 as i64).pow(2))
         };
-        let near = sites
-            .iter()
-            .filter(|s| (s.layer == Layer3::Rock || s.face) && crate::animal::crab::is_rock(self, s.slot))
-            .filter_map(|s| Some((far(s)?, s)))
+        let near = crate::animal::crab::open_holes(self)
+            .into_iter()
+            .filter(|(h, _)| h.fits(girth))
+            .filter_map(|(_, s)| Some((far(&s)?, s)))
             .min_by_key(|(d2, s)| (*d2, s.slot));
         let Some((_, site)) = near else { return false };
         let mut f = Forager::of(&def, sp as u16, self.animals.next_id);
@@ -175,13 +179,16 @@ impl World {
     }
 
     /// Puts the hatchery's crab (`add_hatchery_crab`) back to half its fullest reserve and to no
-    /// harm; what that gives or takes is booked as imported.
+    /// harm; what that gives or takes is booked as imported. To the crab its last meal is never
+    /// longer ago than `HATCHERY_MEAL_S`: with nothing else to eat beside the frag it would nip
+    /// all night, as a crab in a tank with films and prey does not.
     pub fn keep_hatchery_crab(&mut self) {
         for f in self.animals.foragers.iter_mut().filter(|f| f.crab.is_some()) {
             let Some(def) = self.animals.defs.get(f.a.species as usize) else { continue };
             let to = hatchery_reserve(def, f);
             self.ledger.imported.add(crate::inventory::biomass_elements().scaled(to - f.a.reserve));
             (f.a.reserve, f.a.harm) = (to, 0.0);
+            f.a.since_meal_s = f.a.since_meal_s.min(HATCHERY_MEAL_S);
         }
     }
 
@@ -433,7 +440,7 @@ mod tests {
         assert_eq!(after(true, 0, 600.0), (false, false));
     }
 
-    /// A small world with a receptive female in a shelter and `males` grown males about ten fine
+    /// A small world with a receptive female in a shelter and `males` grown males 8 to 16 fine
     /// cells from her in her layer, set to look for a mate.
     fn courting(males: usize) -> World {
         let mut w = crate::testutil::small_world(3);
@@ -443,18 +450,17 @@ mod tests {
         let at = |s: &(Layer3, bool, u16, u16)| (f32::from(s.2) + 0.5, f32::from(s.3) + 0.5);
         let far = |a: &(Layer3, bool, u16, u16), b: &(Layer3, bool, u16, u16)| {
             let ((x, y), (u, v)) = (at(a), at(b));
-            (a.0, a.1) == (b.0, b.1) && (8.0..=12.0).contains(&((x - u).powi(2) + (y - v).powi(2)).sqrt())
+            (a.0, a.1) == (b.0, b.1) && (8.0..=16.0).contains(&((x - u).powi(2) + (y - v).powi(2)).sqrt())
         };
         let (her, him) = sites
             .iter()
-            .filter(|s| s.0 == Layer3::Rock && !s.1)
             .find_map(|a| sites.iter().find(|b| far(a, b)).map(|b| (*a, *b)))
             .expect("two shelters ten cells apart");
         for k in 0..=males {
             settle_crab(&mut w);
             let f = &mut w.animals.foragers[k];
             let site = if k == 0 { &her } else { &him };
-            (f.a.x, f.a.y, f.a.layer) = (at(site).0, at(site).1, site.0);
+            (f.a.x, f.a.y, f.a.layer, f.a.on_face) = (at(site).0, at(site).1, site.0, site.1);
             f.a.female = k == 0;
             let c = f.crab.as_mut().unwrap();
             if k == 0 {
@@ -781,7 +787,7 @@ mod tests {
         let id = settle_crab(&mut w);
         w.animals.foragers[0].crab.as_mut().unwrap().opt = Opt::Shelter;
         let first = w.animals.foragers[0].a.id;
-        walk(&mut w, first, 2);
+        walk(&mut w, first, 60);
         let taken = shelter_of(&w.animals.foragers[0]).expect("hidden");
         walk(&mut w, id, 1);
         let home = w.animals.foragers[1].crab.as_ref().unwrap().home.unwrap();

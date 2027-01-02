@@ -291,3 +291,138 @@ Data: the project's `gramma/copepods-60/`. Nine runs, books within 4e-13; no fis
 - **The expectation written before, a few per cent, was wrong** for this tank: it was taken from the 30-day check, whose corals, anemones and crabs hunt copepods with and without the fish.
 - **What it does not say.** Three seeds: all three agree by luck one time in eight. How fast they adapt hangs on the 30 % of first differences, a guess. Whether the shyer
   copepods survive a new fish better was not tested (owner's choice).
+
+## Does xenia build tissue now? (owed from stage 3)
+
+**Written 2026-12-30 while the runs were under way, before any of their numbers were read** (seen before: 60 steps of each tank, to try the program).
+
+- Tanks: the three saved half tanks of the whole-fish check, day 30, with the gramma (seeds 10, 11, 12; crabs, copepods, amphipods, bristle worms,
+  anemones, three snails, Pocillopora). Into each, three shop frags of xenia at the checks' places: stock network 0, stock network 1, untrained. Ten days, fed as
+  the page advises.
+- **Xenia builds tissue** if in every tank the two stock frags together gain at least 1 % of host carbon a day on the mean of days 5 to 10. That is the author's
+  call: five times the 0.2 % a day the roadmap named as the fault, and still a doubling in 70 days, slow for an aquarium. Two studies of *X. umbellata*
+  (Klinke et al. 2022, doi 10.1038/s41598-022-26325-5; PMC9537297) count new polyps, not carbon, so they give no number to hold this to.
+- Reported beside it: phosphate (0.005 umol/L when xenia did not grow), reserve, cells and stalks, the untrained frag.
+
+Run by `frags_in_a_full_tank` in `crates/reef/tests/coral_check.rs`. Data: the project's `corals/xenia/`.
+
+### Result after ten days, 2026-12-30: not met
+
+Data: `corals/xenia/r10.jsonl`, `r11`, `r12`; judged by `judge.py` there. Books within 5e-13. No frag lost.
+
+| seed | phosphate, umol/L, day 1 to 10 | stock frags' host carbon, % a day, days 5 to 10 | reserve per tissue on day 10 (0.20 at the start) | untrained frag: host over ten days, reserve |
+|---|---|---|---|---|
+| 10 | 0.50 to 0.76 | 0.00 | 0.21, 0.24 | -0.1 %, 0.10 |
+| 11 | 0.70 to 0.86 | 0.36 (0.72 on day 10) | 0.30, 0.18 | 0.0 %, 0.06 |
+| 12 | 0.37 to 0.64 | 0.57 (1.38 on day 10) | 0.30, 0.30 | 0.0 %, 0.12 |
+
+**Phosphate no longer holds xenia back:** it is about a hundred times what it was when the fault was found (0.005 umol/L), so the microbes' fixed quota needs no
+change for it. No frag bleached. The untrained frags fed on their reserve throughout; the trained ones filled theirs.
+
+**Why the ten days say little.** A frag comes with a reserve of 0.20 of its tissue (`reserve_start`) and builds host tissue only from what is above 0.30 (`reserve_keep`).
+All six stock frags spent the ten days growing symbionts and filling that reserve; tissue started to grow only where it reached 0.30, on days 7 to 9. The
+condition was set without looking at this, so it judged the start of a frag, not its growth.
+
+**Second look, written before it was run:** the same three tanks go on for ten more days (days 11 to 20), nothing changed. Same condition, on the mean of
+days 15 to 20: at least 1 % of host carbon a day for the two stock frags together, in every tank. If it fails again, that is the result.
+
+### Result after twenty days, 2026-12-30: every tank grows, one of three fast enough, so not met
+
+Data: `r10b.jsonl`, `r11b`, `r12b`; judged by `judge2.py`. Books within 3e-13. Phosphate 0.6 to 1.4 umol/L.
+
+| seed | stock frags' host carbon, % a day, days 15 to 20 | each frag over days 11 to 20 | untrained frag: host, reserve on day 20 |
+|---|---|---|---|
+| 10 | 0.36 | 0.0 %, +4.3 % | -0.3 %, 0.00 |
+| 11 | 0.56 | +12.7 %, 0.0 % | -2.2 %, 0.00 |
+| 12 | 1.11 | +16.4 %, +10.3 % | 0.0 %, 0.06 |
+
+**Why: the current.** Frags from day 10 of these tanks, each alone in held water for eight days, host carbon in % a day over the last three:
+
+| frag (current it stands in) | as it is | current x 2 | current x 4 | lamp x 1.5 | without pulsing |
+|---|---|---|---|---|---|
+| seed 10, stock 0 (0.044 m/s) | 0.00 | 0.64 | 1.62 | 0.00 | 0.00, reserve falling |
+| seed 11, stock 1 (0.037 m/s) | 0.00 | 0.00 | 0.86 | 0.00 | 0.00, reserve falling |
+| seed 12, stock 0 (0.173 m/s) | 1.28 | 1.35 | 1.62 | 1.48 | 0.00 |
+
+- In slow water the oxygen the algae make cannot leave the crown fast enough, and that caps what they fix (about 3.6 % of host carbon a day at 0.044 m/s, 5.9 % at
+  0.173), against 3 to 3.5 % burnt. More light then changes nothing. Pulsing is what keeps such a frag from starving, as in real xeniids (Kremien et al. 2013).
+- The checks' places take the highest rock, and in these half tanks that lies in weak current for most of them. The page asks 0.02 m/s for xenia: enough to
+  live, not to grow. By these runs it takes about 0.06 to 0.1 m/s. The page now names a second current, from which a coral grows 2 % a day in full light
+  (`Needs::flow_grow`; xenia 0.12 m/s), and says "slow growth" where a place stays below it. Frags in a tank reach about half of that.
+- Neither phosphate nor the network is the cause: mucus takes 0.1 to 0.2 % a day, and the half-bred new network of generation 27 gains no more than the earlier one.
+  (A first reading here blamed mucus; it had counted the tank's anemones in.)
+- So the microbes' rules stay, and no value of xenia is changed: nothing measured says which one would be wrong.
+
+## The corals hatched again, with copepods, the crab's nip and the gramma (owed from stage 3)
+
+**Written 2026-12-30 before any of it was run**, apart from single generations of two networks to time the program.
+
+- Water: the seed 10 tank above with the gramma, carried over to the current rules, run five more days (`corals/hatch/base.reef`, `log-01`): on its last
+  two days nitrate 11.84 and 11.67, phosphate 0.571 and 0.561 umol/L, level. The food and the prey follow that tank's last day.
+- **Copepods as prey:** the log gives the carbon of the catchable animals beside the corals (`World::coral_prey_c_m3`), hour by hour; the side world's corals
+  catch from it by the tank's own rule. 0.2 to 0.4 umol C/L at night, none by day.
+- **The crab's nip:** one crab beside the frag (patch 5c). It had nothing to eat there and bit 7 to 20 times a day, against once a day for a colony in the
+  tank above; it is now taken as fed within the hour, as 11 of 12 crabs in the three tanks were. Then 0 to 5 times a day.
+- **The gramma** is there through what it does to corals in the model: its food in the water and fewer copepods. It touches no coral.
+- Xenia is not expected to pass its 1 % with the new stock: its current is the same (known after generation 27, see above).
+- 50 generations of 32 networks, ten days each, seed 1, as before: xenia, then Pocillopora, then Montipora.
+- **Check in the tank, 20 days, seeds 10, 11, 12:** of each species three frags, with the new stock's best network, the earlier stock's best, and an untrained one, in
+  three orders so that each has each place once. What counts is the carbon each gained (tissue, symbionts, reserve, skeleton).
+  - Each new stock gains more than the untrained network in every tank. This is also Montipora's outstanding check.
+  - A new stock replaces the earlier one only if it gains more in at least two of three tanks.
+  - Xenia with the new stock gains at least 1 % of host carbon a day on the mean of days 15 to 20, in every tank.
+
+**Changed 2026-12-31 before it was run:** nine frags in one tank would stand in currents from 0.013 to 0.089 m/s (seen while setting them), and by the finding
+above the current decides growth, so that check would compare places, not networks. Instead each tank is run three times from the same state, with one frag of
+each species at the same three places, once with the new stock's best, once with the earlier stock's best, once untrained; ten days, as in the hatchery. The
+first two conditions stay. Xenia's 1 % a day is then read on days 5 to 10.
+
+The places: not the check's own rule, which puts frags on the highest rock and there, in these tanks, in 0.04 to 0.09 m/s, below what Pocillopora (0.06) and
+Montipora (0.10) need to live, but where a keeper who follows the page would set them: of the places the page marks as good in light and current, the one in the
+fastest current (0.30 to 0.50 m/s; half or more of all places are good for every species). So xenia is also seen where the page says it grows.
+
+**Added 2026-12-31 after the first four of the nine runs, for xenia only:** at those places it starved with every network (seed 10: reserve from 0.20 to 0.02 of
+its tissue in ten days). The page calls their light good because the brightest single cell the frag takes gets 395 to 410 PAR (it needs 230); but the frag lies
+against the rock's face and stands in its own shade, and the mean on its tissue is 47 to 96. No place in the three tanks gives a xenia frag 230 PAR in the mean and
+more than 0.06 m/s. So its networks are compared once more at the check's own places on top of the rock (about 250 PAR, 0.06 to 0.09 m/s), alone in the tank,
+again ten days, the same start and place for each network. The conditions stay.
+
+### Result (2026-12-31)
+
+Hatch, best score of generation 1 and 50, mol C: xenia 0.0269, 0.0287; Pocillopora 0.0690, 0.0766; Montipora 0.0475, 0.0528.
+
+Carbon gained in ten days in the tank, 1e-3 mol (Pocillopora and Montipora where the page advises, xenia on top of the rock):
+
+| species, network | seed 10 | seed 11 | seed 12 |
+|---|---|---|---|
+| Pocillopora, new | 32.4 | 33.4 | 34.0 |
+| Pocillopora, earlier | 32.2 | 33.1 | 33.6 |
+| Pocillopora, untrained | 11.9 | 11.6 | 13.2 |
+| Montipora, new | 6.01 | 6.28 | 5.29 |
+| Montipora, earlier | 5.99 | 6.25 | 5.21 |
+| Montipora, untrained | 2.12 | 2.47 | -2.92 |
+| xenia, new | 1.27 | 4.30 | 4.92 |
+| xenia, earlier | 1.26 | 4.13 | 4.92 |
+| xenia, untrained | -1.27 | 0.60 | 1.74 |
+
+- **New against untrained: met** for all three species in every tank, Montipora's outstanding check included. At the first places, where xenia starved, its three networks
+  did not differ in seed 10 and hardly in seed 12.
+- **New against earlier: met** (Pocillopora and Montipora 3 of 3, xenia 2 of 3, in seed 12 behind by 0.1 %), so the new stocks go in. The gain is small, 0 to 4 %: the earlier
+  networks already did nearly as well with copepods and crabs about.
+- **Xenia 1 % a day: not met** in any tank: 0.00, 0.86 and 0.89 % on days 5 to 10 (earlier stock 0.00, 0.71, 0.90). The cause is the place, as above.
+- The books close within 4e-13. Data: `corals/compare` in the project's files.
+
+### Where the page lets a coral stand (2027-01-02)
+
+A place is now judged by what a day there leaves the whole frag: each cell's light in the frag's own shade, the current, and the food in the water, less what it
+burns (`coral/day.rs`). Against the ten-day runs above, 1e-3 mol C in ten days, new networks:
+
+| species, place | seed 10 reckoned / grown | seed 11 | seed 12 |
+|---|---|---|---|
+| xenia, in front of the rock | -3.2 / -3.2 | -0.4 / 0.2 | -3.0 / -3.0 |
+| xenia, on top of the rock | 0.9 / 1.3 | 2.6 / 4.3 | 2.1 / 4.9 |
+| Pocillopora, in front | 10 / 23 | 11 / 24 | 9.5 / 25 |
+| Montipora, in front | 4.4 / 4.8 | 5.4 / 5.0 | 1.8 / 2.4 |
+
+(Grown without the skeleton, which the reckoning leaves out.) The verdict is right at eleven places of twelve; the twelfth is at break-even. Good places for xenia
+fall from about 4,000 to about 1,900 in each tank; Pocillopora and Montipora have a few more than before (seed 12: 5,261 to 6,026 and 3,863 to 4,056). These are the runs the rule was tried on, not new ones.

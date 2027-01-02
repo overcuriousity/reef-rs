@@ -1,19 +1,14 @@
-//! Format 29: before the fish noticed the person at the glass (2026-12-30, after stage 4).
+//! Format 29: before the nudibranch Berghia (2026-12-30, design 2026-12-30-berghia-design.md).
 //!
-//! Differences from format 30:
-//! - `World` had no `keeper`: nobody stood before the glass.
-//! - `FishState` had no `keeper`: a fish knew nothing of them.
+//! Differences from format 30: `Forager` had no `slug`, `Animals` no `nursery`.
 //!
-//! Upgrading format 29 -> 30 gives every fish the memory of one that never saw a person; it changes nothing else.
+//! Upgrading format 29 -> 30 changes nothing in the tank.
 
 use serde::{Deserialize, Serialize};
 
 use crate::animal::crab::CrabState;
-use crate::animal::crab_net::{Genome, Mind};
-use crate::animal::food_memory::FoodMemory;
-use crate::animal::gramma::{self, Cell, Doing};
-use crate::animal::pool::Pool;
 use crate::animal::polyp::Polyp;
+use crate::animal::pool::Pool;
 use crate::animal::rule::RuleState;
 use crate::animal::{Animal, AnimalDay, EmptyShell, SpawnWater};
 use crate::config::WorldConfig;
@@ -22,6 +17,7 @@ use crate::current::Current;
 use crate::dynamics::Event;
 use crate::equipment::Equipment;
 use crate::fields::{N_FIELDS, PoreFields};
+use crate::food::Food;
 use crate::grid::Grid;
 use crate::inventory::Ledger;
 use crate::light::{N_BANDS, TankClock};
@@ -29,45 +25,11 @@ use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
 
-pub const NOTE: &str = "format 29 upgraded to 30: a fish now sees the key holder at the glass, is shy of them at first and learns whether food follows; those there have met nobody yet; nothing else changes";
+use super::v30::FishState;
 
-/// A gramma beyond a forager's body as format 29 stored it: today's without what it knows of the person at
-/// the glass.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FishState {
-    pub genome: Genome,
-    pub mind: Mind,
-    pub memory: FoodMemory,
-    pub doing: Doing,
-    pub doing_s: f64,
-    pub lack_s: f64,
-    pub done: bool,
-    pub to: Option<Cell>,
-    pub unseen_s: f64,
-    pub seen_s: f64,
-    pub harm_before: f32,
-    pub light_before: Option<f32>,
-    pub startled_s: f64,
-    pub home: Option<u32>,
-    pub hidden: bool,
-    pub gut: [f64; 3],
-    pub learning: bool,
-    pub remembers: bool,
-}
+pub const NOTE: &str = "format 29 upgraded to 30: the program knows the nudibranch Berghia; nothing in the tank changes";
 
-impl From<FishState> for gramma::FishState {
-    fn from(c: FishState) -> Self {
-        Self { genome: c.genome, mind: c.mind, memory: c.memory, doing: c.doing, doing_s: c.doing_s, lack_s: c.lack_s, done: c.done, to: c.to, unseen_s: c.unseen_s, seen_s: c.seen_s, harm_before: c.harm_before, light_before: c.light_before, startled_s: c.startled_s, home: c.home, hidden: c.hidden, gut: c.gut, learning: c.learning, remembers: c.remembers, keeper: Default::default(), written: false }
-    }
-}
-
-impl From<gramma::FishState> for FishState {
-    fn from(c: gramma::FishState) -> Self {
-        Self { genome: c.genome, mind: c.mind, memory: c.memory, doing: c.doing, doing_s: c.doing_s, lack_s: c.lack_s, done: c.done, to: c.to, unseen_s: c.unseen_s, seen_s: c.seen_s, harm_before: c.harm_before, light_before: c.light_before, startled_s: c.startled_s, home: c.home, hidden: c.hidden, gut: c.gut, learning: c.learning, remembers: c.remembers }
-    }
-}
-
-/// A forager as format 29 stored it: today's with the frozen fish.
+/// A forager as format 29 stored it: today's without a slug's state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Forager {
     pub a: Animal,
@@ -103,6 +65,7 @@ impl Animals {
             shell_mol: f.shell_mol,
             crab: f.crab,
             fish: f.fish.map(|c| Box::new((*c).into())),
+            slug: None, prey: Default::default(),
         };
         crate::animal::Animals {
             list: self.list,
@@ -122,7 +85,7 @@ impl Animals {
         let forager = |f: crate::animal::Forager| Forager { a: f.a, state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab, fish: f.fish.map(|c| Box::new((*c).into())) };
         Animals {
             list: a.list,
-            foragers: a.foragers.into_iter().map(forager).collect(),
+            foragers: a.foragers.into_iter().filter(|f| f.slug.is_none()).map(forager).collect(),
             next_id: a.next_id,
             water: a.water,
             pools: a.pools,
@@ -162,7 +125,7 @@ pub struct World {
     pub plumes: bool,
     pub plume: Plume,
     pub plume_day: PlumeDay,
-    pub food: crate::food::Food,
+    pub food: Food,
 }
 
 impl World {
@@ -206,8 +169,8 @@ impl World {
         }
     }
 
-    /// A current tank as format 29 stores it, without who stands before the glass and what the fish know of
-    /// them. The upgrade from 28 writes its result so, and the tests their tanks of format 29.
+    /// A current tank as format 29 stores it, without its slugs. The upgrade from 28 writes its result
+    /// so, and the tests their tanks of format 29.
     pub fn from_world(w: crate::world::World) -> World {
         World {
             cfg: w.cfg,

@@ -3,28 +3,28 @@
 # Every care statement says what the snail does in this simulation, and names the publication
 # that the behaviour rests on, with the date it was read.
 
-summary = "A top snail two to four centimetres across, with a conical shell in oblique mottled bands. It crawls over rock, sand and the front glass and scrapes the films of small algae and bacteria from them. One snail in the tank is one real snail."
+summary = "Top snail, 2–4 cm, with a banded, conical shell."
 
-origin = "Indo-Pacific reef flats and lagoons. Keepers buy it as a grazer of films; now and then a new tank's live rock brings a young one."
+origin = "Indo-Pacific reef flats and lagoons"
 
 [[care]]
-text = "It grazes the films of small algae and diatoms on rock and glass, and cleans the glass where it crawls."
+text = "Cleans algae films off rock and glass"
 source = "Lambrinidis, Luong-Van & Renaud 1997, ACIAR Proc. 79:104 (read 2026-12-09); Dwiono, Makatipu & Pradina 1997, ACIAR Proc. 79:33 (read 2026-12-09)"
 
 [[care]]
-text = "Keepers give one snail at least 20 to 40 litres of tank; more snails than the films feed starve slowly."
+text = "20–40 L per snail; more may starve"
 source = "podyourreef.com and saltwateraquariumblog.com keeper pages (read 2026-12-09)"
 
 [[care]]
-text = "It lives for many years and survives weeks with little food, but suffers from ammonia, nitrite and low oxygen."
+text = "Sensitive to ammonia, nitrite and low oxygen"
 source = "Lorrain et al. 2015, Aquat. Biol. 23:167 (read 2026-12-09); Lambrinidis, Luong-Van & Renaud 1997, ACIAR Proc. 79:118 (read 2026-12-09)"
 
 [[care]]
-text = "Growing snails calcify an aragonite CaCO3 shell from calcium and alkalinity in the water; when a snail dies it leaves an empty shell behind that slowly dissolves only if aragonite saturation falls below 1."
+text = "Needs calcium and alkalinity for its shell"
 source = "Lorrain et al. 2015, Aquat. Biol. 23:167 (added 2026-12-10)"
 
 [[care]]
-text = "Mature males and females broadcast-spawn eggs and sperm into the open water around new moon; fertilised planktonic larvae drift for several days before settling on rock, where corals and skimmers can remove them."
+text = "Spawns around new moon; corals and skimmers take larvae"
 source = "Heslinga & Hillmann 1981, Aquaculture 22:35; Nash 1993 (added 2026-12-10)"
 
 

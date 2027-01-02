@@ -9,7 +9,7 @@ import { Pan } from "../client/js/fit.js";
 function hello(over = {}) {
   return JSON.stringify({
     t: "hello",
-    protocol: 15,
+    protocol: 16,
     cell_mm: 6,
     glass_tile: 4,
     cfg: { length_cells: 2, depth_m: 0.3, seed: 7 },
@@ -283,7 +283,7 @@ test("a_server_without_a_tank_is_none", () => {
   const tank = new Tank();
   tank.onText(hello());
   assert.equal(tank.none, false);
-  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 15, mode: "NoTank" })), "none");
+  assert.equal(tank.onText(JSON.stringify({ t: "hello", protocol: 16, mode: "NoTank" })), "none");
   assert.equal(tank.none, true);
   assert.equal(tank.hello, null, "nothing of the tank before is held");
   assert.equal(tank.ready, false);
@@ -335,7 +335,7 @@ test("the_animals_picture_is_kept_and_a_bad_one_ignored", () => {
   // nothing kept before hello
   assert.equal(tank.onPicture(ANIMALS, 1n, new Uint8Array(4)), false);
   tank.onText(hello());
-  const one = new Uint8Array(4 + 12 + 4 + 4);
+  const one = new Uint8Array(4 + 12 + 4 * 4);
   one[0] = 1;
   one[4] = 9; // id 9
   assert.equal(tank.onPicture(ANIMALS, 1n, one), true);

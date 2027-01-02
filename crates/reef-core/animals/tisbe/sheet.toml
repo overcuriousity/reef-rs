@@ -3,23 +3,23 @@
 # Every care statement says what the copepod does in this simulation, and names the publication
 # that the behaviour rests on, with the date it was read.
 
-summary = "A harpacticoid copepod about a millimetre long, too small to see as more than a moving fleck. It crawls over rock and grazes the films there and swims short stretches in the open water. Females carry an egg sac from which the young hatch."
+summary = "Copepod, about 1 mm: a moving fleck on the rock."
 
-origin = "Coastal seas worldwide, on algae, rock and sediment. It arrives in reef tanks with live rock and turns up by itself in seawater aquaria."
+origin = "Coastal seas worldwide; arrives with live rock"
 
 [[care]]
-text = "It eats bacteria, small algae and single-celled grazers from the films on rock and from the water."
+text = "Eats bacteria, small algae and microbe grazers"
 source = "Bergmans 1981, J. Mar. Biol. Ass. U.K. 61:691 (read 2026-12-07); Rieper & Flotow 1981, Kieler Meeresforsch. Sonderh. 5:370 (read 2026-12-07)"
 
 [[care]]
-text = "A female carries her eggs in a sac; the young hatch after a few days and grow up in about a week in warm water."
+text = "Young grow up in about a week"
 source = "Johnson & Olson 1948, Biol. Bull. 95:320 (read 2026-12-07); Bergmans 1981, J. Mar. Biol. Ass. U.K. 61:691 (read 2026-12-07)"
 
 [[care]]
-text = "It lives for some weeks and needs food every few days; without food it starves."
+text = "Lives some weeks; needs food every few days"
 source = "Johnson & Olson 1948, Biol. Bull. 95:320 (read 2026-12-07): females lived 40 to 50 days"
 
 
 [[care]]
-text = "Cauliflower coral catches copepods that come within reach of its extended polyps; pulsing xenia does not."
+text = "Eaten by Pocillopora, not by xenia"
 source = "Hoogenboom et al. 2015, J. Exp. Biol. 218:3866 (read 2026-12-06): Pocillopora damicornis caught the most zooplankton of five corals"

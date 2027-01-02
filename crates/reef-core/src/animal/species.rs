@@ -219,6 +219,8 @@ pub struct AnimalDef {
     pub crab: Option<CrabDef>,
     /// What the gramma can do and the numbers its learning starts with; only with `Rule::Gramma`.
     pub gramma: Option<GrammaDef>,
+    /// What the slug can do and the numbers its learning starts with; only with `Rule::Berghia`.
+    pub berghia: Option<BerghiaDef>,
     /// The file's `[larva]`: a species whose females carry their eggs and release larvae. Read
     /// both kinds of larvae through `larva()`.
     pub larva: Option<LarvaDef>,
@@ -417,6 +419,9 @@ pub struct GrammaDef {
     /// The food its gut holds, share of its structural carbon, and how long it stays there, h.
     pub gut_share: f64,
     pub gut_hours: f64,
+    /// The species whose drifting larvae it takes, and the water it searches for them in light, m³ per s.
+    pub larvae: Vec<String>,
+    pub larva_m3_s: f64,
     /// How far from its hole it hovers, fine cells.
     pub hover_fine: f32,
     /// How long it hides when startled, s, and how many times its cruising speed it darts there.
@@ -424,6 +429,72 @@ pub struct GrammaDef {
     pub dart: f64,
     /// How many times its resting breathing it breathes out of its hole.
     pub active_resp_mult: f64,
+    /// The learning numbers it starts with.
+    pub seed: Learning,
+}
+
+/// What the slug can do beyond a forager's body (design 2026-12-30-berghia-design.md); units and
+/// sources in its file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BerghiaDef {
+    /// The structural carbon of one the shop will sell, mol.
+    pub c_bought: f64,
+    /// The longest it keeps to one choice, s.
+    pub option_max_s: f64,
+    /// How far it smells an anemone, fine cells.
+    pub smell_fine: f32,
+    /// What it eats at an anemone, share of its structural carbon per hour; what its gut holds, share of
+    /// the same, and how long it stays there, h.
+    pub bite_per_h: f64,
+    pub gut_share: f64,
+    pub gut_hours: f64,
+    /// Stings per hour of eating at a wide open anemone, and the share of them at a closed one.
+    pub stings_per_h: f64,
+    pub sting_closed: f64,
+    /// How much a sting of an anemone as heavy as the slug hurts, as harm of that size would, and the share of it that is
+    /// harm to its body: its slime and the hard bodies in its skin keep the rest out.
+    pub sting_pain: f64,
+    pub sting_injury: f64,
+    /// The pain of one sting (`sting_pain`) from which it flinches and chooses anew, and how long the sting hurts, s.
+    pub flinch_harm: f64,
+    pub pain_s: f64,
+    /// How unpleasant full light is to it, days of upkeep per day.
+    pub light_dislike: f64,
+    /// How many times its resting breathing it breathes out of its shelter.
+    pub active_resp_mult: f64,
+    /// The structural carbon from which it can mate and lay, mol, and the days since it was laid itself.
+    pub mate_c: f64,
+    pub lay_c: f64,
+    pub lay_from_days: f64,
+    /// Days between two spirals, and the eggs in its first; twice as many in each next one.
+    pub spiral_rest_days: f64,
+    pub first_eggs: f64,
+    /// How far it finds a partner, fine cells, and the days after which it looks for one again.
+    pub partner_fine: f32,
+    pub remate_days: f64,
+    /// The mean share of a spiral that hatches as crawling young instead of larvae; how fast the young crawl, m per s, and
+    /// how far before they turn, m.
+    pub hatch_crawling: f64,
+    pub young_speed: f64,
+    pub young_turn_m: f64,
+    /// The share of larvae that settle without an anemone near, and how near the others settle, fine
+    /// cells, which is also how far the young find food.
+    pub settle_alone: f64,
+    pub settle_near_fine: f32,
+    /// The young until they are slugs of their own (`own_c`, mol C): how many times an adult's breathing per
+    /// carbon, their first meal after settling, and the mean time they live without food after it, days.
+    pub young_resp_mult: f64,
+    pub first_meal_days: f64,
+    pub young_starve_days: f64,
+    pub own_c: f64,
+    /// The stinging cells it carries: how much anemone fills its store, share of its structural carbon, in how long
+    /// they wear out by half, days, the share of them it discharges when seized, and how much a full store's
+    /// discharge hurts a crab as heavy as it is, as harm of that size would. It does no lasting harm.
+    pub store_c: f64,
+    pub store_days: f64,
+    pub discharge: f64,
+    pub crab_pain: f64,
     /// The learning numbers it starts with.
     pub seed: Learning,
 }
@@ -509,6 +580,8 @@ struct AnimalFile {
     crab: Option<CrabDef>,
     #[serde(default)]
     gramma: Option<GrammaDef>,
+    #[serde(default)]
+    berghia: Option<BerghiaDef>,
     #[serde(default)]
     larva: Option<LarvaDef>,
     #[serde(rename = "prey", default)]
@@ -654,7 +727,7 @@ impl AnimalDef {
         if let Some(toml::Value::Table(t)) = table.get_mut("forager") {
             plain_keys(t, &["stocking_l_per_head", "rock_chance"], "forager")?;
         }
-        for at in ["crab", "gramma"] {
+        for at in ["crab", "gramma", "berghia"] {
             if let Some(toml::Value::Table(t)) = table.get_mut(at) {
                 if let Some(toml::Value::Table(seed)) = t.get_mut("seed") {
                     plain_all(seed, &[], &format!("{at}.seed"))?;
@@ -721,6 +794,7 @@ impl AnimalDef {
             }),
             crab: f.crab,
             gramma: f.gramma,
+            berghia: f.berghia,
             larva: f.larva,
             prey_stage,
             pool: f.pool,
@@ -954,6 +1028,7 @@ impl AnimalDef {
                     ("gramma.bites_per_s", g.bites_per_s),
                     ("gramma.gut_share", g.gut_share),
                     ("gramma.gut_hours", g.gut_hours),
+                    ("gramma.larva_m3_s", g.larva_m3_s),
                     ("gramma.hover_fine", f64::from(g.hover_fine)),
                     ("gramma.active_resp_mult", g.active_resp_mult),
                     ("gramma.seed.temperature", f64::from(g.seed.temperature)),
@@ -980,9 +1055,76 @@ impl AnimalDef {
             }
             (None, false) => {}
         }
+        match (&self.berghia, self.rule == Some(Rule::Berghia)) {
+            (None, true) => return Err("a species on the rule Berghia needs its [berghia] table".into()),
+            (Some(_), false) => return Err("only a species on the rule Berghia has a [berghia] table".into()),
+            (Some(g), true) => {
+                if self.plan != AnimalPlan::Forager {
+                    return Err("the rule Berghia is a forager's".into());
+                }
+                for (what, v) in [
+                    ("berghia.c_bought", g.c_bought),
+                    ("berghia.option_max_s", g.option_max_s),
+                    ("berghia.smell_fine", f64::from(g.smell_fine)),
+                    ("berghia.bite_per_h", g.bite_per_h),
+                    ("berghia.gut_share", g.gut_share),
+                    ("berghia.gut_hours", g.gut_hours),
+                    ("berghia.flinch_harm", g.flinch_harm),
+                    ("berghia.pain_s", g.pain_s),
+                    ("berghia.store_c", g.store_c),
+                    ("berghia.store_days", g.store_days),
+                    ("berghia.mate_c", g.mate_c),
+                    ("berghia.lay_c", g.lay_c),
+                    ("berghia.spiral_rest_days", g.spiral_rest_days),
+                    ("berghia.first_eggs", g.first_eggs),
+                    ("berghia.partner_fine", f64::from(g.partner_fine)),
+                    ("berghia.young_speed", g.young_speed),
+                    ("berghia.young_turn_m", g.young_turn_m),
+                    ("berghia.settle_near_fine", f64::from(g.settle_near_fine)),
+                    ("berghia.young_resp_mult", g.young_resp_mult),
+                    ("berghia.young_starve_days", g.young_starve_days),
+                    ("berghia.own_c", g.own_c),
+                    ("berghia.active_resp_mult", g.active_resp_mult),
+                    ("berghia.seed.temperature", f64::from(g.seed.temperature)),
+                ] {
+                    above_zero(what, v)?;
+                }
+                for (what, v) in [
+                    ("berghia.stings_per_h", g.stings_per_h),
+                    ("berghia.sting_pain", g.sting_pain),
+                    ("berghia.light_dislike", g.light_dislike),
+                    ("berghia.crab_pain", g.crab_pain),
+                    ("berghia.lay_from_days", g.lay_from_days),
+                    ("berghia.remate_days", g.remate_days),
+                    ("berghia.first_meal_days", g.first_meal_days),
+                    ("berghia.seed.w_mate", f64::from(g.seed.w_mate)),
+                    ("berghia.seed.w_harm", f64::from(g.seed.w_harm)),
+                    ("berghia.seed.w_stress", f64::from(g.seed.w_stress)),
+                ] {
+                    number(what, v)?;
+                }
+                for (what, v) in [
+                    ("berghia.sting_closed", g.sting_closed),
+                    ("berghia.sting_injury", g.sting_injury),
+                    ("berghia.hatch_crawling", g.hatch_crawling),
+                    ("berghia.settle_alone", g.settle_alone),
+                    ("berghia.discharge", g.discharge),
+                    ("berghia.seed.lr_policy", f64::from(g.seed.lr_policy)),
+                    ("berghia.seed.lr_value", f64::from(g.seed.lr_value)),
+                    ("berghia.seed.discount_per_day", f64::from(g.seed.discount_per_day)),
+                    ("berghia.seed.trace_decay", f64::from(g.seed.trace_decay)),
+                ] {
+                    share(what, v)?;
+                }
+            }
+            (None, false) => {}
+        }
+        if self.berghia.is_some() && self.larva.is_none() {
+            return Err("a species on the rule Berghia needs its [larva] table".into());
+        }
         if let Some(l) = &self.larva {
-            if self.crab.is_none() {
-                return Err("only a species on the rule Crab has a [larva] table".into());
+            if self.crab.is_none() && self.berghia.is_none() {
+                return Err("only a species on the rule Crab or Berghia has a [larva] table".into());
             }
             for (what, v) in [("larva.days", l.days), ("larva.settle_per_day", l.settle_per_day), ("larva.resp_mult", l.resp_mult)] {
                 above_zero(what, v)?;
@@ -1093,11 +1235,11 @@ pub fn check_eaten(defs: &[AnimalDef]) -> Result<(), String> {
 
 /// The animal species compiled into the program, with their sheets: the copepod Tisbe, the
 /// trochus snail, the bristle worm Capitella, the amphipod Elasmopus, the glass anemone's
-/// polyp Aiptasia, the rubble crab and the royal gramma, in that order (the order `Animal::species` and `Polyp::species` count them;
+/// polyp Aiptasia, the rubble crab, the royal gramma and the nudibranch Berghia, in that order (the order `Animal::species` and `Polyp::species` count them;
 /// a tank file stores those indices, so a new species comes last). A file that does not fit
 /// stops the program here, named.
 pub fn built_in_animals() -> Vec<AnimalDef> {
-    let files: [(&str, &str); 7] = [
+    let files: [(&str, &str); 8] = [
         (include_str!("../../animals/tisbe/species.toml"), include_str!("../../animals/tisbe/sheet.toml")),
         (include_str!("../../animals/trochus/species.toml"), include_str!("../../animals/trochus/sheet.toml")),
         (include_str!("../../animals/capitella/species.toml"), include_str!("../../animals/capitella/sheet.toml")),
@@ -1105,6 +1247,7 @@ pub fn built_in_animals() -> Vec<AnimalDef> {
         (include_str!("../../animals/aiptasia/species.toml"), include_str!("../../animals/aiptasia/sheet.toml")),
         (include_str!("../../animals/crab/species.toml"), include_str!("../../animals/crab/sheet.toml")),
         (include_str!("../../animals/gramma/species.toml"), include_str!("../../animals/gramma/sheet.toml")),
+        (include_str!("../../animals/berghia/species.toml"), include_str!("../../animals/berghia/sheet.toml")),
     ];
     let defs = files
         .iter()
@@ -1138,7 +1281,7 @@ mod tests {
 
     #[test]
     fn every_rule_fits_its_dials_in_the_saved_dials() {
-        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod, Rule::Aiptasia, Rule::Crab, Rule::Gramma] {
+        for rule in [Rule::Tisbe, Rule::Trochus, Rule::Capitella, Rule::Amphipod, Rule::Aiptasia, Rule::Crab, Rule::Gramma, Rule::Berghia] {
             assert!(rule.dial_names().len() <= crate::behaviour::N_DIALS, "{rule:?}");
         }
         let mut d = built_in_animals()[0].clone();
@@ -1149,7 +1292,7 @@ mod tests {
     #[test]
     fn the_built_in_animals_keep_their_order() {
         let names: Vec<String> = built_in_animals().into_iter().map(|d| d.name).collect();
-        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab", "gramma"]);
+        assert_eq!(names, ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab", "gramma", "berghia"]);
     }
 
     #[test]
@@ -1195,7 +1338,7 @@ mod tests {
     #[test]
     fn larger_animals_touch_anemones_copepods_and_worms_do_not() {
         let touch: Vec<(String, bool)> = built_in_animals().into_iter().map(|d| (d.name, d.touches_anemones)).collect();
-        let want = [("tisbe", false), ("trochus", true), ("capitella", false), ("elasmopus", true), ("aiptasia", false), ("crab", true), ("gramma", false)];
+        let want = [("tisbe", false), ("trochus", true), ("capitella", false), ("elasmopus", true), ("aiptasia", false), ("crab", true), ("gramma", false), ("berghia", true)];
         assert_eq!(touch, want.map(|(n, t)| (n.to_string(), t)));
     }
 
@@ -1313,7 +1456,7 @@ mod tests {
     #[test]
     fn trochus_loads_as_a_forager() {
         let all = built_in_animals();
-        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab", "gramma"]);
+        assert_eq!(all.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["tisbe", "trochus", "capitella", "elasmopus", "aiptasia", "crab", "gramma", "berghia"]);
         let t = &all[1];
         assert_eq!((t.plan, t.represents, t.rule), (AnimalPlan::Forager, 1, Some(Rule::Trochus)));
         assert_eq!(t.body.c_adult, 2.0e-3);
@@ -1351,7 +1494,7 @@ mod tests {
         let c = &all[5];
         assert_eq!((c.name.as_str(), c.plan, c.rule, c.represents), ("crab", AnimalPlan::Forager, Some(Rule::Crab), 1));
         assert!(c.touches_anemones && !c.coral_prey && c.dials.is_empty());
-        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab"]);
+        assert_eq!(c.eats_animals, ["tisbe", "elasmopus", "capitella", "trochus", "crab", "berghia"]);
         assert!(c.forager.as_ref().unwrap().sold && !c.walks_glass());
         let k = c.crab.as_ref().unwrap();
         assert_eq!(k.bite_delay_s, (10.0, 30.0));

@@ -586,12 +586,6 @@ input[type="file"]::file-selector-button:hover {
   margin: 4px 0;
 }
 
-.panel .care .source {
-  display: block;
-  color: #93a3a6;
-  font-size: 11px;
-}
-
 .panel .needs li {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1082,16 +1076,14 @@ body.no-tank #caption {
   background: #142023;
 }
 
+#shop .layer-toggle button[aria-pressed="true"] {
+  background: #28473f;
+  border-color: #a7d9cd;
+}
+
 #shop .layer-toggle .title {
   color: #93a3a6;
   margin-right: 4px;
-}
-
-#shop .layer-toggle .layer-cue {
-  margin-left: auto;
-  color: #a7d9cd;
-  font-size: 12px;
-  white-space: nowrap;
 }
 
 .cards .card {

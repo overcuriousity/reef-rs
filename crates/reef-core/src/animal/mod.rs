@@ -2,6 +2,8 @@
 //! `2026-12-08-stage3-swarm-rules-design.md`). Every simulated animal has its own place, body and
 //! dials and stands for a fixed number of real animals of its species.
 
+pub mod berghia;
+pub mod berghia_fit;
 pub mod body;
 pub mod brain;
 pub mod crab;
@@ -17,13 +19,16 @@ pub mod drift;
 pub mod breed;
 pub mod larvae;
 pub mod motion;
+pub mod nursery;
 pub mod polyp;
 pub mod pool;
+pub mod prey_memory;
 pub(crate) mod route;
 pub mod rule;
 pub mod senses;
 pub mod spawn;
 pub mod species;
+pub mod sting_memory;
 
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +121,13 @@ pub struct Forager {
     /// no other has. Format 29.
     #[serde(default)]
     pub fish: Option<Box<gramma::FishState>>,
+    /// A slug's network, memory and what it is doing; every forager on the rule `Berghia` has one, no
+    /// other has. Format 30.
+    #[serde(default)]
+    pub slug: Option<Box<berghia::SlugState>>,
+    /// What a crab has learned of its prey. Format 30.
+    #[serde(default)]
+    pub prey: prey_memory::PreyMemory,
 }
 
 /// An empty aragonite shell left on the substrate when a shelled animal dies.
@@ -159,7 +171,7 @@ pub struct Cohort {
     pub age_s: f64,
     /// Larvae settled but not yet a whole simulated forager (fewer than `represents`).
     pub settled: f64,
-    /// A crab's young: what the mother and the father pass on, in that order; each settler
+    /// A crab's or a slug's young: what the mother and the father pass on, in that order; each settler
     /// draws its own mix. `None` for every other species. Format 28.
     pub parents: Option<Box<(crab_net::Genome, crab_net::Genome)>>,
 }
@@ -229,6 +241,8 @@ pub struct Animals {
     /// The anemones' polyps, the animal halves whose tissue is a colony each (`polyp`), in
     /// booking order.
     pub polyps: Vec<polyp::Polyp>,
+    /// The egg spirals of slugs and their young until each is a slug of its own. Format 30.
+    pub nursery: nursery::Nursery,
     /// What happened to the animals since the tank day began, and over the whole day before.
     pub today: AnimalDay,
     pub yesterday: AnimalDay,
@@ -249,6 +263,7 @@ impl PartialEq for Animals {
             && self.pools == other.pools
             && self.shells == other.shells
             && self.polyps == other.polyps
+            && self.nursery == other.nursery
             && self.today == other.today
             && self.yesterday == other.yesterday
     }
@@ -343,15 +358,20 @@ impl Forager {
         self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c + c.brood.as_ref().map_or(0.0, crab::Brood::carbon))
     }
 
-    /// The elements of the food in a fish's gut.
+    /// The elements of the food in a fish's or a slug's gut.
     pub fn gut_elements(&self) -> Elements {
-        self.fish.as_ref().map_or_else(Elements::default, |c| crate::food::food_elements(c.gut))
+        crate::food::food_elements(self.gut())
+    }
+
+    /// Carbon, nitrogen and phosphorus in a fish's or a slug's gut, mol.
+    pub fn gut(&self) -> [f64; 3] {
+        self.fish.as_ref().map(|c| c.gut).or(self.slug.as_ref().map(|c| c.gut)).unwrap_or_default()
     }
 
     /// An adult forager of species `species` (whose definition is `def`): of the adult's
     /// structural carbon with no reserve, starting dials and default rule state, at the rock
     /// layer's (0, 0), heading 0, its signature the species' scent, holding on, a crab with the
-    /// starting network, a fish without its state (`gramma::add`). Callers set its place and body.
+    /// starting network, a fish or a slug without its state (`gramma::add`, `berghia::add`). Callers set its place and body.
     pub fn of(def: &AnimalDef, species: u16, id: u64) -> Forager {
         Forager {
             a: Animal {
@@ -382,6 +402,7 @@ impl Forager {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
             fish: None,
+            slug: None, prey: Default::default(),
         }
     }
 }
@@ -426,6 +447,7 @@ impl Animals {
             pools: Vec::new(),
             shells: Vec::new(),
             polyps: Vec::new(),
+            nursery: Default::default(),
             today: AnimalDay::default(),
             yesterday: AnimalDay::default(),
             today_by_species: Vec::new(),
@@ -455,6 +477,7 @@ impl Animals {
         let n = all().map(|a| a.species as usize + 1).max().unwrap_or(0).max(self.defs.len());
         let n = self.water.cohorts.iter().map(|c| c.species as usize + 1).max().unwrap_or(0).max(n);
         let n = self.pools.iter().map(|p| p.species as usize + 1).max().unwrap_or(0).max(n);
+        let n = self.nursery.carbons().map(|(sp, _)| sp as usize + 1).max().unwrap_or(0).max(n);
         let mut out = vec![0.0; n];
         for p in &self.pools {
             out[p.species as usize] += p.carbon();
@@ -465,6 +488,7 @@ impl Animals {
         for c in &self.water.cohorts {
             out[c.species as usize] += c.carbon();
         }
+        self.nursery.carbons().for_each(|(sp, c)| out[sp as usize] += c);
         out
     }
 
@@ -490,7 +514,8 @@ impl Animals {
             self.list.iter().map(Animal::carbon).sum::<f64>()
                 + self.foragers.iter().map(Forager::carbon).sum::<f64>()
                 + self.water.cohorts.iter().map(Cohort::carbon).sum::<f64>()
-                + self.pools.iter().map(pool::Pool::carbon).sum::<f64>();
+                + self.pools.iter().map(pool::Pool::carbon).sum::<f64>()
+                + self.nursery.carbons().map(|(_, c)| c).sum::<f64>();
         let mut e = if c == 0.0 { Elements::default() } else { biomass_elements().scaled(c) };
         let shell: f64 = self.foragers.iter().map(|f| f.shell_mol).sum::<f64>()
             + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
@@ -554,6 +579,15 @@ impl Animals {
                 None if !is_fish => {}
                 _ => return Err(at("a fish without its state, or another animal with one")),
             }
+            if !f.prey.is_valid(self.defs.len()) {
+                return Err(at("what it has learned of its prey is no number, or of no species"));
+            }
+            let is_slug = self.defs[f.a.species as usize].rule == Some(rule::Rule::Berghia);
+            match &f.slug {
+                Some(c) if is_slug => c.check(self.defs[f.a.species as usize].diet.foods.len()).map_err(|e| at(&e))?,
+                None if !is_slug => {}
+                _ => return Err(at("a slug without its state, or another animal with one")),
+            }
         }
         if let Some(s) = self.water.sperm.iter().find(|s| !s.is_finite() || **s < 0.0) {
             return Err(format!("the water's sperm count is {s}"));
@@ -572,18 +606,19 @@ impl Animals {
             }
             let def = &self.defs[c.species as usize];
             match &c.parents {
-                Some(p) if def.crab.is_some() => {
+                Some(p) if def.crab.is_some() || def.berghia.is_some() => {
                     for g in [&p.0, &p.1] {
                         crab_net::check_genome(g, def.diet.foods.len()).map_err(|e| at(&e))?;
                     }
                 }
-                None if def.crab.is_none() => {}
-                _ => return Err(at("a crab's young without their parents, or another animal's with them")),
+                None if def.crab.is_none() && def.berghia.is_none() => {}
+                _ => return Err(at("a crab's or slug's young without their parents, or another animal's with them")),
             }
             if !c.dials.is_finite() || !c.signature.iter().all(|v| v.is_finite()) {
                 return Err(at("its dials or signature have a number that is no number"));
             }
         }
+        self.nursery.check(&self.defs)?;
         for p in &self.polyps {
             let at = |what: &str| format!("polyp {}: {what}", p.id);
             if self.defs.get(p.species as usize).is_none_or(|d| d.plan != AnimalPlan::Polyp) {
@@ -680,6 +715,7 @@ pub(crate) mod tests {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
             fish: None,
+            slug: None, prey: Default::default(),
         }
     }
 
@@ -752,7 +788,7 @@ pub(crate) mod tests {
         assert!(many.elements().rel_diff(each.scaled(40.0)) < 1e-12);
         assert!((many.carbon_by_species()[0] - 40.0 * a.carbon()).abs() < 1e-18);
         assert_eq!(Animals::default().elements(), Elements::default());
-        assert_eq!(Animals::new().carbon_by_species(), [0.0; 7]);
+        assert_eq!(Animals::new().carbon_by_species(), [0.0; 8]);
     }
 
     #[test]

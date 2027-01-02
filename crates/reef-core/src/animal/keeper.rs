@@ -50,7 +50,7 @@ pub struct Visit {
 pub struct KeeperMemory {
     /// How surely it expects food when it sees them, 0 to 1.
     pub trust: f32,
-    /// The chance that the sight of them sends it to its hole, 0 to 1.
+    /// How much the sight of them alarms it, 0 to 1: what its network reads, and may hide for.
     pub shy: f32,
     pub visit: Option<Visit>,
 }
@@ -63,14 +63,9 @@ impl Default for KeeperMemory {
 
 impl KeeperMemory {
     /// Another `dt_s` seconds: the fish sees the person before `seen`, or not, and new food comes into its sight
-    /// or not. Whether the sight startles it, with `luck` from 0 to 1.
-    pub fn pass(&mut self, seen: Option<(f32, f32)>, new_food: bool, luck: f64, dt_s: f64) -> bool {
-        let mut startled = false;
+    /// or not.
+    pub fn pass(&mut self, seen: Option<(f32, f32)>, new_food: bool, dt_s: f64) {
         if let Some((x, y)) = seen {
-            startled = self.visit.is_none() && luck < f64::from(self.shy);
-            if self.visit.is_none() {
-                self.shy *= CALMS;
-            }
             let fed = self.visit.is_some_and(|v| v.fed);
             self.visit = Some(Visit { x, y, since_s: 0.0, fed });
         } else if let Some(v) = &mut self.visit {
@@ -83,13 +78,18 @@ impl KeeperMemory {
                 self.shy *= CALMS;
             }
             if v.since_s > TRACE_S {
+                self.shy *= CALMS; // nothing came of it
                 if !v.fed {
                     self.trust *= 1.0 - UNLEARN;
                 }
                 self.visit = None;
             }
         }
-        startled
+    }
+
+    /// How alarmed it is now: its shyness while somebody is there, or was a moment ago.
+    pub fn alarm(&self) -> f32 {
+        if self.visit.is_some() { self.shy } else { 0.0 }
     }
 
     /// A hand came into the water.
@@ -119,7 +119,7 @@ mod tests {
     /// One visit of a minute, with food after `food` steps, and the time until it is over.
     fn visit(m: &mut KeeperMemory, food: Option<usize>) {
         for i in 0..14 {
-            m.pass((i < 6).then_some((50.0, 20.0)), Some(i) == food, 1.0, 10.0);
+            m.pass((i < 6).then_some((50.0, 20.0)), Some(i) == food, 10.0);
         }
         assert!(m.visit.is_none());
     }
@@ -142,7 +142,7 @@ mod tests {
         visit(&mut late, Some(13));
         assert_eq!(late.trust, 0.0);
         let mut twice = KeeperMemory::default();
-        (0..6).for_each(|_| _ = twice.pass(Some((1.0, 1.0)), true, 1.0, 10.0));
+        (0..6).for_each(|_| _ = twice.pass(Some((1.0, 1.0)), true, 10.0));
         assert_eq!(twice.trust, LEARN);
     }
 
@@ -157,13 +157,13 @@ mod tests {
     }
 
     #[test]
-    fn it_is_startled_once_a_visit_and_gets_used_to_them() {
+    fn it_is_alarmed_while_they_are_there_and_gets_used_to_them() {
         let mut m = KeeperMemory::default();
-        assert!(m.pass(Some((1.0, 1.0)), false, 0.5, 10.0), "a new fish always is");
-        assert!(!m.pass(Some((1.0, 1.0)), false, 0.5, 10.0), "not again at the same visit");
-        m.visit = None;
-        (0..9).for_each(|_| visit(&mut m, None));
-        assert!(m.shy < 0.36 && !m.pass(Some((1.0, 1.0)), false, 0.5, 10.0), "{}", m.shy);
+        assert_eq!(m.alarm(), 0.0, "nobody is there");
+        m.pass(Some((1.0, 1.0)), false, 10.0);
+        assert_eq!(m.alarm(), 1.0);
+        (0..10).for_each(|_| visit(&mut m, None));
+        assert!(m.shy < 0.36 && m.alarm() == 0.0, "{}", m.shy);
         m.hand();
         assert_eq!(m.shy, HAND);
     }

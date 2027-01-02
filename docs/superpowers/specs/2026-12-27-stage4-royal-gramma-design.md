@@ -27,7 +27,7 @@ Stage 4 keeps the two proofs of the master spec (section 13):
 
 ## Non-goals
 
-- Breeding, sexes, a second gramma, other fish. Grammas are territorial; the shop sells one a tank.
+- Breeding, sexes, a second gramma, other fish. Grammas are territorial; the shop advises one a tank.
   With no young, nothing of the fish is inherited or evolves in this stage.
 - Cleaning parasites off other fish (FishBase lists it): there are neither parasites nor other fish.
 - Other animals chasing or eating the fish.
@@ -117,9 +117,12 @@ way round; full, it stops eating.
 | hover | within about 20 cm of the hole, belly to the nearest rock, taking what drifts by |
 | forage | further out in open water, toward food it sees |
 | wait | at the place where its memory expects food |
-| explore | looks around the tank; may find a better hole |
+| explore | looks around the tank |
 
-**The hole** is a shelter in the rock as the crab's, one animal to a shelter. A gramma does not take
+**The hole** is one of the rock's own holes (`rock_holes.rs`, owner 2027-01-01): they come from the rock and its
+seed, before any animal, and never move. The large ones are cracks, mostly where rock hangs over; the small ones
+are round and lie in groups. The fish takes the nearest it sees that it fits into, and another when it
+outgrows it; with none in sight it looks along the rock. One animal to a hole. A gramma does not take
 one a crab holds, and a crab does not drive it out.
 
 **Sight:** only in light and with no rock in between. It strikes at prey up to 6 cm away (measured
@@ -166,16 +169,18 @@ Visitors without the key are not seen, and evaluation runs have no keeper.
 
 Built 2026-12-30, after the stage (`animal/keeper.rs`; numbers in `docs/params-changelog.md`). Settled there: the fish senses where
 the person stands, not how they move; there is one place, the last one told, for all key holders; a finger's last place holds for a minute;
-a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit.
+a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit. Whether it hides from them is its network's choice.
 
 ### 7. The page
 
 - Pixel art, violet in front and yellow behind; 5 cm is about 33 art pixels, 8 cm about 53. It turns,
-  hovers belly to the rock, darts, and is not drawn inside its hole. The owner judges the look from
+  hovers belly to the rock, darts, and is seen in the mouth of its hole (`holes.js`), which is always drawn. The owner judges the look from
   screenshots; that does not hold up the other parts.
 - The inspector shows what it is doing, how full it is, and its memory as a small map: where and at
   what hours it expects food.
-- The shop sells one a tank, once ammonia and nitrite are at rest; Remove takes it out.
+- The shop advises one a tank and water with ammonia and nitrite at rest, but sells more, into any water
+  (owner, 2027-01-01); Remove takes it out. Of two at one hole the bigger has it; that they chase each
+  other is not simulated.
 - Automatic feeding gets a share for the fish, 10 % of its carbon a day, within the tank's cap. A small
   gramma burns about 4 %, a fifth dissolves and some is missed. A tank with a fish gets it in two meals,
   10:00 and 16:00, instead of one at noon; the fish can hold half a day's need at once.

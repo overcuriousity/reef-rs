@@ -206,6 +206,9 @@ pub struct HeldWater {
     pub conc: [f64; N_FIELDS],
     pub drift_c: f64,
     pub temp_c: f64,
+    /// The animals the corals catch, as mol C per m³ of the water at their polyps
+    /// (`World::coral_prey_c_m3`); 0 for a side world without prey.
+    pub prey_c: f64,
 }
 
 /// What the corals' patches met in a step and what their networks answered, per colony
@@ -233,6 +236,8 @@ pub(crate) struct Cache {
     /// The pool sites in slot order, and the neighbouring sites hidden animals crawl between,
     /// as slot pairs (`World::pool_sites`).
     pub(crate) pool_sites: Vec<PoolSite>,
+    /// The holes in the rock, in slot order (`World::rock_holes`).
+    pub(crate) rock_holes: Vec<crate::rock_holes::RockHole>,
     pub(crate) pool_pairs: Vec<(u32, u32)>,
     /// The pairs only burrowing species crawl along besides `pool_pairs`: neighbouring rock and
     /// sand slots, each rock slot with its inside, the face with its inside, and the insides of
@@ -269,6 +274,8 @@ pub(crate) struct Cache {
     coral_contacts: Vec<Contact>,
     /// True when `light` was computed with the lamp fully off.
     dark: bool,
+    /// False when the light of the slots and of the open water is older than `light`.
+    films_lit: bool,
     /// Per strain and slot: the wish to stay attached, NaN where not evaluated.
     pub(crate) attach_slot: Vec<Vec<f32>>,
 }
@@ -1190,6 +1197,11 @@ impl World {
         (sites.into_values().collect(), pairs.into_iter().collect(), burrow_pairs)
     }
 
+    /// The holes in the tank's rock (`rock_holes`), in slot order.
+    pub fn rock_holes(&self) -> Vec<crate::rock_holes::RockHole> {
+        crate::rock_holes::rock_holes(&self.grid, &self.front, self.cfg.seed)
+    }
+
     /// Gives every pool site of `cache` a pool of every species that hides in pools (empty, with
     /// the species' starting dials), and drops pools with fewer than `pool::EMPTY_HEADS` heads
     /// whose site has no cell any more, their carbon left given off to the open water as
@@ -1277,6 +1289,10 @@ impl World {
         const SALT_RELEASE: u64 = 0xA41E_0003;
         const DAY_S: f64 = 86_400.0;
         if self.animals.defs.iter().all(|d| d.pool.is_none()) {
+            return;
+        }
+        // nobody hides and nobody could: a side world without swarm animals
+        if self.animals.list.is_empty() && self.animals.pools.iter().all(|p| p.heads() == 0.0) {
             return;
         }
         self.sync_pools(cache);
@@ -1590,7 +1606,7 @@ impl World {
     }
 
     /// The pair of crabs live rock always brings (owner, 2026-12-20): of the first crab species, one
-    /// grown female and one grown male, each hidden in its own shelter (`crab::is_rock`) drawn by
+    /// grown female and one grown male, each hidden in its own hole in the rock (`crab::open_holes`) drawn by
     /// the seed (`SALT_ROCK_CRABS`), with half its greatest reserve, at the start of its adult
     /// stage and at a drawn time of its moult cycle. Their bodies are taken from the pores' dead
     /// material at the biomass ratios, from each slot in proportion to what it can give, at most
@@ -1604,9 +1620,9 @@ impl World {
         let def = self.animals.defs[sp].clone();
         let Some(cd) = &def.crab else { return false };
         let held: Vec<u32> = self.animals.foragers.iter().filter_map(crab_life::shelter_of).collect();
-        let (all, _, _) = self.pool_sites();
-        let mut sites: Vec<_> =
-            all.into_iter().filter(|s| crab::is_rock(self, s.slot) && !s.cells.is_empty() && !held.contains(&s.slot)).collect();
+        let girth = crab::girth(&def, Forager::of(&def, sp as u16, 0).a.c);
+        let free = |h: &crate::rock_holes::RockHole| h.fits(girth) && !held.contains(&h.slot);
+        let mut sites: Vec<_> = crab::open_holes(self).into_iter().filter(|(h, _)| free(h)).map(|(_, s)| s).collect();
         if sites.len() < 2 || self.animals.foragers.len() + 2 > self.params.animal.max_foragers {
             return false;
         }
@@ -1769,7 +1785,7 @@ impl World {
     }
 
     /// The open water of the full tank (water level 1.0).
-    fn full_pool_m3(&self) -> f64 {
+    pub(crate) fn full_pool_m3(&self) -> f64 {
         crate::fields::full_pool_m3(&self.cfg, &self.grid, self.front.n_porous())
     }
 
@@ -2228,7 +2244,7 @@ impl World {
             Command::RemoveAnimal { id } => {
                 let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
                     let why = if self.animals.list.iter().any(|a| a.id == id) {
-                        format!("animal {id} is one of a swarm and is not taken out singly")
+                        "animals of a swarm cannot be taken out".to_string()
                     } else {
                         format!("there is no animal {id}")
                     };
@@ -2253,7 +2269,8 @@ impl World {
     /// (x, y), ties to the first row by row, where it can stand: a surface of `layer` (rock or
     /// front), or with `glass` (front only) the inside of the front glass (`glass_slot`). It has
     /// the adult's carbon and half its greatest reserve, a signature drawn by the seed, the
-    /// step and its id, and is booked as imported. Its id, or why it was refused.
+    /// step and its id, and is booked as imported. Its id, or why it was refused: never for how many
+    /// animals the tank holds (the keeper decides, and the tank shows what comes of it).
     fn buy_forager(
         &mut self,
         species: &str,
@@ -2278,14 +2295,10 @@ impl World {
             return Err(format!("a {species} cannot stand on the glass"));
         }
         if glass && layer != Layer3::Front {
-            return Err("only an animal in the front layer can be set on the glass".into());
-        }
-        let max = self.params.animal.max_foragers;
-        if self.animals.foragers.len() >= max {
-            return Err(format!("the tank holds {max} foragers, the most it takes"));
+            return Err("the glass belongs to the front layer".into());
         }
         if def.gramma.is_some() {
-            return crate::animal::gramma::buy(self, sp, layer, x, y);
+            return crate::animal::gramma::buy(self, layer, x, y);
         }
         let (fw, fh) = ((self.grid.w * FINE) as i64, HEIGHT_FINE as i64);
         let stands = |fx: usize, fy: usize| match (layer, glass) {
@@ -2308,8 +2321,11 @@ impl World {
         }
         let Some((_, fx, fy)) = best else {
             let what = if glass { "glass" } else { "surface" };
-            return Err(format!("no {what} a {species} can stand on within {BUY_REACH} fine cells"));
+            return Err(format!("no {what} here to stand on"));
         };
+        if def.berghia.is_some() {
+            return crate::animal::berghia::buy(self, layer, fx, fy);
+        }
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
@@ -2395,6 +2411,7 @@ impl World {
         let (pool_sites, pool_pairs, burrow_pairs) = self.pool_sites();
         let mut cache = Cache {
             pool_sites,
+            rock_holes: self.rock_holes(),
             pool_pairs,
             burrow_pairs,
             full_pool_m3: self.full_pool_m3(),
@@ -2418,6 +2435,7 @@ impl World {
             slot_par: Vec::new(),
             pool_light: [0.0; N_BANDS],
             dark: false,
+            films_lit: false,
             attach_slot: Vec::new(),
             vol,
         };
@@ -2428,10 +2446,16 @@ impl World {
     /// Light at every slot (none in a rock inside) and the mean light of the open water, from
     /// `self.light` and `self.light_profile`.
     fn derive_light(&self, cache: &mut Cache) {
+        self.derive_film_light(cache);
+        cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+    }
+
+    /// The part of `derive_light` only the microbes read.
+    fn derive_film_light(&self, cache: &mut Cache) {
         cache.slot_light = self.slot_light(self.n_slots());
         cache.slot_par = cache.slot_light.iter().map(LightField::par).collect();
         cache.pool_light = self.pool_light();
-        cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+        cache.films_lit = true;
     }
 
     /// The slice's light on the environment's cells: per cell the mean over its fine cells
@@ -2786,10 +2810,10 @@ impl World {
     }
 
     /// The open water as the corals meet it now: concentrations, drifting cells (mol C per
-    /// m³), the aragonite saturation, and the fastest speed of every row of the slice.
+    /// m³) and the aragonite saturation.
     /// `drift_c` replaces the tank's own drifting cells where the water is held
     /// (`step_corals_only`).
-    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, Saturation, [Flow; 2]) {
+    fn coral_water(&self, pool_m3: f64, drift_c: Option<f64>) -> ([f64; N_FIELDS], f64, Saturation) {
         let conc = self.pool.map(|a| a / pool_m3);
         let drifting: f64 = match drift_c {
             Some(c) => c * pool_m3,
@@ -2815,8 +2839,13 @@ impl World {
             }
         }
         let omega = Saturation { open, per };
-        // the water's speed in every cell of the two layers, still where corals fill a cell
-        (conc, drifting / pool_m3, omega, self.speeds())
+        (conc, drifting / pool_m3, omega)
+    }
+
+    /// The open water now and its drifting cells, mol C per m³, as the corals feed from it.
+    pub(crate) fn food_in_water(&self) -> ([f64; N_FIELDS], f64) {
+        let (conc, drift_c, _) = self.coral_water(self.volumes().pool_m3, None);
+        (conc, drift_c)
     }
 
     /// What every cell of colony `i` meets, given the light on its faces and `coral_water`.
@@ -2824,7 +2853,7 @@ impl World {
         &self,
         i: usize,
         face_light: &[[f32; N_BANDS]],
-        (conc, drift_c, omega, _speeds): &([f64; N_FIELDS], f64, Saturation, [Flow; 2]),
+        (conc, drift_c, omega): &([f64; N_FIELDS], f64, Saturation),
     ) -> Vec<PatchEnv> {
         let c = &self.corals.colonies[i];
         let sp = &self.corals.species[c.species as usize];
@@ -2880,7 +2909,12 @@ impl World {
     /// The light's turn of a step: every `LIGHT_EVERY` steps the row profile and both layers'
     /// light follow the lamp and the open water. With the lamp off the field is all zero and
     /// need not be recomputed.
-    fn light_turn(&mut self, cache: &mut Cache, pool_m3: f64) {
+    /// `films`: whether microbes live in this step; where none do (`step_corals_only`), their
+    /// light is left as it was, and worked out by the first step in which they do.
+    fn light_turn(&mut self, cache: &mut Cache, pool_m3: f64, films: bool) {
+        if films && !cache.films_lit {
+            self.derive_film_light(cache);
+        }
         if self.step.is_multiple_of(LIGHT_EVERY) {
             let top = self.lamp_at(self.step);
             let lamp_off = top.iter().all(|v| *v == 0.0);
@@ -2888,7 +2922,12 @@ impl World {
                 let conc = self.pool.map(|a| a / pool_m3);
                 self.light_profile = row_profile_under(HEIGHT_FINE, &top, &conc, &self.params, self.cfg.top_m());
                 self.light_from_profile();
-                self.derive_light(cache);
+                if films {
+                    self.derive_light(cache);
+                } else {
+                    cache.face_light = (0..self.corals.colonies.len()).map(|c| self.face_light(c)).collect();
+                    cache.films_lit = false;
+                }
                 cache.dark = lamp_off;
             }
         }
@@ -2908,7 +2947,7 @@ impl World {
         // 5b. The corals' bodies, once a minute.
         let mut shapes_changed = match &sensed {
             Some(sensed) if body_now => {
-                self.coral_step(sensed, &cache.coral_contacts, held.map(|w| w.drift_c * pool_m3))
+                self.coral_step(sensed, &cache.coral_contacts, held.map(|w| (w.drift_c * pool_m3, w.prey_c)))
             }
             _ => false,
         };
@@ -2976,7 +3015,7 @@ impl World {
             })
             .sum();
         let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
-        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
+        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2 + crate::animal::nursery::o2_asked(self, dt_s);
         let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
         if avail <= 0.0 {
             0.0
@@ -3019,9 +3058,10 @@ impl World {
         if self.step % COR_EVERY == 2 {
             self.pools_turn_with_o2(cache, o2_share);
         }
-        self.foragers_turn(cache, o2_share);
+        shapes_changed |= self.foragers_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
             self.water_turn(cache.vol.pool_m3, o2_share);
+            shapes_changed |= crate::animal::nursery::nursery_turn(self, cache, o2_share, dt_s);
         }
         shapes_changed
     }
@@ -3558,6 +3598,9 @@ impl World {
         self.pool[Field::PomN as usize] += d * BIOMASS_N_PER_C;
         self.pool[Field::PomP as usize] += d * BIOMASS_P_PER_C;
         for (i, n) in out.settling {
+            if self.animals.defs[self.animals.water.cohorts[i].species as usize].berghia.is_some() {
+                continue; // (they settle as groups: `nursery::nursery_turn`)
+            }
             const SALT_SETTLE: u64 = 0xA42C_0003;
             let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SETTLE, self.step, i as u64);
             let represents = f64::from(self.animals.represented(self.animals.water.cohorts[i].species) as u32);
@@ -3577,7 +3620,7 @@ impl World {
     /// rock or front layer drawn uniformly over the fine cells (up to 64 draws by `rng`): of the
     /// first stage, its carbon theirs, no reserve, the cohort's dials, default rule state, a sex
     /// by draw and the mother's signature with `animal.scent_individual` noise. A crab settles at
-    /// one of the rock's shelters (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
+    /// one of the rock's holes (`crab::shelters`) drawn evenly, with a genome mixed from its parents' (`crab_net::crossover`, its own draw) and a
     /// hard skin of its size without a shell yet. Returns false, and changes nothing, when the tank holds `animal.max_foragers` or no draw finds a surface.
     fn place_settler(&mut self, i: usize, rng: &mut crate::rng::Rng) -> bool {
         use crate::animal::senses::{Spot, where_is};
@@ -3792,14 +3835,14 @@ impl World {
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
     /// what each asks.
-    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) {
+    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) -> bool {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::motion::Moved;
         use crate::animal::senses::sense_forager;
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
-            return;
+            return false;
         }
         // (moved on a copy: a crab looks for the others where they were)
         let mut foragers = self.animals.foragers.clone();
@@ -3816,6 +3859,7 @@ impl World {
                 }
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
+                    Some(def) if def.berghia.is_some() => crate::animal::berghia::slug_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
                         def.rule.expect("forager rule").decide(
                             &sense_forager(world, cache, def, f),
@@ -3844,6 +3888,7 @@ impl World {
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(f.carbon()));
+                self.ledger.exported.add(f.gut_elements());
                 if f.shell_mol > 0.0 {
                     self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 }
@@ -3856,10 +3901,14 @@ impl World {
             }
         }
         crate::animal::crab_life::crabs_contest(&mut kept, &held);
+        crate::animal::gramma::one_fish_a_hole(&mut kept);
         crate::animal::crab::crabs_hunt(self, cache, &mut kept, &mut outs);
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
         crate::animal::gramma::fish_eat(self, &mut kept);
+        let shapes_changed = crate::animal::berghia::slugs_eat(self, &mut kept);
+        crate::animal::berghia::slugs_mate(self, &mut kept);
+        crate::animal::berghia::slugs_lay(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3871,6 +3920,7 @@ impl World {
             kept = alive;
         }
         self.animals.foragers = kept;
+        shapes_changed
     }
 
     /// The empty shell of the dead forager `f` sinks from its place to the first surface below.
@@ -3929,10 +3979,14 @@ impl World {
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let taste = crate::animal::crab::with_own_taste(def, f);
         let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
-        let mut ate = if let (Some(gd), Some(c)) = (&def.gramma, f.fish.as_deref_mut()) {
-            // a fish digests the food in its gut: it passes through the open water's particles, from
-            // which an animal's meals are booked
-            let food = crate::animal::gramma::digested(gd, c, dt_s);
+        let digested = match (&def.gramma, f.fish.as_deref_mut(), &def.berghia, f.slug.as_deref_mut()) {
+            (Some(gd), Some(c), ..) => Some(crate::animal::gramma::digested(gd, c, dt_s)),
+            (_, _, Some(bd), Some(c)) => Some(crate::animal::berghia::digested(bd, c, dt_s)),
+            _ => None,
+        };
+        let mut ate = if let Some(food) = digested {
+            // a fish or a slug digests the food in its gut: it passes through the open water's particles,
+            // from which an animal's meals are booked
             for (field, v) in crate::food::PARTICLES.into_iter().zip(food) {
                 self.pool[field as usize] += v;
             }
@@ -3967,6 +4021,10 @@ impl World {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
             c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
         }
+        if let Some(c) = f.slug.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -3985,7 +4043,7 @@ impl World {
             self.pool[Field::PomC as usize] += eggs;
             self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
             self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
-            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.fish.as_ref().map_or([0.0; 3], |c| c.gut)) {
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.gut()) {
                 self.pool[field as usize] += v;
             }
             return false;
@@ -4003,7 +4061,7 @@ impl World {
             self.crab_brood(f, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
-        } else if r.ate_c > 0.0 && f.fish.is_none() {
+        } else if r.ate_c > 0.0 && f.fish.is_none() && f.slug.is_none() {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];
@@ -4126,11 +4184,11 @@ impl World {
         changed
     }
 
-    /// What this tank's open water holds now.
+    /// What this tank's open water holds now, without prey (`HeldWater::prey_c` 0).
     pub fn held_water(&self) -> HeldWater {
         let pool_m3 = self.volumes().pool_m3;
         let drifting: f64 = self.reg.strains.iter().map(|s| s.pool_c).sum();
-        HeldWater { conc: self.pool.map(|a| a / pool_m3), drift_c: drifting / pool_m3, temp_c: self.temp_c }
+        HeldWater { conc: self.pool.map(|a| a / pool_m3), drift_c: drifting / pool_m3, temp_c: self.temp_c, prey_c: 0.0 }
     }
 
     /// Sets the open water to `water`; what that adds is booked as imported, what it takes
@@ -4181,7 +4239,7 @@ impl World {
         };
         cache.vol.pool_m3 = cache.full_pool_m3 * self.volume_factor;
         let pool_m3 = cache.vol.pool_m3;
-        self.light_turn(&mut cache, pool_m3);
+        self.light_turn(&mut cache, pool_m3, false);
         let shapes_changed = self.corals_turn(&cache, pool_m3, Some(water));
         let shapes_changed = self.animals_turn(&cache) | shapes_changed;
         let mut cache = Some(cache);
@@ -4265,15 +4323,17 @@ impl World {
     /// the step's share of a day off the host and symbiont tissue of every patch in its
     /// reach; the tissue becomes particles, the attacker gains nothing (it paid in its
     /// budget). Returns whether a shape changed (a colony died).
-    /// `held_drift` is the drifting cells (mol C) of water that is held: the corals then eat
-    /// of those, what they eat is booked as imported, and the tank's own strains are left
-    /// alone.
-    pub(crate) fn coral_step(&mut self, sensed: &Sensed, contacts: &[Contact], held_drift: Option<f64>) -> bool {
+    /// `held` is the drifting cells (mol C) and the prey (mol C per m³ at the polyps) of water
+    /// that is held: the corals then eat of those, what they eat is booked as imported, and
+    /// the tank's own strains are left alone. The held prey is caught as its mean: each patch
+    /// takes its chance of what stands beside it (`prey_water`).
+    pub(crate) fn coral_step(&mut self, sensed: &Sensed, contacts: &[Contact], held: Option<(f64, f64)>) -> bool {
         let alive: Vec<usize> = (0..self.corals.colonies.len()).filter(|i| self.corals.colonies[*i].alive).collect();
         if alive.is_empty() {
             return false;
         }
         let dt_s = COR_EVERY as f64 * DT_S;
+        let held_drift = held.map(|h| h.0);
         let drifting: f64 = held_drift.unwrap_or_else(|| self.reg.strains.iter().map(|s| s.pool_c).sum());
         let (envs, exprs) = (&sensed.envs, &sensed.exprs);
         let (corals, p) = (&self.corals, &self.params);
@@ -4297,6 +4357,17 @@ impl World {
         let share = Share::of(&total, &self.pool, drifting, p.coral.uptake_share);
         // The animals the patches catch: taken out of the tank here, digested in the budgets.
         let mut prey = self.catch_animals(&alive, envs, dt_s);
+        if let Some(density) = held.map(|h| h.1).filter(|d| *d > 0.0) {
+            for ((layer, ..), patches) in self.prey_water(&alive, envs) {
+                let hazard: f64 = patches.iter().map(|p| p.2).sum();
+                let cell_m3 = self.cfg.cell_m3_of(if layer == Layer::Front as usize { Layer::Front } else { Layer::Rock });
+                let caught = density * cell_m3 / (FINE * FINE) as f64 * (1.0 - (-hazard * dt_s).exp());
+                for (k, kc, h) in patches {
+                    prey[k].push((kc, caught * h / hazard));
+                }
+                self.ledger.imported.add(biomass_elements().scaled(caught));
+            }
+        }
         // Drifting eggs and larvae are caught by colonies whose species catches zooplankton
         // (`catch_copepods > 0`; not xenia), cleared from `pool_m3` directly by
         // `catch_copepods * area * ext * dt_s / pool_m3` (independent of drifting microbes or
@@ -4626,6 +4697,76 @@ impl World {
         }
         self.animals.list = kept;
         prey
+    }
+
+    /// The free water within reach of the colonies `alive`: by layer and fine cell, the patches
+    /// that catch an animal standing there and each one's hazard per s (`catch_animals`).
+    fn prey_water(&self, alive: &[usize], envs: &[Vec<PatchEnv>]) -> std::collections::BTreeMap<(usize, usize, usize), Vec<(usize, usize, f64)>> {
+        use crate::animal::senses::{Spot, where_is};
+        let mut water: std::collections::BTreeMap<_, Vec<_>> = Default::default();
+        for (k, &i) in alive.iter().enumerate() {
+            let c = &self.corals.colonies[i];
+            let body = &self.corals.species[c.species as usize].body;
+            let layer = if c.layer == Layer::Rock { crate::animal::Layer3::Rock } else { crate::animal::Layer3::Front };
+            let cell_m3 = self.cfg.cell_m3_of(c.layer) / (FINE * FINE) as f64;
+            for (kc, (cell, env)) in c.cells.iter().zip(&envs[i]).enumerate() {
+                let h = crate::coral::body::catch_hazard(body, cell.ext, env.area_m2, cell_m3);
+                if h <= 0.0 {
+                    continue;
+                }
+                let (x, y) = (cell.x as usize, cell.y as usize);
+                for ny in y.saturating_sub(1)..=y + 1 {
+                    for nx in x.saturating_sub(1)..=x + 1 {
+                        if matches!(where_is(self, layer, nx, ny), Spot::Water | Spot::Surface { .. }) {
+                            water.entry((c.layer as usize, nx, ny)).or_default().push((k, kc, h));
+                        }
+                    }
+                }
+            }
+        }
+        water
+    }
+
+    /// The prey beside the living corals now (anemones left out): the carbon of the animals they
+    /// catch that stand in the free fine cells touching a patch that catches, over the volume of
+    /// those cells, mol C per m³. Held water of this much prey (`HeldWater::prey_c`) feeds the
+    /// corals what this tank does on the mean. 0 without a coral that catches.
+    pub fn coral_prey_c_m3(&self) -> f64 {
+        let corals = &self.corals;
+        let alive: Vec<usize> = (0..corals.colonies.len())
+            .filter(|&i| corals.colonies[i].alive && !corals.is_anemone(&corals.colonies[i]))
+            .collect();
+        if alive.is_empty() {
+            return 0.0;
+        }
+        let water = self.coral_water(self.volumes().pool_m3, None);
+        let mut envs = vec![Vec::new(); corals.colonies.len()];
+        for &i in &alive {
+            envs[i] = self.patch_envs(i, &self.face_light(i), &water);
+        }
+        let near = self.prey_water(&alive, &envs);
+        let fine = (FINE * FINE) as f64;
+        let volume: f64 = near
+            .keys()
+            .map(|k| self.cfg.cell_m3_of(if k.0 == Layer::Front as usize { Layer::Front } else { Layer::Rock }) / fine)
+            .sum();
+        let prey: f64 = self
+            .animals
+            .list
+            .iter()
+            .filter(|a| self.animals.defs.get(a.species as usize).is_some_and(|d| d.coral_prey))
+            .filter(|a| {
+                let layer = match (a.on_face, a.layer) {
+                    (true, _) | (false, crate::animal::Layer3::Front) => Layer::Front,
+                    (false, crate::animal::Layer3::Rock) => Layer::Rock,
+                    (false, crate::animal::Layer3::Back) => return false,
+                };
+                let (fx, fy) = crate::animal::senses::fine_cell(self, a.x, a.y);
+                near.contains_key(&(layer as usize, fx, fy))
+            })
+            .map(|a| a.carbon())
+            .sum();
+        if volume > 0.0 { prey / volume } else { 0.0 }
     }
 
     /// At the last step of a tank day (`FLOW_AT`): the day's totals become yesterday's and
@@ -5441,7 +5582,7 @@ impl World {
         let pool_m3 = cache.vol.pool_m3;
 
         // 2. Light.
-        self.light_turn(&mut cache, pool_m3);
+        self.light_turn(&mut cache, pool_m3, true);
 
         // 3. Metabolism in rock and sand, block by block in parallel; inside the rock only on
         // every `INSIDE_EVERY`th step.
@@ -6300,6 +6441,60 @@ mod tests {
         // the same draws: what retracted polyps catch, extended polyps catch too
         let left: std::collections::BTreeSet<u64> = floor.animals.list.iter().map(|a| a.id).collect();
         assert!(out.animals.list.iter().all(|a| left.contains(&a.id)));
+    }
+
+    /// Steps of the corals alone leave the films' light behind; the first step of the whole tank
+    /// after them has it as if it had been kept.
+    #[test]
+    fn the_films_light_is_made_good_after_steps_of_the_corals_alone() {
+        let mut w = crate::testutil::coral_world(3);
+        w.shift_clock(8 * 3600);
+        let water = w.held_water();
+        for _ in 0..8 {
+            w.step_corals_only(&water);
+        }
+        let mut fresh = w.clone();
+        fresh.cache = Some(Box::new(fresh.build_cache()));
+        assert!(!w.cache.as_ref().unwrap().films_lit);
+        w.step();
+        fresh.step();
+        assert_eq!(w.pool, fresh.pool);
+    }
+
+    /// Held prey of the density `coral_prey_c_m3` reads feeds the corals what the animals it
+    /// was read from do on the mean, and the books close.
+    #[test]
+    fn held_prey_feeds_as_the_animals_it_stands_for() {
+        let mut w = prey_world(0, 1.0);
+        let density = w.coral_prey_c_m3();
+        assert!(density > 0.0);
+        // the mean catch of a step of the animals themselves, over many draws
+        let mut caught = 0.0;
+        const DRAWS: u64 = 400;
+        for k in 0..DRAWS {
+            let mut one = w.clone();
+            one.cfg.seed = one.cfg.seed.wrapping_add(k);
+            coral_step_now(&mut one);
+            caught += one.animals.today.caught_c / DRAWS as f64;
+        }
+        w.animals.list.clear();
+        assert_eq!(w.coral_prey_c_m3(), 0.0);
+        let start = w.inventory();
+        let mut water = w.held_water();
+        let fed = |w: &World, prey_c: f64| {
+            let mut w = w.clone();
+            w.step_corals_only(&HeldWater { prey_c, ..w.held_water() });
+            w.step_corals_only(&HeldWater { prey_c, ..w.held_water() });
+            w.step_corals_only(&HeldWater { prey_c, ..w.held_water() });
+            w.corals.today.eaten_c
+        };
+        let got = fed(&w, density) - fed(&w, 0.0);
+        assert!((got / caught - 1.0).abs() < 0.25, "held {got:e}, caught {caught:e}");
+        water.prey_c = density;
+        for _ in 0..12 {
+            w.step_corals_only(&water);
+        }
+        assert!(w.drift_since(start) < 1e-9);
     }
 
     #[test]
@@ -8783,7 +8978,7 @@ mod tests {
         let (x2, y2) = crate::testutil::frag_site(&w, 1, Layer::Front, 0, 0);
         w.params.coral.max_patches = patches;
         let marks = w.corals.occ.clone();
-        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("as many coral patches as it may"));
+        assert!(w.add_frag(1, 0, Layer::Front, x2, y2).unwrap_err().contains("tank full of corals"));
         assert_eq!(w.corals.occ, marks, "a refused frag leaves no mark");
     }
 
@@ -9982,7 +10177,7 @@ mod tests {
                 && can(&w, 0, Layer::Front, x, y)
         });
         let why = refusal(w.apply(add_coral(1, &w, Layer::Front, bed.0, bed.1)));
-        assert!(why.contains("needs rock to hold on to, or rock behind it"), "{why}");
+        assert!(why.contains("needs rock below or behind it"), "{why}");
         w.apply(add_coral(0, &w, Layer::Front, bed.0, bed.1)).unwrap();
         // in front of rock, with open water under it: a xenia is accepted
         let wall = place(&|x, y| {
@@ -10076,7 +10271,7 @@ mod tests {
         let r = crate::testutil::pocillopora_radius(&w).ceil() as usize;
         let x = 11 - 2 * r;
         let err = corals.can_place([&grid, &front], 0, Layer::Rock, x, r, p).unwrap_err();
-        assert!(err.contains("surface row"), "{err}");
+        assert!(err.contains("too close to the surface"), "{err}");
         let lower = (0..10).any(|x| corals.can_place([&grid, &front], 0, Layer::Rock, x, r + 1, p).is_ok());
         assert!(lower, "one row lower it stands");
         // on the slice's sand alone: no; on the front bed above the same sand: yes
@@ -10847,7 +11042,7 @@ mod tests {
     fn a_coral_patch_meets_the_speed_of_its_own_layer() {
         let w = new_world(2);
         let pool_m3 = w.volumes().pool_m3;
-        let speeds = w.coral_water(pool_m3, None).3;
+        let speeds = w.speeds();
         assert_eq!(speeds[0].speed, Flow::of_band(&w.current, ROCK_SLABS, &w.grid).speed);
         assert_eq!(speeds[1].speed, Flow::of_band(&w.current, FRONT_SLABS, &w.front).speed);
         assert!(speeds.iter().all(|f| f.speed.iter().all(|v| v.is_finite() && *v >= 0.0)));
@@ -13246,13 +13441,20 @@ mod keeper_animals {
             let e = w.apply(add(species, layer, glass, x, y)).unwrap_err();
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
-        // the tank full of foragers
-        w.params.animal.max_foragers = 2;
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
-        let e = w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap_err();
-        assert!(e.to_string().contains("2 foragers"), "{e}");
-        assert_eq!(w.animals.foragers.len(), 2);
+    }
+
+    #[test]
+    fn the_keeper_can_buy_beyond_max_foragers() {
+        let mut w = world();
+        let (fx, fy) = w.rock_sites()[0];
+        w.params.animal.max_foragers = 1;
+        for _ in 0..3 {
+            w.apply(add("trochus", Layer3::Rock, false, fx, fy)).unwrap();
+        }
+        assert_eq!(w.animals.foragers.len(), 3);
+        w.step();
+        let back = World::from_bytes(&w.to_bytes()).unwrap();
+        assert_eq!(back.animals.foragers.len(), 3);
     }
 
     #[test]

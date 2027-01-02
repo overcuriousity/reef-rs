@@ -1,8 +1,22 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 15. Fields and routes may be added under the same protocol number; the number
+//! Protocol 16. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 15 (the nudibranch Berghia):
+//! - The animals picture ends with the slugs and their egg spirals, after the fish: `u32 s`, then per slug, in the
+//!   order of the foragers, `id: u32` (its low 32 bits), `state: u8` (bits 0 to 2 what it is doing: 0 rest, 1
+//!   search, 2 follow a smell, 3 eat, 4 to a partner, 5 to lay; bit 3 hidden in its shelter), `length: u8`, mm, and
+//!   `brown: u8` (255 just fed, 0 two and a half days after a meal); then `u32 e` and per spiral `x: u16`,
+//!   `y: u16` (tenths of a fine cell), `layer: u8` (as an animal's) and `across: u8`, mm. A page of protocol 15
+//!   would refuse the picture.
+//! - `GET /api/animal/{id}` of a slug gains `"slug"`: `{"doing","hidden","gut" (how full its gut is, 0 to 1),
+//!   "length_mm","brown" (0 to 1),"can_lay" (it holds a partner's sperm),"spirals" (laid in its life),"unhatched",
+//!   "stings" (taken from small, middle and large anemones),"expects":[{"size","known","hurt"}]}`: how well it
+//!   knows anemones of that size and how much it expects a meal there to hurt, 0 to 1 each.
+//! - `GET /api/species/{name}` of a slug has the check `anemones` (how many the tank holds) in place of `food`.
+//! - The living report's animals gain `spirals` and `young` (settled, under 3 mm, not in `heads`).
 //!
 //! What changed from protocol 14 (the royal gramma; stage 4):
 //! - The animals picture ends with the fish, after the crabs: `u32 k`, then per fish, in the order of the
@@ -289,6 +303,8 @@
 //!   layer's 20 % in two (`[0.1, 0.1, 0.1, 0.1667, 0.1667, 0.1667, 0.1, 0.1]`).
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `glass_tile`: the edge of a tile of the film on the front glass, in cells (4).
+//! - `holes`: the holes in the rock's face, each `[x, y, wide, high, lean]`: the cell it is centred on, its size,
+//!   mm, and how far its long way leans from level, radians. A hidden crab, slug or fish is in the one at its cell.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
@@ -449,14 +465,15 @@
 //!   ("StonyBranching", "StonyPlating" or "SoftStalked"),"forms":[names]}]`.
 //! - `GET /api/species/{name}` (public): a species sheet, `{"name","latin","origin","plan",
 //!   "forms":[{"name","pigments":[{"absorb_nm","absorb_width_nm","emit_nm","emit_width_nm",
-//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text",
-//!   "source"}]},"needs":{"par_min","par_stress","flow_min","temp_max_c","omega_min",
-//!   "feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
-//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is prose for a keeper; a
-//!   statement's `source` is the publication it rests on, with the date it was read. `needs`
+//!   "quantum_yield","peak_m2_per_mol_c"}]}],"sheet":{"summary","origin","care":[{"text"}]},
+//!   "needs":{"par_min","par_stress","flow_min","flow_grow","temp_max_c",
+//!   "omega_min","feeds_on":[names]},"checks":[{"need","met","value","places"}],"places":{"standable",
+//!   "lit","swept","both"},"stress_light_conditions"}`. `sheet` is short text for a
+//!   keeper; where its statements come from stays in the sheet's file. `needs`
 //!   come from the numbers that run the body: `par_min` the PAR on the face (µmol photons/m²/s)
 //!   at which it breaks even over a day, `par_stress` the PAR above which it bleaches, both for
-//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s,
+//!   the conditions in `stress_light_conditions`, `flow_min` the slowest current in m/s
+//!   it breaks even in, `flow_grow` the slowest it grows 2 % a day in (both in full light),
 //!   `temp_max_c` in °C, `omega_min` the aragonite saturation below which it lays down nothing;
 //!   each `null` where none exists (no light is enough, no light is too much, a soft coral).
 //!   `checks` holds, in this order, `light`, `current`, `temperature`, `saturation` (stony
@@ -468,8 +485,10 @@
 //!   (`places.lit`) or current enough (`places.swept`), met when there is one; `value` is the
 //!   brightest noon PAR (light) or the fastest current in m/s (current) over all the places
 //!   where a frag can stand, whether or not they meet the need (0 where there is none). The
-//!   light at a place is the largest over the fine cells the frag would take, at the brightest
-//!   step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
+//!   light and current of a place are enough when a day there leaves the whole frag more than it
+//!   burns, in its own shade, by the tank's lamp and with what the water now feeds it; too little
+//!   current where a better one would do. The PAR of `value` is the largest over the fine cells
+//!   the frag would take, at the brightest step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
 //!   as it was when the needs and places were last made; the current is the speed at its cell
 //!   (front layer: its row's). `places` counts every fine cell of both layers where a frag can
 //!   stand. The noon light, needs and places are made anew when the tank day, the shapes, the
@@ -486,11 +505,12 @@
 //!   stalks there, `[{"steps":[[x, y], ...],"angle"}]`, as the shapes picture gives them but
 //!   with `angle` in radians),"tips" (a stony frag's tips there, `[{"x","y","dir"}]`, as the
 //!   shapes picture gives them),"can_place","reason" (why it cannot stand there, or null),
-//!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
-//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
-//!   `par_stress` inclusive),"flow_m_s","flow_min","flow" ("too little" or "ok"; ok at or above
-//!   `flow_min`)}`. The verdict (`can_place` to `flow`) is the snapped place's, or (X, Y)'s
-//!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
+//!   "par_noon" (the mean noon PAR on the frag's tissue, in its own shade, null where the frag has
+//!   no shape),
+//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; judged as for
+//!   `places`, too much where its brightest cell gets more than `par_stress`),"flow_m_s",
+//!   "flow_min","flow_grow","flow" ("too little" or "ok")}`. The verdict (`can_place` to `flow`)
+//!   is the snapped place's, or (X, Y)'s without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
 //!   species or outside the tank, 400 for a missing or malformed number or layer.
 //! - `GET /api/layer/{name}` (public): a layer of the tank for the overlay; `name` is `light`
 //!   (µmol photons/m²/s from 400 nm: the water's, and on rock and sand what their films
@@ -632,8 +652,8 @@
 //!   for client compatibility but is ignored: the animal receives its species' starting rule dials.
 //!   Refused (422) for an unknown species (`there is no
 //!   animal species`), one not sold (`NAME is not sold in the shop`), `glass` outside the
-//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`), a tank holding
-//!   `animal.max_foragers` foragers (200);
+//!   front layer, no place to stand in reach (`no surface ...`, `no glass ...`); never for how many
+//!   animals the tank holds;
 //!   `{"RemoveAnimal":{"id":n}}` takes forager n out: all it is made of leaves the tank.
 //!   Refused (422) for a swarm animal (`animal N is one of a swarm ...`) and an unknown id
 //!   (`there is no animal N`).
@@ -666,7 +686,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -912,10 +932,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_15() {
-        assert_eq!(PROTOCOL, 15);
+    fn protocol_is_16() {
+        assert_eq!(PROTOCOL, 16);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 15);
+        assert_eq!(v["protocol"], 16);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");

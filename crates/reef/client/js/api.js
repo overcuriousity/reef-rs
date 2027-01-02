@@ -24,6 +24,8 @@ const GUARD_MS = 50;
 // `retryAfterS`: the seconds the server asked to wait (its `Retry-After`), or null.
 export class ApiError extends Error {
   constructor(status, text, retryAfterS = null) {
+    // (the server marks what the tank does not allow; the reason alone is enough here)
+    text = String(text).replace(/^refused: /, "");
     super(status > 0 ? `${text} (status ${status})` : text);
     this.name = "ApiError";
     this.status = status;
@@ -38,7 +40,7 @@ export class ApiError extends Error {
 export function failureText(err) {
   const text = (err && (err.text || err.message)) || "it failed";
   const refused = err && err.status >= 400 && err.status < 500;
-  return refused ? `${text}; nothing was changed` : `${text}; it may have been done in part: see the state and the list`;
+  return refused ? `${text}; nothing changed` : `${text}; may be partly done`;
 }
 
 // The longest wait between two tries of a question that is asked again and again.

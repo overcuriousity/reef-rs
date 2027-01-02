@@ -11,7 +11,6 @@
 </style>
 </head>
 <body>
-<p>This page shows the tank's stream as text; it is not the view.</p>
 <p id="status">connecting...</p>
 <pre id="tank"></pre>
 <pre id="readings"></pre>
@@ -33,7 +32,7 @@ const pigments = ["None", "Brown", "Red", "Green"];
 // from hello; fast forward progress comes in steps
 let stepsPerDay = 8640;
 // the protocol this page reads; it does not go on with any other
-const PROTOCOL = 15;
+const PROTOCOL = 16;
 
 // One slot's readings from /api/cell: pore water in mol/m3 of that slot's own water, strains in mol C.
 function slotText(r) {
@@ -116,8 +115,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.t === "hello") {
       if (m.protocol !== PROTOCOL) {
-        el("status").textContent = "the server speaks protocol " + m.protocol + "; this page reads protocol " +
-          PROTOCOL + " only. Reload the page.";
+        el("status").textContent = "page out of date; reload it";
         ws.onclose = null;
         ws.close();
         return;
@@ -137,7 +135,7 @@ function connect() {
   ws.onclose = (e) => {
     const why = e.code === 1013 ? "the server is full" : e.code === 4001 ? "this page fell behind"
       : e.code === 1001 ? "the server stopped" : "disconnected";
-    el("status").textContent = why + " (" + e.code + "); trying again in " + retryS + " s";
+    el("status").textContent = why + " (" + e.code + "); retry in " + retryS + " s";
     setTimeout(connect, retryS * 1000);
   };
 }

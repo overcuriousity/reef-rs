@@ -24,7 +24,7 @@ try {
   const second = await browser.newPage();
   await second.goto(url);
   const said = await second
-    .waitForFunction(() => /all the viewers it can take; trying again in \d+ s/.test(document.getElementById("status").textContent),
+    .waitForFunction(() => /too many viewers; retry in \d+ s/.test(document.getElementById("status").textContent),
       null, { timeout: 30_000 })
     .catch(() => null);
   const status = await second.textContent("#status");

@@ -17,6 +17,10 @@ export const DOING = ["shelter", "graze", "hunt", "nip", "explore", "mate"];
 // The same for a fish.
 export const FISH_BYTES = 6;
 export const FISH_DOING = ["hide", "hover", "forage", "wait", "explore"];
+// The same for a slug, and bytes per egg spiral.
+export const SLUG_BYTES = 7;
+export const SLUG_DOING = ["rest", "search", "follow", "attack", "mate", "lay"];
+export const SPIRAL_BYTES = 6;
 // The layers as the picture numbers them.
 export const ROCK = 0;
 export const FRONT = 1;
@@ -32,7 +36,9 @@ export const PICK_PX = 2;
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
 // rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
 // 1 to 4 in 16 steps), `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`, and `fish`,
-// one from a fish's id to `{ doing, hidden, startled, lengthMm }`.
+// one from a fish's id to `{ doing, hidden, startled, lengthMm }`, `slug`, one from a slug's id to
+// `{ doing, hidden, lengthMm, brown }` (0 to 1), and `spirals`, the egg spirals in the same arrays as the
+// animals (`n`, `id`, `x`, `y`, `layer`, `flags`, `heading`) with `across`, mm.
 // Null when the length does not fit.
 export function parseAnimals(bytes) {
   if (bytes.length < 4) return null;
@@ -44,7 +50,13 @@ export function parseAnimals(bytes) {
   const fishAt = end + 4 + crabs * CRAB_BYTES;
   if (bytes.length < fishAt + 4) return null;
   const fish = dv.getUint32(fishAt, true);
-  if (bytes.length !== fishAt + 4 + fish * FISH_BYTES) return null;
+  const slugAt = fishAt + 4 + fish * FISH_BYTES;
+  if (bytes.length < slugAt + 4) return null;
+  const slugs = dv.getUint32(slugAt, true);
+  const spiralAt = slugAt + 4 + slugs * SLUG_BYTES;
+  if (bytes.length < spiralAt + 4) return null;
+  const spirals = dv.getUint32(spiralAt, true);
+  if (bytes.length !== spiralAt + 4 + spirals * SPIRAL_BYTES) return null;
   const out = {
     n,
     id: new Uint32Array(n),
@@ -57,7 +69,35 @@ export function parseAnimals(bytes) {
     heading: new Float32Array(n),
     crab: new Map(),
     fish: new Map(),
+    slug: new Map(),
+    spirals: {
+      n: spirals,
+      id: new Uint32Array(spirals),
+      x: new Float32Array(spirals),
+      y: new Float32Array(spirals),
+      layer: new Uint8Array(spirals),
+      flags: new Uint8Array(spirals).fill(1),
+      heading: new Float32Array(spirals),
+      across: new Uint8Array(spirals),
+    },
   };
+  for (let i = 0; i < slugs; i++) {
+    const at = slugAt + 4 + i * SLUG_BYTES;
+    const s = bytes[at + 4];
+    out.slug.set(dv.getUint32(at, true),
+      { doing: SLUG_DOING[s & 7] ?? "rest", hidden: (s & 8) !== 0, lengthMm: bytes[at + 5], brown: bytes[at + 6] / 255 });
+  }
+  for (let i = 0; i < spirals; i++) {
+    const at = spiralAt + 4 + i * SPIRAL_BYTES;
+    const s = out.spirals;
+    const x = dv.getUint16(at, true), y = dv.getUint16(at + 2, true);
+    // (its id spreads it in its layer's depth: the same place, the same depth)
+    s.id[i] = x * 65536 + y;
+    s.x[i] = x / 10;
+    s.y[i] = y / 10;
+    s.layer[i] = bytes[at + 4];
+    s.across[i] = bytes[at + 5];
+  }
   for (let i = 0; i < fish; i++) {
     const at = fishAt + 4 + i * FISH_BYTES;
     const s = bytes[at + 4];
@@ -93,26 +133,25 @@ export function placeOf(animals, i, tankW, cellPx, world = null, bedY = null) {
   return [p.px, p.py, p.depth];
 }
 
-// Whether animal `i`, drawn at `p`, is a fish on its way into its hole: it is seen until it is there.
-const entering = (animals, i, p) => p.moving === true && animals.fish?.has(animals.id[i]) === true;
-
-// Whether animal `i` is a crab out of sight in its shelter or a fish in its hole.
-const concealed = (animals, i) => (animals.crab?.get(animals.id[i]) ?? animals.fish?.get(animals.id[i]))?.hidden === true;
+// Whether animal `i` is a crab, a fish or a slug in its hole in the rock.
+export const inHole = (animals, i) => {
+  const id = animals.id[i];
+  return (animals.crab?.get(id) ?? animals.fish?.get(id) ?? animals.slug?.get(id))?.hidden === true;
+};
 
 // The animal drawn nearest to the picture's art pixel (px, py), within PICK_PX, front layer
 // first: its index, or -1. `placeAt(i)` gives animal `i`'s place as drawn now
 // (`{ px, py, depth }`), so a click picks an animal where it is seen, not where the last
 // picture put it. When `spriteOf(i)` returns a sprite (`{ w, h, px, ax, ay }`), clicks hit any
-// non-transparent pixel of that sprite (with PICK_PX margin), rather than only its anchor. A crab
-// hidden in its shelter is passed over unless `showHidden`.
-export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden = false) {
+// non-transparent pixel of that sprite (with PICK_PX margin), rather than only its anchor, but
+// none that the place's `cover(px, py)` hides (an animal in a hole is seen in its mouth only).
+export function animalAt(animals, placeAt, px, py, spriteOf = null) {
   if (!animals) return -1;
   let best = -1;
   let bestKey = Infinity;
   const maxD2 = PICK_PX * PICK_PX;
   for (let i = 0; i < animals.n; i++) {
     const p = placeAt(i);
-    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const sp = spriteOf ? spriteOf(i) : null;
     const sprite = sp && sp.sprite ? sp.sprite : sp;
     let d2;
@@ -132,6 +171,7 @@ export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden =
         for (let sx = sx0; sx <= sx1; sx++) {
           if (sprite.px[sy * sprite.w + sx] === 0) continue;
           const wx = x0 + sx + 0.5;
+          if (p.cover?.(wx, wy)) continue;
           const dist2 = (wx - px) ** 2 + (wy - py) ** 2;
           if (dist2 < d2) d2 = dist2;
         }
@@ -164,9 +204,9 @@ export function animalAt(animals, placeAt, px, py, spriteOf = null, showHidden =
 // is drawn as that sprite (`{ w, h, px, ax, ay }`, palette indices, 0 clear) with its anchor
 // at its place, each index in `colours[index]`.
 // A one-pixel animal is mixed into what lies beneath at `alphaOf(i)` (0 to 1; 1 when not
-// given): a copepod is drawn at COPEPOD_ALPHA. A crab hidden in its shelter is left out unless
-// `showHidden`.
-export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null, alphaOf = null, showHidden = false) {
+// given): a copepod is drawn at COPEPOD_ALPHA. Where a place has a `cover(px, py)`, that says what hides
+// the animal in place of `hidden`, and a `shadeAt(px)` how much of its light each column of a sprite keeps.
+export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze = null, hidden = null, spriteOf = null, placeAt = null, alphaOf = null) {
   if (!animals) return;
   const tankH = Math.floor(pixels.length / 4 / tankW);
   const at = placeAt ?? ((i) => {
@@ -175,14 +215,13 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
   });
   for (let i = 0; i < animals.n; i++) {
     const p = at(i);
-    if (!showHidden && concealed(animals, i) && !entering(animals, i, p)) continue;
     const d = p.depth;
     const nearer = animals.layer[i] === GLASS || d < FRONT_TO;
     if (nearer !== (pass === "front")) continue;
     const x = Math.floor(p.px), y = Math.floor(p.py);
     const drawn = spriteOf ? spriteOf(i) : null;
     if (drawn) {
-      drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze, hidden, p.hideDepth ?? d);
+      drawSprite(pixels, tankW, tankH, drawn.sprite, drawn.colours, x, y, d, haze, p.cover ?? hidden, p.hideDepth ?? d, p.shadeAt);
       continue;
     }
     if (x < 0 || y < 0 || x >= tankW || y >= tankH) continue;
@@ -201,7 +240,7 @@ export function drawAnimals(pixels, tankW, cellPx, animals, pass, colourOf, haze
 // Draws `sprite` with its anchor at art pixel (x, y), each palette index in `colours`, hazed
 // at depth `d` if `haze` is given; skips pixels occluded by `hidden(px + 0.5, py + 0.5, hideDepth)`
 // or falling outside the picture.
-export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze, hidden = null, hideDepth = d) {
+export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze, hidden = null, hideDepth = d, shadeAt = null) {
   for (let sy = 0; sy < sprite.h; sy++) {
     const py = y + sy - sprite.ay;
     if (py < 0 || py >= tankH) continue;
@@ -211,6 +250,7 @@ export function drawSprite(pixels, tankW, tankH, sprite, colours, x, y, d, haze,
       if (p === 0 || px < 0 || px >= tankW || !colours[p]) continue;
       if (hidden && hidden(px + 0.5, py + 0.5, hideDepth)) continue;
       let rgb = colours[p];
+      if (shadeAt) rgb = rgb.map((v) => v * shadeAt(px + 0.5));
       if (haze) rgb = haze(rgb[0], rgb[1], rgb[2], py, d);
       const at = (py * tankW + px) * 4;
       pixels[at] = Math.round(rgb[0]);

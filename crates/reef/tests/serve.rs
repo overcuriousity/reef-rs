@@ -112,12 +112,12 @@ async fn the_page_is_served() {
     let page = r.text().await.unwrap();
     assert!(page.contains(r#"<canvas id="tank">"#), "the view is the main page");
     assert!(page.contains(r#"src="js/main.js""#));
-    // the diagnostic page, under its own name, reads protocol 15 and shows a rock cell's inside
+    // the diagnostic page, under its own name, reads protocol 16 and shows a rock cell's inside
     let r = reqwest::get(format!("http://{}/diag.html", server.addr)).await.unwrap();
     assert_eq!(r.status(), 200);
     let page = r.text().await.unwrap();
     assert!(page.contains("stream"));
-    assert!(page.contains("const PROTOCOL = 15;"), "the page checks for protocol 15");
+    assert!(page.contains("const PROTOCOL = 16;"), "the page checks for protocol 15");
     assert!(page.contains("c.inside"), "the page shows the inside");
     let r = reqwest::get(format!("http://{}/no-such-file.js", server.addr)).await.unwrap();
     assert_eq!(r.status(), 404);
@@ -125,12 +125,12 @@ async fn the_page_is_served() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hello_says_protocol_15() {
+async fn hello_says_protocol_16() {
     let server = start(TestOptions::default()).await;
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 15);
+    assert_eq!(hello["protocol"], 16);
     server.shutdown().await;
 }
 
@@ -140,7 +140,7 @@ async fn a_viewer_gets_hello_then_full_state() {
     let mut ws = connect(&server).await;
     let hello = next_text(&mut ws).await;
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 15);
+    assert_eq!(hello["protocol"], 16);
     assert_eq!(hello["max_viewers"], 7);
     let frame = next_text(&mut ws).await;
     assert_eq!(frame["t"], "frame");
@@ -511,7 +511,7 @@ async fn controls_need_the_key() {
     ];
     for (status, body) in refused {
         assert_eq!(status, 401, "{body}");
-        assert_eq!(body["error"], "the right access key is needed", "{body}");
+        assert_eq!(body["error"], "wrong key", "{body}");
     }
     // a scheme other than Bearer is no key either; the controls are closed by now
     let r = reqwest::Client::new()
@@ -552,7 +552,7 @@ async fn without_a_key_file_controls_are_off_but_viewing_works() {
     ];
     for (status, body) in answers {
         assert_eq!(status, 401, "{body}");
-        assert_eq!(body["error"], "controls are disabled: no access key is set");
+        assert_eq!(body["error"], "controls off: no key is set");
     }
     assert_eq!(state(&server).await["t"], "frame");
     let mut ws = connect(&server).await;

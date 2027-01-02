@@ -70,6 +70,8 @@ dart = { value = 5.0, unit = "times its cruising speed", source = "design: sever
 bites_per_s = { value = 0.2, unit = "morsels per s in reach", source = "assumption: one in five seconds" }
 gut_share = { value = 0.02, unit = "share of its structural carbon", source = "design: half a day's need: 1.9 % of its body at the breathing above" }
 gut_hours = { value = 3.0, unit = "h, mean time in the gut", source = "assumption: small fish in warm water digest a meal within some hours" }
+larvae = { value = ["berghia"], unit = "the species whose drifting larvae it takes", source = "design 2026-12-30-berghia-design.md; the snail's and the crab's are left as they were checked" }
+larva_m3_s = { value = 2.8e-5, unit = "m3 water searched for larvae per s in light", source = "assumption: it sees one of 0.2 mm from 3 cm, moves 2 cm a second before its hole, and takes every second one" }
 hover_fine = { value = 67.0, unit = "fine cells of 3 mm", source = "design: within about 20 cm of its hole" }
 active_resp_mult = { value = 2.5, unit = "times its resting breathing while out of its hole", source = "derived: 1.75 over the whole day (assumption of the design), 11 of 24 hours out" }
 

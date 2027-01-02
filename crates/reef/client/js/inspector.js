@@ -15,25 +15,25 @@
 
 import { retryDelayMs } from "./api.js";
 import { DEPTH, project } from "./projection.js";
-import { figure, groupName, tankDay, STEPS_PER_DAY } from "./readouts.js";
+import { figure, groupName, tankDay, latinName, STEPS_PER_DAY } from "./readouts.js";
 
 const REFRESH_MS = 1000;
 // The coral network's inputs and outputs (brain.rs, INPUT_NAMES and OUTPUT_NAMES) in words;
 // null for one not shown. The inputs are the network's scaled values, not measurements.
 const NET_LABELS = {
   light: "light now",
-  light_mean: "light remembered",
+  light_mean: "average light",
   flow: "current",
-  food: "food in the water",
+  food: "food",
   touch: "touch",
-  foreign: "another colony in reach",
+  foreign: "colony in reach",
   ext: "polyps out",
   symbionts: "symbionts",
   stress: "stress",
   reserve: "reserve",
   temp: "warmth over 25 °C",
   one: null,
-  extend: "put polyps out",
+  extend: "extend polyps",
   feed: "feed",
   attack: "attack neighbours",
   mucus: "make mucus",
@@ -66,14 +66,20 @@ export function abilitiesOf(names) {
 // What a crab is doing, and what it may choose, in words (animals.js DOING).
 const CRAB_DOING = {
   shelter: "going to its shelter", graze: "grazing", hunt: "hunting", nip: "nipping at a coral", explore: "exploring",
-  mate: "looking for a mate",
+  mate: "seeking a mate",
 };
 const CRAB_CHOICE = { shelter: "shelter", graze: "graze", hunt: "hunt", nip: "nip at a coral", explore: "explore", mate: "seek a mate" };
 
 // The same for a fish (animals.js FISH_DOING).
 const FISH_DOING = {
-  hide: "going to its hole", hover: "hovering near its hole", forage: "after food", wait: "waiting where it expects food",
+  hide: "going to its hole", hover: "near its hole", forage: "after food", wait: "waiting for food",
   explore: "exploring",
+};
+
+// The same for a slug (animals.js SLUG_DOING).
+const SLUG_DOING = {
+  rest: "going to its shelter", search: "crawling about", follow: "following the smell of an anemone", attack: "eating an anemone",
+  mate: "going to a partner", lay: "going to lay eggs",
 };
 
 export class Inspector {
@@ -223,30 +229,30 @@ export class Inspector {
       this.renderPolyp(a);
       return;
     }
-    const layer = { rock: "rock layer", front: "front layer", back: "open water behind the rock", glass: "front glass" }[a.layer] ??
+    const layer = { rock: "rock layer", front: "front layer", back: "behind the rock", glass: "front glass" }[a.layer] ??
       a.layer;
     const brain = a.brain ? [
-      ["network", a.brain.from_stock == null ? "learnt nothing at first" : `stock ${a.brain.from_stock}`],
-      ["learned", `${figure(a.brain.learned_change) ?? "?"} since it was bought`],
+      ["network", a.brain.from_stock == null ? "untrained" : `stock ${a.brain.from_stock}`],
+      ["learned", `${figure(a.brain.learned_change) ?? "?"} since purchase`],
       ["last signal", figure(a.brain.last_signal) ?? "?"],
     ] : [];
     const pct = (v) => `${figure(100 * v) ?? "?"} %`;
     const parts = [
-      this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
+      this.el("h3", `${latinName(a.latin)}, ${a.stage ?? "?"}`),
       this.facts([
-        ["where", a.layer === "face" ? "on the rock's face" : `${layer}, ${a.on_surface ? "on a surface" : "in the water"}`],
+        ["where", a.layer === "face" ? "on the rock" : `${layer}, ${a.on_surface ? "on a surface" : "in the water"}`],
         ["age", `${figure(a.age_days) ?? "?"} days`],
         ["reserve", pct(a.reserve_share)],
-        ["last meal", `${figure(a.since_meal_h) ?? "?"} h ago`],
+        ["last meal", a.slug && a.since_meal_h >= 48 ? `${(a.since_meal_h / 24).toFixed(1)} days ago` : `${figure(a.since_meal_h) ?? "?"} h ago`],
         // a forager has a sex and spawns into the water; a swarm animal carries its eggs
-        ...(a.fish ? this.fishFacts(a.fish) : a.crab ? [["sex", a.sex], ...this.crabFacts(a)]
+        ...(a.slug ? this.slugFacts(a) : a.fish ? this.fishFacts(a.fish) : a.crab ? [["sex", a.sex], ...this.crabFacts(a)]
           : a.sex ? [["sex", a.sex], ["resting after spawning", (a.resting ?? a.brooding) ? "yes" : "no"]]
           : [["carrying eggs", a.brooding ? "yes" : "no"]]),
         ["harm", figure(a.harm) ?? "?"],
         ["carbon", `${figure(a.c + a.reserve_c) ?? "?"} mol C`],
         ["stands for", `${a.represents ?? 1} animals`],
-        ...(a.rule && !a.crab && !a.fish ? [["rule", String(a.rule)]] : []),
-        ...(typeof a.blocked_steps === "number" && !a.fish ? [["blocked steps", String(a.blocked_steps)]] : []),
+        ...(a.rule && !a.crab && !a.fish && !a.slug ? [["rule", String(a.rule)]] : []),
+        ...(typeof a.blocked_steps === "number" && !a.fish && !a.slug ? [["blocked steps", String(a.blocked_steps)]] : []),
         ...(a.crab ? [] : a.dials ?? []).map((d) => [d.name, figure(d.value) ?? "?"]),
         ...brain,
       ]),
@@ -265,10 +271,14 @@ export class Inspector {
     }
     if (a.crab) {
       const share = (v) => `${Math.round(100 * v)} %`;
-      parts.push(this.el("h3", "What it tends to do now"),
-        this.facts(a.crab.choices.map((c) => [CRAB_CHOICE[c.name] ?? c.name, `${share(c.now)} (at first ${share(c.at_first)})`])));
+      parts.push(this.el("h3", "Tendencies"),
+        this.facts(a.crab.choices.map((c) => [CRAB_CHOICE[c.name] ?? c.name, `${share(c.now)} (first ${share(c.at_first)})`])));
     }
-    if (a.fish) parts.push(this.el("h3", "Food expected, by hour and place"), ...this.memoryMap(a.fish.expects));
+    if (a.fish) parts.push(this.el("h3", "Expected food by hour and place"), ...this.memoryMap(a.fish.expects));
+    if (a.slug) {
+      const words = (e) => e.known < 0.1 ? "unknown" : e.hurt < 0.1 ? "harmless" : e.hurt < 0.5 ? "sting a little" : "sting a lot";
+      parts.push(this.el("h3", "Anemones it remembers"), this.facts(a.slug.expects.map((e) => [e.size, words(e)])));
+    }
     parts.push(this.stamp());
     // a forager (it has a brain or sex) can be taken out singly; a swarm animal cannot
     if ((a.brain || a.sex) && this.keyNow() !== null) {
@@ -293,6 +303,19 @@ export class Inspector {
     ];
   }
 
+  // What a slug does and how it is, in plain words (every slug is both sexes).
+  slugFacts(a) {
+    const s = a.slug;
+    return [
+      ["doing", s.hidden ? "hidden in its shelter" : SLUG_DOING[s.doing] ?? s.doing],
+      ["length", `${Math.round(s.length_mm)} mm`],
+      ["full", `${Math.round(100 * s.gut)} %`],
+      ["stings", String(s.stings.reduce((n, v) => n + v, 0))],
+      ["mated", s.can_lay ? "yes" : "no"],
+      ["egg spirals", s.unhatched > 0 ? `${s.spirals} (${s.unhatched} unhatched)` : String(s.spirals)],
+    ];
+  }
+
   // A fish's memory as a small map: a row for each stretch of the tank, the left end first, a
   // column for each hour of the day; the brighter, the more food it expects there, against the most it
   // expects anywhere.
@@ -311,7 +334,7 @@ export class Inspector {
       map.append(cell);
     }));
     map.setAttribute("aria-label", "food expected");
-    return [map, this.facts([["most at", `${best[1]}:00`], ["place from the left", `${best[0] + 1} of ${expects.length}`]])];
+    return [map, this.facts([["most at", `${best[1]}:00`], ["place from left", `${best[0] + 1} of ${expects.length}`]])];
   }
 
   // What a crab does and how it is, in plain words.
@@ -370,7 +393,7 @@ export class Inspector {
     const hello = this.helloNow();
     const sp = hello && (hello.species || []).find((s) => s.name === c.species);
     const form = sp && sp.forms && sp.forms[c.form];
-    return form ? `${c.latin}, ${form.name}` : c.latin;
+    return form ? `${latinName(c.latin)}, ${form.name}` : latinName(c.latin);
   }
 
   // A facts list from [name, value] pairs.
@@ -395,10 +418,10 @@ export class Inspector {
     return ol;
   }
 
-  // "as of the tank's step N", with the time it was shown (the browser test reads it)
+  // "step N", with the time it was shown (the browser test reads it)
   stamp() {
     const frame = this.frameNow();
-    const stamp = this.el("p", `as of the tank's step ${frame ? frame.step : "?"}`, "note");
+    const stamp = this.el("p", `step ${frame ? frame.step : "?"}`, "note");
     stamp.dataset.i = "stamp";
     stamp.dataset.at = String(Date.now());
     return stamp;
@@ -447,9 +470,9 @@ export class Inspector {
       sp,
       this.facts([
         ["layer", c.layer],
-        ["state", c.alive ? "alive" : "dead: its skeleton stands"],
+        ["state", c.alive ? "alive" : "dead"],
         ["age", `${figure(c.age_days) ?? "?"} tank days`],
-        ["parent", c.parent === null || c.parent === undefined ? "none: set in as a frag" : `colony ${c.parent}`],
+        ["parent", c.parent === null || c.parent === undefined ? "none (frag)" : `colony ${c.parent}`],
         ["cells", `${c.cells}, ${c.patches} with tissue`],
         ["tissue", `${figure(c.tissue_c) ?? "?"} mol C`],
         ["reserve", `${figure(c.reserve_c) ?? "?"} mol C`],
@@ -475,7 +498,7 @@ export class Inspector {
     const molC = (v) => `${figure(v) ?? "?"} mol C`;
     const where = a.adrift ? "adrift" : `${a.layer === "front" ? "front layer" : "rock layer"}, cell ${a.x}, ${a.y}`;
     const parts = [
-      this.el("h3", `${a.latin}, ${a.stage ?? "?"}`),
+      this.el("h3", `${latinName(a.latin)}, ${a.stage ?? "?"}`),
       this.facts([
         ["stage", a.stage ?? "?"],
         ["where", where],
@@ -506,15 +529,13 @@ export class Inspector {
     if (key === null) return;
     // (a polyp's foot may leave a piece on the rock that grows again: the server's remove_polyp)
     const sure = this.doc.defaultView.confirm(
-      `Take ${what} ${id} out of the tank?\n\nAll it is made of leaves the tank.` +
-      (what === "polyp" ? " A piece of its foot may stay and grow again." : "") +
-      " This cannot be undone except by going back to a daily copy.");
+      `Remove ${what} ${id}?\n\n` + (what === "polyp" ? "A piece of its foot may regrow. " : "") + "To undo it, restore a daily copy.");
     if (!sure) return;
     try {
       await this.api.post("api/command", { RemoveAnimal: { id } }, key);
       this.onAccepted();
     } catch (err) {
-      this.part("note").textContent = `not taken out: ${err.text || err.message}`;
+      this.part("note").textContent = `not removed: ${err.text || err.message}`;
       this.onRefused(err);
     }
   }
@@ -565,10 +586,10 @@ export class Inspector {
     this.part("body").replaceChildren(
       facts,
       this.el("h3", "Line of descent"), descent,
-      this.el("h3", "Network (open water, now)"), this.network(a),
+      this.el("h3", "Network in open water"), this.network(a),
       ...(flat ? [this.el("p", "Weights: all zero", "note")] : []), stamp,
-      this.el("h3", "What it senses (inputs 1 to " + (a.inputs || []).length + ")"), list(a.inputs),
-      this.el("h3", "What it says (outputs 1 to " + (a.outputs || []).length + ")"), list(a.outputs),
+      this.el("h3", "Inputs"), list(a.inputs),
+      this.el("h3", "Outputs"), list(a.outputs),
     );
   }
 
@@ -694,7 +715,7 @@ export class Inspector {
         if (inside.length > 0) parts.push(this.strainList(inside));
         parts.push(...this.porePart(a.inside.pore));
       }
-      if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing lives here`));
+      if (parts.length === 0) parts.push(this.el("p", `${a.kind}: nothing alive`));
       parts.push(...this.glassPart(a.glass), ...this.currentPart(a.current));
       this.part("body").replaceChildren(...parts);
       return;
@@ -784,7 +805,7 @@ export function pickOf(hit, rows, hello, stalks) {
   }
   const sp = hello && (hello.species || [])[row.species];
   const form = sp && sp.forms && sp.forms[row.form];
-  const name = sp ? (form ? `${sp.latin}, ${form.name}` : sp.latin) : `colony ${row.id}`;
+  const name = sp ? (form ? `${latinName(sp.latin)}, ${form.name}` : latinName(sp.latin)) : `colony ${row.id}`;
   return { id: row.id, stalk, name, stalks: stalksOf(stalks, hit.colony) };
 }
 
@@ -910,12 +931,12 @@ export class Selection {
   }
 
   remove() {
-    return this.act("Remove this coral from the aquarium?",
+    return this.act("Remove this coral?",
       (key, pick) => this.api.post("api/command", { RemoveCoral: { id: pick.id } }, key));
   }
 
   cut() {
     if (!this.pick || this.pick.stalk === null) return;
-    return this.act("Cut this stalk off?", (key, pick) => this.api.cutStalk(pick.id, pick.stalk, key));
+    return this.act("Cut this stalk?", (key, pick) => this.api.cutStalk(pick.id, pick.stalk, key));
   }
 }

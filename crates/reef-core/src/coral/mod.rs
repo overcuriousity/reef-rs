@@ -11,6 +11,7 @@ pub mod controller;
 pub mod rule;
 pub mod breed;
 pub mod drift;
+pub mod day;
 pub mod frag;
 pub mod needs;
 pub mod place;
@@ -396,7 +397,7 @@ pub struct Cut {
 pub type Settled = (u32, Layer, Vec<(usize, usize)>);
 
 /// How a frag refused by the tank's `coral.max_patches` is told (the cap follows in brackets).
-pub const FULL_TANK: &str = "the tank holds as many coral patches as it may";
+pub const FULL_TANK: &str = "tank full of corals";
 
 /// Every coral of a tank, and the species they are of.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -572,18 +573,17 @@ impl Corals {
             }
             (None, None) => return Err(format!("{} has no body plan to build a frag from", sp.name)),
         };
-        if let Some((cx, cy)) =
-            cells.iter().find(|(cx, cy)| !fine.in_bounds(*cx, *cy) || !fine.is_water(*cx as usize, *cy as usize))
+        if cells.iter().any(|(cx, cy)| !fine.in_bounds(*cx, *cy) || !fine.is_water(*cx as usize, *cy as usize))
         {
-            return Err(format!("the frag does not fit: fine cell ({cx}, {cy}) is not open water"));
+            return Err("the place is not open water".into());
         }
         let before_rock = behind.is_some_and(|rock| {
             cells.iter().any(|(cx, cy)| rock.kind(*cx as usize / FINE, *cy as usize / FINE) == CellKind::Rock)
         });
         if !footed && !before_rock {
             return Err(match behind {
-                None => "a frag in the rock layer needs rock to stand on".into(),
-                Some(_) => "a frag in the front layer needs the bed or rock to stand on, or rock behind it".into(),
+                None => "needs rock to stand on".into(),
+                Some(_) => "needs sand or rock to stand on".into(),
             });
         }
         Ok((cells.into_iter().map(|(cx, cy)| (cx as usize, cy as usize)).collect(), tips, stalks))
@@ -668,7 +668,7 @@ impl Corals {
             return Err(format!("there is no coral species {species}"));
         };
         if sp.plan == BodyPlan::Anemone {
-            return Err(format!("{} is not set as a frag: its polyps come in on live rock", sp.name));
+            return Err(format!("{} is not sold as a frag", sp.name));
         }
         let fine = self.fine(layer, grids[layer as usize]);
         let behind = (layer == Layer::Front).then_some(grids[Layer::Rock as usize]);
@@ -678,14 +678,14 @@ impl Corals {
         let shape = Corals::shape_of(&fine, behind, sp, x, y, frag)?;
         let cells = &shape.cells;
         if cells.iter().any(|(_, cy)| *cy == 0) {
-            return Err("a frag may not reach the surface row".into());
+            return Err("too close to the surface".into());
         }
         let occ = &self.occ[layer as usize];
         for (cx, cy) in cells {
             for ny in cy.saturating_sub(2)..=(cy + 2).min(occ.h - 1) {
                 for nx in cx.saturating_sub(2)..=(cx + 2).min(occ.w - 1) {
                     if occ.get(nx, ny) != FREE {
-                        return Err(format!("another colony stands within 2 cells, at ({nx}, {ny})"));
+                        return Err("another colony stands within 2 cells".into());
                     }
                 }
             }
@@ -1312,7 +1312,7 @@ mod tests {
                 let err = corals
                     .add_frag_of(&w.cfg, [&w.grid, &w.front], &mut ledger, species, 0, net.clone(), Layer::Rock, x, y, 0, &p, frag)
                     .unwrap_err();
-                assert!(err.contains("is not set as a frag"), "{err}");
+                assert!(err.contains("is not sold as a frag"), "{err}");
             }
         }
         assert_eq!(corals, w.corals);

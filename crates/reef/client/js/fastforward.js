@@ -13,7 +13,7 @@ import { massText, micromolar } from "./care.js";
 // The request's body for the panel's choices. Throws, in words, on days that are no whole
 // number of 1 or more, and on a schedule of its own that is no number.
 export function fastForwardBody({ days, feeding, water, everyDays, percent }) {
-  if (!Number.isInteger(days) || days < 1) throw new Error("days must be a whole number, 1 or more");
+  if (!Number.isInteger(days) || days < 1) throw new Error("days: whole number from 1");
   if (water !== "custom") return { days, feeding, water };
   const every = String(everyDays ?? "").trim() === "" ? NaN : Number(everyDays);
   const share = String(percent ?? "").trim() === "" ? NaN : Number(percent) / 100;
@@ -170,7 +170,7 @@ export class FastForward {
     if (equipment) this.equipment = equipment;
     const e = this.equipment;
     const feeding = advice && advice.feeding;
-    this.part("feed-livestock").textContent = feeding ? `${massText(feeding.suggested_g_day)}/d now · follows growth` : "";
+    this.part("feed-livestock").textContent = feeding ? `${massText(feeding.suggested_g_day)}/d now` : "";
     this.part("feed-feeder").textContent = e ?
       (e.feeder.times_s.length ? `${e.feeder.times_s.length} × ${massText(e.feeder.grams)}` : "no meals") : "";
     this.part("water-changer").textContent = e ?
@@ -205,9 +205,9 @@ export class FastForward {
     }
     const water = typeof body.water === "object" ? `every ${body.water.every_days} d, ${body.water.fraction * 100} %` : body.water;
     const sure = this.doc.defaultView.confirm(
-      `Fast forward ${body.days} tank ${body.days === 1 ? "day" : "days"}?\n\nFeeding: ${body.feeding}. Water change: ${water}. ` +
-      "Nothing can be changed until it ends, and it cannot be undone except by going back to a daily copy (Aquarium).");
-    if (!sure) return this.say("not started");
+      `Fast forward ${body.days} tank ${body.days === 1 ? "day" : "days"}?\n\nFeeding: ${body.feeding}. Water change: ${water}.\n` +
+      "Controls are locked until it ends. To undo it, restore a daily copy.");
+    if (!sure) return this.say("cancelled");
     this.busy = true;
     this.say("sending...");
     try {

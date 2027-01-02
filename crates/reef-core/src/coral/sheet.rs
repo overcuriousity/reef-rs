@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
-    /// Two or three sentences: what it is, how it looks, how it behaves in this tank.
+    /// One or two short lines: what it is and how it looks.
     pub summary: String,
     /// Where it comes from.
     pub origin: String,
@@ -21,7 +21,9 @@ pub struct Sheet {
 #[serde(deny_unknown_fields)]
 pub struct Statement {
     pub text: String,
-    /// The publication it rests on, with the date it was read.
+    /// What it rests on: a publication, or a note for whoever works on the program. Kept in the
+    /// file only: the page is never sent it.
+    #[serde(skip_serializing)]
     pub source: String,
 }
 
@@ -85,6 +87,23 @@ mod tests {
             assert_eq!(Some(sheet.clone()), built_in(&sp.name));
         }
         assert_eq!(built_in("a_stranger"), None);
+    }
+
+    /// A keeper reads labels and facts, not prose, and never where a statement comes from.
+    #[test]
+    fn what_a_keeper_reads_is_short() {
+        let words = |s: &str| s.split_whitespace().count();
+        let corals = crate::coral::species::built_in().into_iter().map(|s| (s.name, s.sheet));
+        let animals = crate::animal::species::built_in_animals().into_iter().map(|d| (d.name, d.sheet));
+        for (name, sheet) in corals.chain(animals) {
+            assert!(words(&sheet.summary) <= 16, "{name}: {}", sheet.summary);
+            assert!(words(&sheet.origin) <= 8, "{name}: {}", sheet.origin);
+            for c in &sheet.care {
+                assert!(words(&c.text) <= 12, "{name}: {}", c.text);
+            }
+            let sent = serde_json::to_string(&sheet).unwrap();
+            assert!(!sent.contains("source") && !sent.contains("owner"), "{name}: {sent}");
+        }
     }
 
     #[test]

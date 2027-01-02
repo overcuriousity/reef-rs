@@ -54,14 +54,14 @@ test("percent_becomes_a_share", () => {
 });
 
 test("a_refusal_is_explained", () => {
-  assert.equal(explain(401, "wrong key"), "that key was not accepted");
-  assert.equal(explain(409, "busy"), "a fast forward is already running");
+  assert.equal(explain(401, "wrong key"), "wrong key");
+  assert.equal(explain(409, "busy"), "fast forward running");
   assert.equal(explain(422, "feed grams must be between 0 and 3"), "feed grams must be between 0 and 3");
-  assert.equal(explain(429, ""), "too many wrong keys; controls are paused for a minute");
-  assert.equal(explain(429, "", true), "too many questions; trying again shortly");
-  assert.equal(explain(503, ""), "the tank is busy; try again");
-  assert.equal(explain(0, "network down"), "the server did not answer (network down)");
-  assert.equal(explain(500, "oops"), "the server answered 500: oops");
+  assert.equal(explain(429, ""), "too many tries; wait a minute");
+  assert.equal(explain(429, "", true), "too many requests; retrying");
+  assert.equal(explain(503, ""), "busy; try again");
+  assert.equal(explain(0, "network down"), "no answer (network down)");
+  assert.equal(explain(500, "oops"), "error 500: oops");
 });
 
 test("each_channel_row_shows_its_colour", () => {
@@ -94,7 +94,7 @@ test("a_command_is_sent_with_the_key", async () => {
 
 test("the_answer_to_a_command_is_said", () => {
   assert.equal(acceptedText({ step: 7, saved: true }), "accepted");
-  assert.equal(acceptedText({ step: 7, saved: false }), "accepted; not yet on disk");
+  assert.equal(acceptedText({ step: 7, saved: false }), "accepted, not saved yet");
 });
 
 test("the_programme_eases_between_its_points_as_the_server_does", () => {

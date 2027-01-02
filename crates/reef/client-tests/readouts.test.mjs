@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   forPeople, quick, figure, composition, compositionWithLife, groupColour, groupName, forBar, chartPath, chartRange, tankDay, localTime,
   modeText, eventText, historyPath, Series, EventLog, CHART_FIELDS, STEPS_PER_DAY,
+  commandText, latinName,
 } from "../client/js/readouts.js";
 
 // readings as a frame carries them (wire.rs): mol/m³, eq/m³, °C, pH, PSU
@@ -166,13 +167,21 @@ test("the_mode_is_said_in_days", () => {
   assert.equal(modeText({ mode: { RunIn: { day: 14, max_days: 14, failed: true } } }), "run-in: failed (day 14)");
 });
 
+test("a_latin_name_is_shown_without_its_remark", () => {
+  assert.equal(latinName("Trochus sp. (trade trochus: Trochus, Tectus and Rochia spp.)"), "Trochus sp.");
+  assert.equal(latinName("Gramma loreto"), "Gramma loreto");
+  assert.equal(latinName(undefined), undefined);
+});
+
 test("events_are_told_in_plain_words", () => {
   assert.equal(eventText({ Born: { id: 7, parent: 3, step: 100, abilities: 17 } }),
     "strain 7 from 3: aerobic heterotroph, phototroph");
   assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12: died out");
   assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9: removed (strain limit)");
   assert.equal(eventText({ Command: { step: 100, text: "Presence { x: 1, y: 2 }" } }), null);
-  assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "command: Feed { grams: 1.0 }");
+  assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "feed: 1.0");
+  assert.equal(commandText("SetWaterChanger { every_days: 7.0, fraction: 0.1 }"), "set water changer");
+  assert.equal(commandText("Rollback { day: 3 }"), "rollback: 3");
   assert.equal(eventText({ CoralAdded: { id: 2, step: 10, species: "pocillopora" } }), "coral #2 added: pocillopora");
   assert.equal(eventText({ CoralDied: { id: 2, step: 10, cause: "starved" } }), "coral #2 died (starved)");
   assert.equal(eventText({ AnimalAdded: { id: 5, step: 10, species: "trochus" } }), "animal #5 added: trochus");

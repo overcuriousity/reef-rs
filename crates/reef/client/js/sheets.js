@@ -6,7 +6,7 @@
 // The first part is pure; `Sheets` is the page's.
 
 import { retryDelayMs } from "./api.js";
-import { figure } from "./readouts.js";
+import { figure, latinName } from "./readouts.js";
 
 const REFRESH_MS = 10000;
 
@@ -45,15 +45,15 @@ export function sheetRows(answer) {
     const has = typeof c.value === "number";
     switch (c.need) {
       case "light":
-        row.value = needs.par_min == null ? "none is enough" :
+        row.value = needs.par_min == null ? "any" :
           `≥ ${light(needs.par_min)} µmol; ` +
-          (needs.par_stress == null ? "no stress" : `stress > ${light(needs.par_stress)}`) +
-          (answer.stress_light_conditions ? ` (${answer.stress_light_conditions})` : "");
-        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; brightest ${light(c.value)} µmol` : "");
+          (needs.par_stress == null ? "no stress" : `stress > ${light(needs.par_stress)}`);
+        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; best ${light(c.value)} µmol` : "");
         break;
       case "current":
-        row.value = needs.flow_min == null ? "none is enough" : `≥ ${speed(needs.flow_min)} m/s`;
-        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; fastest ${speed(c.value)} m/s` : "");
+        row.value = needs.flow_min == null ? "any" : `≥ ${speed(needs.flow_min)} m/s` +
+          (needs.flow_grow == null ? "" : `; grows from ${speed(needs.flow_grow)}`);
+        row.note = `places ${of(c.places)}/${of(places.standable)}` + (has ? `; best ${speed(c.value)} m/s` : "");
         break;
       case "temperature":
         row.value = needs.temp_min_c != null
@@ -62,7 +62,7 @@ export function sheetRows(answer) {
         row.note = `tank: ${plain(c.value)} °C`;
         break;
       case "saturation":
-        row.value = `aragonite saturation ≥ ${plain(needs.omega_min)}`;
+        row.value = `aragonite Ω ≥ ${plain(needs.omega_min)}`;
         row.note = `tank: ${plain(c.value)}`;
         break;
       case "oxygen":
@@ -81,6 +81,11 @@ export function sheetRows(answer) {
         row.value = needs.stocking_l_per_head ? `${plain(needs.stocking_l_per_head)} L/head` : "tank capacity";
         row.note = `now ${of(c.value)} / ${of(c.limit)}`;
         break;
+      case "anemones":
+        row.label = "food";
+        row.value = "glass anemones";
+        row.note = c.value > 0 ? `tank: ${whole(c.value)}` : "tank: none";
+        break;
       case "food":
         row.value = (needs.feeds_on || []).join(", ") || "food in water";
         row.note = c.limit != null ? `fed: ${plain(c.value * 1000)} mg a day, ≥ ${plain(c.limit * 1000)}`
@@ -98,10 +103,12 @@ export function sheetRows(answer) {
 // The fit of a frag at a place as rows of label and value.
 export function fitRows(fit) {
   if (!fit.can_place) return [["Fits", fit.reason ? `no (${fit.reason})` : "no"]];
+  // a current it lives in can still be too slow to grow in
+  const slow = fit.flow === "ok" && typeof fit.flow_grow === "number" && fit.flow_m_s < fit.flow_grow;
   return [
     ["Fits", "yes"],
     ["Noon light", typeof fit.par_noon === "number" ? `${light(fit.par_noon)} µmol (${fit.light})` : `none (${fit.light})`],
-    ["Current", typeof fit.flow_m_s === "number" ? `${speed(fit.flow_m_s)} m/s (${fit.flow})` : `none (${fit.flow})`],
+    ["Current", typeof fit.flow_m_s === "number" ? `${speed(fit.flow_m_s)} m/s (${fit.flow}${slow ? ", slow growth" : ""})` : `none (${fit.flow})`],
   ];
 }
 
@@ -121,7 +128,7 @@ export function livingSections(answer) {
       ? `${signed(d.carbon_c)} mol C${signedPct(d.carbon_pct)} · died ${d.died ?? 0}`
       : "no history yet";
     return {
-      title: c.latin || c.name,
+      title: latinName(c.latin) || c.name,
       rows: [
         ["Numbers", `${countParts.join(", ")} · ${figure(c.carbon_c) ?? "0"} mol C`],
         ["Metabolism", `fix ${figure(m.fixed_c) ?? "0"} · eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"}`],
@@ -142,13 +149,15 @@ export function livingSections(answer) {
       : whole(x.heads);
     const reproParts = x.plan === "Forager"
       ? [`eggs ${whole(r.eggs)}`, `set ${whole(r.settled)}`, `larvae ${whole(x.larvae)}`,
+        ...(x.spirals > 0 ? [`egg spirals ${whole(x.spirals)}`] : []),
+        ...(x.young > 0 ? [`young ${whole(x.young)}`] : []),
         ...(x.shed_shells > 0 ? [`shed shells ${whole(x.shed_shells)}`] : [])]
       : [`born ${r.born ?? 0}/d`, `brood ${r.brooding ?? 0}`];
     const growthText = d.days > 0
       ? `${signedInt(d.heads)}${signedPct(d.heads_pct)} · +${d.born ?? 0} / −${d.died ?? 0}`
       : "no history yet";
     return {
-      title: x.latin || x.name,
+      title: latinName(x.latin) || x.name,
       rows: [
         ["Numbers", `${headDetail} · ${figure(x.carbon_c) ?? "0"} mol C`],
         ["Metabolism", `eat ${figure(m.eaten_c) ?? "0"} · burn ${figure(m.burnt_c) ?? "0"} mol C/d`],

@@ -91,9 +91,9 @@ test("a_soft_coral_has_no_saturation_row", () => {
   assert.ok(sheetRows(stony()).some((r) => r.label === "saturation"));
 });
 
-test("the_light_row_states_its_conditions", () => {
+test("the_light_row_gives_its_numbers", () => {
   const light = sheetRows(stony())[0];
-  assert.equal(light.value, "≥ 104 µmol; stress > 314 (a fully extended patch in even light at 0.18 m/s)");
+  assert.equal(light.value, "≥ 104 µmol; stress > 314");
   assert.match(light.note, /^places 6137\/6354/);
   // the brightest place's light, as the server's value says
   assert.match(light.note, /310 µmol/);
@@ -101,9 +101,6 @@ test("the_light_row_states_its_conditions", () => {
   const a = stony();
   a.needs.par_stress = null;
   assert.match(sheetRows(a)[0].value, /no stress/);
-  // without the conditions of the stress light, no empty brackets
-  delete a.stress_light_conditions;
-  assert.doesNotMatch(sheetRows(a)[0].value, /\(|undefined/);
 });
 
 test("the_fit_gives_the_servers_reason", () => {
@@ -116,6 +113,15 @@ test("the_fit_gives_the_servers_reason", () => {
   assert.deepEqual(fitRows(dark), [["Fits", "yes"], ["Noon light", "12 µmol (too little)"], ["Current", "0.05 m/s (too little)"]]);
   // a refusal without a reason
   assert.deepEqual(fitRows({ ...no, reason: null }), [["Fits", "no"]]);
+});
+
+test("a_current_it_lives_in_can_be_too_slow_to_grow_in", () => {
+  const a = soft();
+  Object.assign(a.needs, { flow_min: 0.0247, flow_grow: 0.119 });
+  assert.equal(sheetRows(a).find((r) => r.label === "current").value, "≥ 0.02 m/s; grows from 0.12");
+  const at = (flow_m_s) => fitRows({ can_place: true, par_noon: 240, light: "ok", flow_m_s, flow: "ok", flow_grow: 0.119 })[2][1];
+  assert.equal(at(0.05), "0.05 m/s (ok, slow growth)");
+  assert.equal(at(0.15), "0.15 m/s (ok)");
 });
 
 test("living_sections_formats_corals_animals_and_microbes", () => {
@@ -171,4 +177,12 @@ test("sheets_panel_fetches_living_summary_on_open", async () => {
   assert.equal(asked, "api/living");
   assert.ok(body.children.length > 0);
   panel.setOpen(false);
+});
+
+test("a_slugs_sheet_says_how_many_anemones_there_are", () => {
+  const row = (value) => sheetRows({ kind: "animal", checks: [{ need: "anemones", met: value > 0, value }] })[0];
+  assert.deepEqual(row(12), { label: "food", value: "glass anemones", met: true, note: "tank: 12" });
+  assert.deepEqual([row(0).note, row(0).met], ["tank: none", false]);
+  const berghia = { name: "berghia", plan: "Forager", heads: 2, spirals: 3, young: 41 };
+  assert.match(JSON.stringify(livingSections({ animals: [berghia] })), /egg spirals 3 · young 41/);
 });

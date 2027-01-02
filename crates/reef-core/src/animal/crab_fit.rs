@@ -117,9 +117,26 @@ pub fn varied(samples: &[Sample]) -> Vec<Sample> {
 /// The same samples give the same network on any number of threads. It expects nothing yet.
 /// Samples that `hard` takes count `HARD_WEIGHT` times.
 pub fn fit(samples: &[Sample], learn: Learning, epochs: usize, hard: Kind) -> Genome {
+    let mut g = Genome::random(learn, &mut Rng::new(0xC4AB, 0, 0), 0.1);
+    descend(&mut g, samples, epochs, hard, |_| true);
+    crab_net::expect_nothing(&mut g.start);
+    g
+}
+
+/// The network `g` with a new sense, the input `sense`: only what it makes of that is fitted to `samples`, as `fit`
+/// does; where the sense reads 0 it chooses as before, to the bit.
+pub fn fit_sense(g: &Genome, sense: usize, samples: &[Sample], epochs: usize, hard: Kind) -> Genome {
+    let of_sense = |i: usize| i < crab_net::B1 && i % N_CIN == sense;
+    let mut g = g.clone();
+    (0..g.start.0.len()).filter(|i| of_sense(*i)).for_each(|i| g.start.0[i] = 0.0);
+    descend(&mut g, samples, epochs, hard, of_sense);
+    g
+}
+
+/// The steps of `fit`, for the weights that `free` takes.
+fn descend(g: &mut Genome, samples: &[Sample], epochs: usize, hard: Kind, free: impl Fn(usize) -> bool) {
     const RATE: f32 = 0.02;
     const PART: usize = 512;
-    let mut g = Genome::random(learn, &mut Rng::new(0xC4AB, 0, 0), 0.1);
     let weight = |x: &[f32; N_CIN]| if hard(x) { HARD_WEIGHT } else { 1.0 };
     let total: f32 = samples.iter().map(|(x, _)| weight(x)).sum();
     let n = g.start.0.len();
@@ -139,7 +156,7 @@ pub fn fit(samples: &[Sample], learn: Learning, epochs: usize, hard: Kind) -> Ge
             .collect();
         let rate = RATE * (1.0 - epoch as f32 / (epochs + 1) as f32);
         let (c1, c2) = (1.0 - 0.9f32.powi(epoch as i32), 1.0 - 0.999f32.powi(epoch as i32));
-        for i in 0..n {
+        for i in (0..n).filter(|i| free(*i)) {
             let s: f32 = parts.iter().map(|p| p.0[i]).sum();
             m[i] = 0.9 * m[i] + 0.1 * s;
             v[i] = 0.999 * v[i] + 0.001 * s * s;
@@ -147,8 +164,6 @@ pub fn fit(samples: &[Sample], learn: Learning, epochs: usize, hard: Kind) -> Ge
             *w = (*w - rate * (m[i] / c1) / ((v[i] / c2).sqrt() + 1e-8)).clamp(-W_MAX, W_MAX);
         }
     }
-    crab_net::expect_nothing(&mut g.start);
-    g
 }
 
 /// The share of `samples` where the network's most likely option is the sample's.
@@ -160,9 +175,14 @@ pub fn agreement(g: &Genome, samples: &[Sample]) -> f64 {
     samples.iter().filter(|(x, opt)| likely(x) == *opt).count() as f64 / samples.len().max(1) as f64
 }
 
+/// The network's starting weights as the program reads them.
+pub fn stored(g: &Genome) -> Vec<u8> {
+    postcard::to_allocvec(&g.start).expect("weights always serialise")
+}
+
 /// Writes the network's starting weights and the gate's samples where the program reads them.
 pub fn write(dir: &std::path::Path, g: &Genome, samples: &[Sample]) -> std::io::Result<()> {
-    std::fs::write(dir.join("stock.bin"), postcard::to_allocvec(&g.start).expect("weights always serialise"))?;
+    std::fs::write(dir.join("stock.bin"), stored(g))?;
     std::fs::write(dir.join("samples.bin"), postcard::to_allocvec(samples).expect("samples always serialise"))
 }
 
@@ -194,6 +214,24 @@ mod tests {
         // the other options keep a small chance
         let (_, p, _) = crab_net::forward(&g.start, &new[0].0, 1.0);
         assert!(p.iter().all(|p| *p > 1e-4), "{p:?}");
+    }
+
+    #[test]
+    fn a_new_sense_is_fitted_and_nothing_else_changes() {
+        let mut rng = Rng::new(6, 0, 0);
+        let old = Genome::random(learn_numbers(), &mut rng, 0.5);
+        let samples: Vec<Sample> = (0..200).map(|i| {
+            let mut x = [0.0; N_CIN];
+            (x[0], x[20]) = (rng.unit() as f32, (i % 2) as f32);
+            let first = if agreement(&old, &[(x, Opt::Graze)]) > 0.5 { Opt::Graze } else { Opt::Shelter };
+            (x, if i % 2 == 1 { Opt::Hunt } else { first })
+        }).collect();
+        let new = fit_sense(&old, 20, &samples, 300, |_| false);
+        let with: Vec<Sample> = samples.iter().copied().filter(|s| s.0[20] > 0.0).collect();
+        assert!(agreement(&new, &with) > 0.9, "{}", agreement(&new, &with));
+        for (x, _) in samples.iter().filter(|s| s.0[20] == 0.0) {
+            assert_eq!(crab_net::forward(&new.start, x, 1.0), crab_net::forward(&old.start, x, 1.0));
+        }
     }
 
     #[test]
