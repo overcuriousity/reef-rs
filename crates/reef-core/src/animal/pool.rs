@@ -685,7 +685,7 @@ mod tests {
     fn meal(def: &AnimalDef, heads: f64) -> Intake {
         let c = def.body.graze_rate * heads * COR_S;
         let n = c * RN;
-        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], gut_c: 0.0 }
+        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], ..Intake::default() }
     }
 
     fn adults(def: &AnimalDef, n: f64, reserve_share: f64) -> Pool {

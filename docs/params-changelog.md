@@ -3663,3 +3663,18 @@ Written before any multi-day run; none was made. The numbers stand in `animal/ke
 - `HAND` = 0.5: how shy a hand in the water leaves it at least. `STAYS_STEPS` = 6: a person counts as there for a minute after the last word of them (author's calls).
 - The fish goes to the person, not to the feeding ring: cod swam to the light first, too (Nilsson et al. 2008, second paper, as cited by the study on halibut in Behav. Processes 83:257).
 - The network was not fitted anew: the person is one more place where food is expected, and the stronger of the two expectations is read.
+
+## 2027-01-02: corpses, bones and how shells wear away
+
+Written before any multi-day run. The numbers stand in `animal/corpse.rs`, those of a species in its `species.toml`.
+
+- Soft tissue rots at 0.05 a day by its own enzymes and up to 0.2 more by bacteria, half of that at 40 mol C per m³ of film (three times the median of
+  three saved tanks), at 25 degrees with a Q10 of 2.5; without oxygen bacteria keep 30 % of their speed. Derived from one lamprey in a stream
+  of unstated temperature (assumed 15 degrees): an assumption for a reef fish.
+- 70 % of what rots dissolves (half of its nitrogen as ammonia), 30 % crumbles onto the surface below (assumptions).
+- Animals of less than 1 mg carbon leave no corpse.
+- New: `carrion`, 1 for the amphipod, the worm, the copepod and the crab: they eat corpses as readily as their best food.
+- New: `bone_mol_per_c`, 0.0057 mol apatite per mol C for the gramma: 65 % of a fish's phosphorus (46 to 81 %, Hendrixson et al. 2006).
+- The crab smells a corpse from 30 cm and goes at most 60 cm to it (assumptions).
+- Changed: shells now wear away in any water. Half is gone after 120 days of bones, 180 days of crab shell and 3 years of snail shell (assumptions; most
+  crab shell was gone within two years in the Bahamas). Acidic water adds to that as before.

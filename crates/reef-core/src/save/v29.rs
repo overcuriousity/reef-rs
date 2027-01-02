@@ -102,6 +102,7 @@ impl Animals {
             state: f.state,
             blocked: f.blocked,
             shell_mol: f.shell_mol,
+            bone_mol: 0.0,
             crab: f.crab,
             fish: f.fish.map(|c| Box::new((*c).into())),
             slug: None, prey: Default::default(),
@@ -168,8 +169,17 @@ pub struct World {
 }
 
 impl World {
-    /// The tank as stored, field for field.
-    pub fn into_world(self) -> crate::world::World {
+    /// The tank as stored, field for field; its fish get the bones of their size from outside.
+    pub fn into_world(mut self) -> crate::world::World {
+        let defs = crate::animal::species::built_in_animals();
+        let mut animals = self.animals.upgrade();
+        for f in &mut animals.foragers {
+            let per_c = defs.get(f.a.species as usize).map_or(0.0, |d| d.body.bone_mol_per_c);
+            if per_c > 0.0 {
+                f.bone_mol = per_c * f.a.c.max(0.0);
+                self.ledger.imported.add(crate::animal::corpse::bone_elements(f.bone_mol));
+            }
+        }
         crate::world::World {
             cfg: self.cfg,
             step: self.step,
@@ -198,7 +208,7 @@ impl World {
             best_slot: self.best_slot,
             events: self.events,
             corals: self.corals,
-            animals: self.animals.upgrade(),
+            animals,
             plumes: self.plumes,
             plume: self.plume,
             plume_day: self.plume_day,

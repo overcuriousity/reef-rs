@@ -40,6 +40,7 @@ walks_glass = true
 scent = { value = [0.8, -0.4, 0.2, 0.5], unit = "-", source = "author's call (a species' fixed scent; what it means is for selection to find, design section 2)" }
 
 [body]
+carrion = { value = 1.0, unit = "preference 0 to 1", source = "as the amphipod: a keeper saw copepods strip a dead fish in some hours" }
 c_adult = { value = 2.0e-7, unit = "mol C per head (structure)", source = "[ZU93] read 2026-12-07: ovigerous females 10.80 to 6.58 ug dry mass with egg sacs of 3.48 to 1.94 ug, carbon 45.80 to 39.95 % of the female's dry mass; the female body without its sac then holds 3.35 to 1.85 ug C, 2.4 ug C taken (mid). Males are smaller (0.7 against 1.0 mm, [JO48]); a group's head counted as a female is an assumption" }
 c_egg = { value = 2.3e-9, unit = "mol C per egg", source = "[ZU93] egg sacs 3.48 to 1.94 ug dry mass at 52.56 to 50.57 % carbon (1.83 to 0.98 ug C), divided by 42.9 to 57 eggs per sac ([JO48]): 0.017 to 0.043 ug C an egg, 0.028 ug C taken (mid); computed by the author 2026-12-07" }
 reserve_max = { value = 0.65, unit = "share of structural carbon", source = "updated 2026-12-10: enough to hold one full 45-egg female clutch (0.52 of c_adult, [ZU93]) plus upkeep buffer" }

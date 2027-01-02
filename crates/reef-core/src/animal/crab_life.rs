@@ -650,13 +650,13 @@ mod tests {
             assert!(c > 3.0e-4);
             (w, c)
         };
-        // she dies: her eggs become particles
+        // she dies: her eggs lie with her
         let (mut w, eggs_c) = brooding();
         w.animals.foragers[0].a.c = 1.0e-9; // (below half an egg)
-        let (before, pom) = (w.inventory(), w.pool[Field::PomC as usize]);
+        let before = w.inventory();
         assert!(!digest(&mut w));
         w.animals.foragers.clear();
-        assert!(w.pool[Field::PomC as usize] - pom > eggs_c);
+        assert!(w.animals.corpses[0].tissue[0] > eggs_c);
         assert!(w.drift_since(before) < 1e-12, "died: {:e}", w.drift_since(before));
         // she is taken out
         let (mut w, _) = brooding();

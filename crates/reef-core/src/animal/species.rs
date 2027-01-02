@@ -122,6 +122,12 @@ pub struct AnimalBody {
     /// Aragonite CaCO3 shell built per mol of structural carbon (0 for shell-less species).
     #[serde(default)]
     pub shell_mol_per_c: f64,
+    /// Bone built per mol of structural carbon, mol apatite (0 without a skeleton).
+    #[serde(default)]
+    pub bone_mol_per_c: f64,
+    /// How much it likes the soft tissue of corpses, against the foods of its diet, 0 to 1.
+    #[serde(default)]
+    pub carrion: f64,
     /// Share of individuals born female (0 < female_share < 1).
     #[serde(default = "default_female_share")]
     pub female_share: f64,
@@ -164,6 +170,8 @@ impl AnimalBody {
             brood_days: 0.0,
             sink_speed: 0.0,
             shell_mol_per_c: 0.0,
+            bone_mol_per_c: 0.0,
+            carrion: 0.0,
             female_share: 0.0,
             broods_per_mating: 0,
         }
@@ -882,6 +890,8 @@ impl AnimalDef {
             ("body.sink_speed", b.sink_speed),
             ("body.speed_swim", b.speed_swim),
             ("body.shell_mol_per_c", b.shell_mol_per_c),
+            ("body.bone_mol_per_c", b.bone_mol_per_c),
+            ("body.carrion", b.carrion),
         ] {
             number(what, v)?;
         }

@@ -6,6 +6,7 @@ pub mod berghia;
 pub mod berghia_fit;
 pub mod body;
 pub mod brain;
+pub mod corpse;
 pub mod crab;
 pub mod food_memory;
 pub mod gramma;
@@ -113,6 +114,9 @@ pub struct Forager {
     /// Aragonite CaCO3 held in its shell, mol. Format 22.
     #[serde(default)]
     pub shell_mol: f64,
+    /// Bone of a fish, mol apatite. Format 30.
+    #[serde(default)]
+    pub bone_mol: f64,
     /// A crab's network, what it learned and what it is doing; every forager on the rule
     /// `Crab` has one, no other has. Format 28.
     #[serde(default)]
@@ -238,6 +242,9 @@ pub struct Animals {
     /// Empty CaCO3 shells resting on rock or sand. Format 22.
     #[serde(default)]
     pub shells: Vec<EmptyShell>,
+    /// The bodies of dead foragers, in the order they died. Format 30.
+    #[serde(default)]
+    pub corpses: Vec<corpse::Corpse>,
     /// The anemones' polyps, the animal halves whose tissue is a colony each (`polyp`), in
     /// booking order.
     pub polyps: Vec<polyp::Polyp>,
@@ -262,6 +269,7 @@ impl PartialEq for Animals {
             && self.water == other.water
             && self.pools == other.pools
             && self.shells == other.shells
+            && self.corpses == other.corpses
             && self.polyps == other.polyps
             && self.nursery == other.nursery
             && self.today == other.today
@@ -358,6 +366,13 @@ impl Forager {
         self.a.carbon() + self.crab.as_ref().map_or(0.0, |c| c.gut_c + c.brood.as_ref().map_or(0.0, crab::Brood::carbon))
     }
 
+    /// The elements of its shell and its bones.
+    pub fn hard_elements(&self) -> Elements {
+        let mut e = shell_elements(self.shell_mol);
+        e.add(corpse::bone_elements(self.bone_mol));
+        e
+    }
+
     /// The elements of the food in a fish's or a slug's gut.
     pub fn gut_elements(&self) -> Elements {
         crate::food::food_elements(self.gut())
@@ -400,6 +415,7 @@ impl Forager {
             state: RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
+            bone_mol: def.body.c_adult * def.body.bone_mol_per_c,
             crab: def.crab.as_ref().map(|c| Box::new(crab::CrabState::new(crab::starting_genome(def, c.seed), def.body.c_adult))),
             fish: None,
             slug: None, prey: Default::default(),
@@ -446,6 +462,7 @@ impl Animals {
             water: SpawnWater::default(),
             pools: Vec::new(),
             shells: Vec::new(),
+            corpses: Vec::new(),
             polyps: Vec::new(),
             nursery: Default::default(),
             today: AnimalDay::default(),
@@ -521,6 +538,8 @@ impl Animals {
             + self.shells.iter().map(|s| s.shell_mol).sum::<f64>();
         e.add(shell_elements(shell));
         self.foragers.iter().for_each(|f| e.add(f.gut_elements()));
+        self.foragers.iter().filter(|f| f.bone_mol > 0.0).for_each(|f| e.add(corpse::bone_elements(f.bone_mol)));
+        self.corpses.iter().for_each(|c| e.add(c.elements()));
         e
     }
 
@@ -565,6 +584,7 @@ impl Animals {
                 return Err(format!("animal {}: on the glass but not in the front layer", a.id));
             }
         }
+        self.corpses.iter().try_for_each(corpse::Corpse::check)?;
         for f in &self.foragers {
             let at = |what: &str| format!("animal {}: {what}", f.a.id);
             let is_crab = self.defs[f.a.species as usize].rule == Some(rule::Rule::Crab);
@@ -713,6 +733,7 @@ pub(crate) mod tests {
             state: RuleState::default(),
             blocked: false,
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
+            bone_mol: def.body.c_adult * def.body.bone_mol_per_c,
             crab: None,
             fish: None,
             slug: None, prey: Default::default(),

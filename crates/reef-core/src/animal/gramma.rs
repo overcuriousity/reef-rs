@@ -908,10 +908,12 @@ fn put(w: &mut World, at: Cell) -> Option<u64> {
     let mut f = Forager::of(&def, sp as u16, id);
     f.a.c = gd.c_bought;
     f.a.reserve = 0.5 * def.body.reserve_max * f.a.c;
+    f.bone_mol = def.body.bone_mol_per_c * f.a.c;
     place(&mut f, at);
     let c = FishState::new(starting_genome(&def, gd.seed), w.grid.w * FINE, w.grid.h * FINE);
     f.fish = Some(Box::new(c));
     w.ledger.imported.add(crate::inventory::biomass_elements().scaled(f.a.carbon()));
+    w.ledger.imported.add(f.hard_elements());
     w.animals.foragers.push(f);
     Some(id)
 }

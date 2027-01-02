@@ -45,6 +45,7 @@ represents = { value = 1, unit = "real animals per simulated animal", source = "
 scent = { value = [-0.3, 0.6, -0.5, 0.2], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
 
 [body]
+carrion = { value = 1.0, unit = "preference 0 to 1", source = "as the amphipod" }
 c_adult = { value = 2.5e-5, unit = "mol C per head (structure)", source = "derived 2026-12-11: adults 3 to 12 mg wet ([LT00] and [G98] Table 3, both citing Grassle and Grassle 1976); dry mass 0.151 x wet ([S98] quoting [FL87]: DW (ug) = 150.9 BV (mm3) + 2.08, 1 mm3 about 1 mg); carbon 40 % of dry mass (assumption: no Capitella CHN data found, a generic polychaete value). A 5 mg wet worm (1.5 to 2 cm, the small end, as tank worms are seen): 0.75 mg dry, 0.30 mg C, 2.5e-5 mol C" }
 c_egg = { value = 2.2e-8, unit = "mol C per egg", source = "derived 2026-12-11, an assumption: eggs about 260 x 180 um ([LT00], secondary), 4.4e-3 mm3 as a prolate ellipsoid, at the adult's 0.151 mg dry per mm3 and 40 % carbon: 0.27 ug C. Yolky eggs are probably denser; Qian and Chia 1991 (egg energy) could not be opened" }
 reserve_max = { value = 0.4, unit = "share of structural carbon", source = "assumption, 2026-12-11: enough for one brood of brood_size eggs (0.132 of c_adult) with a buffer for upkeep, as Tisbe's (a clutch plus a margin); no reserve measure of Capitella was found" }

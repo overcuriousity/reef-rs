@@ -1383,6 +1383,7 @@ impl World {
                 cells: all.cells.iter().map(|&(s, c)| (s, c * q)).collect(),
                 particles: all.particles.iter().map(|&(at, e)| (at, e.map(|v| v * q))).collect(),
                 gut_c: 0.0,
+                corpses: all.corpses.iter().map(|&(id, t)| (id, t.map(|v| v * q))).collect(),
             };
             let qy = if eff > 0.0 { eff_y / eff } else { 0.0 };
             let (young, adult) = (part(qy), part(1.0 - qy));
@@ -1399,6 +1400,7 @@ impl World {
             if r.born > 0.0 && def.pool.as_ref().is_some_and(|d| d.first_spread > 0.0) {
                 p.hiding.births((r.born * def.body.c_egg / p.carbon()).min(1.0), self.params.animal.mutation_sigma);
             }
+            crate::animal::corpse::eat_of(&mut self.animals.corpses, &all.corpses);
             for f in 0..N_FIELDS {
                 self.pool[f] += r.d_pool[f];
             }
@@ -2241,6 +2243,12 @@ impl World {
                 self.remove_polyp(k);
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
+            Command::RemoveAnimal { id } if self.animals.corpses.iter().any(|c| c.id == id) => {
+                let k = self.animals.corpses.iter().position(|c| c.id == id).expect("the corpse is there");
+                let c = self.animals.corpses.remove(k);
+                self.ledger.exported.add(c.elements());
+                self.events.push(Event::AnimalRemoved { id, step: self.step });
+            }
             Command::RemoveAnimal { id } => {
                 let Some(k) = self.animals.foragers.iter().position(|f| f.a.id == id) else {
                     let why = if self.animals.list.iter().any(|a| a.id == id) {
@@ -2252,7 +2260,7 @@ impl World {
                 };
                 let f = self.animals.foragers.remove(k);
                 self.ledger.exported.add(crate::inventory::biomass_elements().scaled(f.carbon()));
-                self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
+                self.ledger.exported.add(f.hard_elements());
                 self.ledger.exported.add(f.gut_elements());
                 self.events.push(Event::AnimalRemoved { id, step: self.step });
             }
@@ -3060,6 +3068,7 @@ impl World {
         }
         shapes_changed |= self.foragers_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
+            self.corpses_turn(cache);
             self.water_turn(cache.vol.pool_m3, o2_share);
             shapes_changed |= crate::animal::nursery::nursery_turn(self, cache, o2_share, dt_s);
         }
@@ -3554,33 +3563,6 @@ impl World {
     fn water_turn(&mut self, pool_m3: f64, o2_share: f64) {
         use crate::animal::larvae::{drop_empty, larvae_feed, step_water_with_o2};
         let dt_s = COR_EVERY as f64 * DT_S;
-        // Empty aragonite shells dissolve slowly when water is under-saturated (omega < 1).
-        if !self.animals.shells.is_empty() && pool_m3 > 0.0 {
-            let ph = &self.params.physics;
-            let omega = crate::carbonate::solve(
-                self.pool[Field::Dic as usize] / pool_m3,
-                self.pool[Field::Alk as usize] / pool_m3,
-                self.pool[Field::Ca as usize] / pool_m3,
-                self.temp_c,
-                ph.salinity,
-                ph.rho_sw,
-            )
-            .omega_arag;
-            if omega < 1.0 {
-                let frac = ((1.0 - omega) * 0.02 * (dt_s / 86_400.0)).clamp(0.0, 1.0);
-                let mut total_d = 0.0;
-                for sh in &mut self.animals.shells {
-                    let d = sh.shell_mol * frac;
-                    sh.shell_mol -= d;
-                    total_d += d;
-                }
-                self.pool[Field::Ca as usize] += total_d;
-                self.pool[Field::Dic as usize] += total_d;
-                self.pool[Field::Alk as usize] += 2.0 * total_d;
-                self.ledger.water_o += total_d;
-                self.animals.shells.retain(|sh| sh.shell_mol >= 1e-12);
-            }
-        }
         let water = &self.animals.water;
         if water.cohorts.is_empty() && water.sperm.iter().all(|&s| s == 0.0) {
             return;
@@ -3794,6 +3776,7 @@ impl World {
                 }
             }
             apply_animal_strains(&mut self.reg, &mut self.pore, &mut self.pool, &r.d_strains);
+            crate::animal::corpse::eat_of(&mut self.animals.corpses, &ate.corpses);
             self.ledger.water_o += r.d_h2o;
             self.animals.today.ate(a.species, r.ate_c);
             let sp = a.species;
@@ -3889,9 +3872,7 @@ impl World {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(f.carbon()));
                 self.ledger.exported.add(f.gut_elements());
-                if f.shell_mol > 0.0 {
-                    self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
-                }
+                self.ledger.exported.add(f.hard_elements());
                 let rep = self.animals.represented(f.a.species);
                 self.animals.today.exported += rep;
                 self.animals.species_today_mut(f.a.species).exported += rep;
@@ -4009,7 +3990,7 @@ impl World {
         let mut body = def.body.clone();
         body.resp_25 *= crate::animal::crab::resp_mult(def, f);
         let most_c = crate::animal::crab_life::growth_limit(def, f);
-        let r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, most_c, draw, dt_s);
+        let mut r = body_step_with(def, &body, &f.a, &ate, &env, o2_share, most_c, draw, dt_s);
         if let Some(c) = f.crab.as_mut() {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
             let gained = r.d_c + r.d_reserve;
@@ -4026,7 +4007,12 @@ impl World {
             c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
         }
         let real = u64::from(def.represents);
+        // the body of a dead one stays where it is (`lay_down`) and does not become particles
+        for (field, v) in crate::food::PARTICLES.into_iter().zip(crate::animal::corpse::tissue_of(r.dead_c)) {
+            r.d_pool[field as usize] -= v;
+        }
         self.book_animal_out(&r);
+        crate::animal::corpse::eat_of(&mut self.animals.corpses, &ate.corpses);
         self.animals.today.ate(f.a.species, r.ate_c);
         {
             let sd = self.animals.species_today_mut(f.a.species);
@@ -4037,15 +4023,7 @@ impl World {
         if r.died {
             self.animals.today.died += real;
             self.animals.species_today_mut(f.a.species).died += real;
-            self.leave_shell(f);
-            // a brooding crab's eggs die with her
-            let eggs = f.crab.as_mut().and_then(|c| c.brood.take()).map_or(0.0, |b| b.carbon());
-            self.pool[Field::PomC as usize] += eggs;
-            self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
-            self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
-            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.gut()) {
-                self.pool[field as usize] += v;
-            }
+            self.die(cache, f, r.dead_c);
             return false;
         }
         f.a.c += r.d_c;
@@ -4054,6 +4032,9 @@ impl World {
         let shell_per_c = self.animals.defs[f.a.species as usize].body.shell_mol_per_c;
         if f.crab.is_none() {
             f.shell_mol += self.build_shell(cache.vol.pool_m3, r.grew_c * shell_per_c);
+        }
+        if f.fish.is_some() {
+            self.grow_bone(f, r.d_pool[Field::Po4 as usize]);
         }
         if f.crab.is_some() {
             // a crab's shell grows only at its moults
@@ -5125,6 +5106,9 @@ impl World {
             }
         }
         self.animals.pools.sort_by_key(|p| (p.slot, p.species));
+        for slot in self.animals.corpses.iter_mut().flat_map(|c| &mut c.slots) {
+            *slot = new_of_old[*slot as usize] as u32;
+        }
     }
 
     /// Tells the world that fine cells of `layer` were taken or freed by a coral. Every change
@@ -13550,7 +13534,8 @@ mod keeper_animals {
         }
         assert!(w.animals.foragers.is_empty(), "trochus should die");
         assert_eq!(w.animals.shells.len(), 1, "dead trochus should leave an empty shell");
-        assert!((w.animals.shells[0].shell_mol - 0.021).abs() < 1e-12);
+        // (the boring microbes have had at most a minute of it)
+        assert!((w.animals.shells[0].shell_mol - 0.021).abs() < 1e-7);
         let sh = w.animals.shells[0];
         assert!(
             matches!(

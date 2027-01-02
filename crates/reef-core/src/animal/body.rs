@@ -38,6 +38,9 @@ pub struct Intake {
     pub particles: Vec<(Option<usize>, [f64; 3])>,
     /// Biomass already in its gut (a crab's prey, `CrabState::gut_c`), mol C.
     pub gut_c: f64,
+    /// Soft tissue of corpses: (whose, [C, N, P] mol); who books the meal takes it from them
+    /// (`corpse::eat_of`).
+    pub corpses: Vec<(u64, [f64; 3])>,
 }
 
 /// Where an animal breathes and gives off what it gives off, and what it meets there.
@@ -242,6 +245,9 @@ pub(crate) fn digest(ate: &Intake, assim: f64, out: &mut AnimalOut, here: &mut [
         (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
     }
     (c_in, n_in, p_in) = (c_in + ate.gut_c, n_in + ate.gut_c * RN, p_in + ate.gut_c * RP);
+    for &(_, [c, n, p]) in &ate.corpses {
+        (c_in, n_in, p_in) = (c_in + c, n_in + n, p_in + p);
+    }
     out.ate_c = c_in;
     let waste = 1.0 - assim;
     here[Field::PomC as usize] += waste * c_in;
@@ -383,8 +389,13 @@ pub(crate) fn graze_heads(
     let films = reachable_c(w, cache, slot, &def.diet, !def.deposit);
     let pore = [Field::PomC, Field::PomN, Field::PomP]
         .map(|f| w.pore.f[f as usize].get(slot).copied().unwrap_or(0.0).max(0.0));
+    let w_dead = def.body.carrion;
+    let dead: Vec<(u64, [f64; 3])> =
+        if w_dead > 0.0 && !w.animals.corpses.is_empty() { super::corpse::at_slot(w, slot).collect() } else { Vec::new() };
     let offered: f64 =
-        films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>() + wp * pore[0];
+        films.iter().map(|(i, c)| film_weight(&def.diet, &w.reg.strains[*i]) * c).sum::<f64>()
+            + wp * pore[0]
+            + w_dead * dead.iter().map(|(_, t)| t[0]).sum::<f64>();
     if offered <= 0.0 {
         return ate;
     }
@@ -397,6 +408,10 @@ pub(crate) fn graze_heads(
     if wp > 0.0 && pore[0] > 0.0 {
         let share = (most * wp / offered).min(cap);
         ate.particles.push((Some(slot), pore.map(|v| v * share)));
+    }
+    for (id, tissue) in dead {
+        let share = (most * w_dead / offered).min(cap);
+        ate.corpses.push((id, tissue.map(|v| v * share)));
     }
     ate
 }
@@ -646,7 +661,7 @@ mod tests {
     fn meal(def: &AnimalDef) -> Intake {
         let c = def.body.graze_rate * COR_S;
         let n = c * crate::inventory::BIOMASS_N_PER_C;
-        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], gut_c: 0.0 }
+        Intake { films: vec![(0, 3, c)], cells: vec![(1, 0.2 * c)], particles: vec![(None, [0.3 * c, 0.5 * n, 0.0])], ..Intake::default() }
     }
 
     #[test]

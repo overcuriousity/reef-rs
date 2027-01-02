@@ -65,6 +65,21 @@ impl Place {
         }
     }
 
+    /// The surface slot an animal here feeds from.
+    pub(crate) fn slot(self, w: &World) -> Option<u32> {
+        let (x, y) = (self.x as usize, self.y as usize);
+        let spot = match self.side {
+            Side::Rock => where_is(w, Layer3::Rock, x, y),
+            Side::Front => where_is(w, Layer3::Front, x, y),
+            Side::Face => face_spot(w, x, y),
+            Side::Glass => return None,
+        };
+        match spot {
+            Spot::Surface { slot } => u32::try_from(slot).ok(),
+            _ => None,
+        }
+    }
+
     /// The places next to this one. The pane is only ever left, as a crab does not climb it.
     fn next(self, w: &World) -> impl Iterator<Item = Place> + '_ {
         const ABOUT: [(i32, i32); 8] = [(0, 1), (1, 0), (-1, 0), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];

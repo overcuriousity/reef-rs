@@ -131,6 +131,7 @@ impl Animals {
             state: f.state,
             blocked: f.blocked,
             shell_mol: f.shell_mol,
+            bone_mol: 0.0,
             crab: f.crab,
             fish: None,
             slug: None, prey: Default::default(),

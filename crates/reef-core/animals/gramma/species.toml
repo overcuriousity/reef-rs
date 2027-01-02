@@ -25,6 +25,7 @@ species = "elasmopus"
 species = "capitella"
 
 [body]
+bone_mol_per_c = { value = 5.7e-3, unit = "mol apatite per mol structural C", source = "derived: bones hold 65 % of a fish's phosphorus (46 to 81 % in Hendrixson et al. 2006), which is 3 % of its dry weight (2 to 4 % there): 0.017 mol P per mol C, three to an apatite" }
 c_adult = { value = 5.9e-2, unit = "mol C per head (structure)", source = "derived: 6.3 g wet at 8 cm (FishBase's length-weight figures for Gramma loreto, read 2026-12-27), a quarter of it dry and 45 % of that carbon (assumptions)" }
 c_egg = { value = 1.0e-6, unit = "mol C per egg", source = "assumption; it does not breed here" }
 reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the crab" }

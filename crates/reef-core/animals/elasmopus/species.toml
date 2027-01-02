@@ -50,6 +50,7 @@ touches_anemones = { value = true, unit = "flag", source = "the design 2026-12-1
 scent = { value = [0.1, 0.7, 0.6, -0.4], unit = "-", source = "author's call (a species' fixed scent, as Tisbe's)" }
 
 [body]
+carrion = { value = 1.0, unit = "preference 0 to 1", source = "keepers see pods and bristle worms strip dead fish to the bones (design 2027-01-02-corpses-and-decay-design.md)" }
 c_adult = { value = 6.6e-5, unit = "mol C per head (structure)", source = "derived 2026-12-11: E. pectenicrus 8.4 mg wet, water 66.7 % ([VA2021] read 2026-12-11), 2.8 mg dry; carbon 28.2 % of dry mass (mean of five gammarids, [GG2009] abstract read 2026-12-11): 0.79 mg C, 6.6e-5 mol C. The low end of 6.6e-5 to 1.3e-4 (see the head of this file)" }
 c_egg = { value = 1.2e-7, unit = "mol C per newborn", source = "borrowed from Parhyale, derived 2026-12-11: development is direct, the young leave the brood pouch as small adults ([VA2021], [KAO2016]); a P. hawaiensis hatchling is 0.02 mg wet ([LA2025a] read 2026-12-11), at [VA2021]'s 26.1 % dry and [GG2009]'s 28.2 % carbon 1.5 ug C. No egg or hatchling mass of Elasmopus was found" }
 reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, 2026-12-11: a brood of brood_size young costs 0.012 of c_adult; the rest is a buffer for upkeep (no reserve measure of an amphipod was found)" }

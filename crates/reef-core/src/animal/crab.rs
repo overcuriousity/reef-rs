@@ -9,6 +9,7 @@ use crate::animal::body::{intake_scale, speed_scale};
 use crate::animal::brain::*;
 use crate::animal::crab_life;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
+use crate::animal::corpse;
 use crate::animal::route::{self, Place, Side};
 use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
@@ -304,6 +305,8 @@ pub(crate) struct Around {
     pub prey_n: u32,
     pub coral: Option<CoralNear>,
     pub mate: Option<(f32, f32, Layer3)>,
+    /// The slots under the nearest corpse it smells, and how far off that lies, fine cells.
+    pub corpse: Option<(Vec<u32>, f32)>,
 }
 
 impl Around {
@@ -328,6 +331,7 @@ impl Around {
             prey_n,
             coral: coral_near(w, &f.a, reach),
             mate: crab_life::mate_near(w, def, f),
+            corpse: corpse::smelt(w, &f.a, CORPSE_SCENT).filter(|_| def.body.carrion > 0.0).map(|(c, d)| (c.slots.clone(), d)),
         }
     }
 
@@ -355,6 +359,9 @@ impl Around {
             x[CIN_DOING + c.opt as usize] = 1.0;
         }
         x[CIN_FOOD_HERE] = squash(s[SIN_FOOD_HERE]);
+        if let Some((_, far)) = &self.corpse {
+            x[CIN_FOOD_HERE] = x[CIN_FOOD_HERE].max(1.0 - far / CORPSE_SCENT);
+        }
         let (gx, gy) = (s[SIN_TASTE_RIGHT] - s[SIN_TASTE_LEFT], s[SIN_TASTE_DOWN] - s[SIN_TASTE_UP]);
         x[CIN_TASTE_GRADIENT] = squash((gx * gx + gy * gy).sqrt());
         x[CIN_PREY] = self.prey_n as f32 / 5.0;
@@ -629,6 +636,10 @@ const HUNT_AT: f32 = 3.0;
 const MATE_AT: f32 = 1.0;
 /// The longest way he goes to her, fine cells (author's call: twice as far as he smells her).
 const MATE_WAY: usize = 200;
+/// It smells a corpse from so far, and goes at most so long a way to it, fine cells (assumptions: 30 and
+/// 60 cm).
+const CORPSE_SCENT: f32 = 100.0;
+const CORPSE_WAY: usize = 200;
 const SALT_CHOOSE: u64 = 0xC4AB_0001;
 const SALT_WALK: u64 = 0xC4AB_0002;
 const SALT_STRIKE: u64 = 0xC4AB_0003;
@@ -727,7 +738,8 @@ fn crab_outputs(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forager, arou
     let mut o = match c.opt {
         Opt::Shelter => return to_shelter(cache, c, &walker),
         Opt::Graze => {
-            let mut o = walker.graze(&around.s);
+            let corpse = around.corpse.as_ref().and_then(|(slots, _)| walker.to_slots(slots));
+            let mut o = corpse.unwrap_or_else(|| walker.graze(&around.s));
             o[SOUT_EAT] = 1.0;
             o
         }
@@ -820,6 +832,17 @@ impl Walker<'_> {
             o[SOUT_CROSS] = if self.a.layer == Layer3::Rock { 1.0 } else { 0.0 };
         }
         o
+    }
+
+    /// The way over the surfaces to the nearest of `slots`, standing still on it; `None` where none leads
+    /// there.
+    fn to_slots(&self, slots: &[u32]) -> Option<[f32; S_OUT]> {
+        if let Some(o) = route::landing(self.w, self.a) {
+            return Some(o);
+        }
+        let on = |p: Place| p.slot(self.w).is_some_and(|s| slots.contains(&s));
+        let way = route::way(self.w, Place::of(self.w, self.a)?, CORPSE_WAY, on)?;
+        Some(route::follow(self.w, self.a, &way))
     }
 
     /// Up the taste of its food, slower where there is much, as the trochus's rule does with its

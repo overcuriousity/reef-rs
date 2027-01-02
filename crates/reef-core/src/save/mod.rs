@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn a_format_29_fish_has_met_nobody_and_what_it_learns_is_saved() {
+    fn a_format_29_fish_gets_bones_has_met_nobody_and_what_it_learns_is_saved() {
         let dir = temp_dir("format29keeper");
         let path = dir.join("w.reef");
         let mut w = small_world(3);
@@ -750,7 +750,12 @@ mod tests {
         write_as(&path, 29, &postcard::to_allocvec(&v29::World::from_world(w.clone())).unwrap());
         let (back, from, notes) = load_noted(&path).unwrap();
         assert_eq!((from, notes), (29, vec![v29::NOTE.to_string()]));
-        assert!(back.to_bytes() == w.to_bytes(), "nothing else changes");
+        let bones = w.animals.foragers.last().unwrap().bone_mol;
+        assert!(bones > 0.0 && back.animals == w.animals);
+        // (they come in from outside)
+        let mut want = w.clone();
+        want.ledger.imported.add(crate::animal::corpse::bone_elements(bones));
+        assert!(back.to_bytes() == want.to_bytes(), "nothing else changes");
         w.apply(crate::equipment::Command::Presence { x: 40, y: 20 }).unwrap();
         w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap().keeper.trust = 0.4;
         save(&w, &path).unwrap();

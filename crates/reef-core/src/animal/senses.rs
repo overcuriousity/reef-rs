@@ -356,6 +356,9 @@ fn film_food(w: &World, cache: &Cache, def: &AnimalDef, slot: usize) -> f64 {
     }
     if pore > 0.0 {
         food += particle_weight(&def.diet) * pom / pore;
+        if def.body.carrion > 0.0 && !w.animals.corpses.is_empty() {
+            food += def.body.carrion * crate::animal::corpse::at_slot(w, slot).map(|(_, t)| t[0]).sum::<f64>() / pore;
+        }
     }
     food
 }

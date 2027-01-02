@@ -54,6 +54,7 @@ stage = "Young"
 species = "berghia"
 
 [body]
+carrion = { value = 1.0, unit = "preference 0 to 1", source = "as the amphipod; that it eats the dead of its own kind too is an assumption" }
 c_adult = { value = 4.0e-3, unit = "mol C per head (structure)", source = "derived: 0.5 g wet (above), 33 % dry (whole Carcinus maenas, MEPS 667:99), 65 % of that organic (its energy content per dry and ash-free dry weight), the note 2.2; 45 % carbon of organic matter is an assumption: 48 mg C" }
 c_egg = { value = 2.5e-7, unit = "mol C per egg", source = "derived: Leptodius eggs of 0.36 mm (PeerJ 12:e16916, the note 2.7), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions): 3 ug C." }
 reserve_max = { value = 0.3, unit = "share of structural carbon", source = "assumption, as the trochus: no reserve share of a small crab was found" }

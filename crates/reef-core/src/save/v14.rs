@@ -268,6 +268,7 @@ impl Animals {
                     state: crate::animal::rule::RuleState::default(),
                     blocked: f.blocked,
                     shell_mol: 0.0,
+                    bone_mol: 0.0,
                     crab: None,
                     fish: None,
                     slug: None, prey: Default::default(),
