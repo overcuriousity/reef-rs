@@ -133,3 +133,20 @@ young, which the model lacked (`docs/params-changelog.md`, "some hatch as crawli
 The tank of seed 11 was stopped on day 86 and that of seed 12 on day 50, with no slug, egg or young left; seed 10 ran to day 90, with only starving young and no anemone.
 
 **Repeat from day 30 with young that search for food** (`docs/params-changelog.md`, "the young search for food"): the same three tanks and the same four questions, written before the start.
+
+**Result of the repeat, 2027-01-02.**
+
+| seed | cleared | last grown slug gone | anemones at the end | crawling and settled young, all | of these grown up | corals dead | crabs, day 30 to the end |
+|---|---|---|---|---|---|---|---|
+| 10 | day 68 (before: 73) | day 71 | 0 | 8,513 | 0 | 0 of 3 | 4 to 3 |
+| 11 | no (before: no) | day 89 | 3 | 7,435 | 0 | 0 of 3 | 4 to 4 |
+| 12 | day 47 (before: 44) | day 50 | 0 | 1,360 | 0 | 0 of 3 | 4 to 4 |
+
+1. The same two tanks are cleared, about as fast. In the third, one slug was left from day 61 on, did not keep up with the growth of three large anemones and starved on day 89.
+2. Still no young slug grew up. They do find food now: up to 885 of those alive at a time had eaten, and the oldest lived 26 days instead of a few. But hundreds share one small anemone, which is gone
+   within days, and none was ever more than 4 % heavier than an egg; they become slugs of their own at 78 times an egg. Two things in the model speak against them: a group shares its food equally, where in culture
+   larger ones take most of it and outgrow the others; and five grown slugs have eaten nearly all small anemones by day 30.
+3. The slugs went as before: most to crabs, above all once hungry.
+
+The tanks of seed 10 (day 74) and 12 (day 52) were stopped earlier than announced, with eggs and young left but neither a grown slug nor an anemone: nothing could grow up there any more. Seed 11 was stopped on day 89,
+empty of slugs. The cloud machine restarted once; the runs went on from their saves.
