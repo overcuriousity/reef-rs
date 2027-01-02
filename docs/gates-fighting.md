@@ -27,3 +27,25 @@ Recorded without a condition: deaths, bites, harm, what each fish knows of the o
 the others they threatened each other for hours. Nothing in the body ended a fight, a neighbour resting in its own hole counted as one that wants the fish's hole, and the learning overshot. Corrected
 and tried for one day on seed 7, which is not in the test, the attacks are short again. Conditions, tanks and food are unchanged; all twelve runs start anew. The data of the
 broken-off runs: `fighting/early-test/broken-off/` in the project's files.
+
+**Result, 2027-01-02: missed.** All twelve runs went the full five days. Attacks by each condition:
+
+| | seed 13 | seed 14 | seed 15 | |
+|---|---|---|---|---|
+| 1. on a fish as heavy or lighter, of all | 679 of 791 (86 %) | 724 of 843 (86 %) | 497 of 921 (54 %) | missed in all |
+| 2. middling, day 1 and day 5 | 41, 31 | 45, 14 | 51, 34 | held in 14 only, where one of the three fish was dead by then |
+| 3. scarce, middling, plenty | 177, 156, 143 | 169, 162, 155 | 203, 183, 187 | missed in all |
+| 4. per fish and day, middling and six | 10.4, 11.7 | 11.3, 12.2 | 12.2, 11.7 | held in 15 only |
+
+Recorded: 0 to 5 bites a day, no quarrel without end. One fish died in all four runs of seed 14, in the same step, and one in the run of six of seeds 13 and 15 each. None was starving; each carried 3 to 7 %
+harm a day, which here only bites leave (the fish on top carries none).
+
+What the data show:
+
+- A first lucky win lasts. In seed 15 the second fish, 30 % lighter, ruled over the heaviest in all three runs of three, because what is remembered of a rival (up to 2) outweighs the
+  difference in weight (0.35 there). Wild grammas keep a strict order of size. In the runs of six the lighter attackers weighed 61 to 90 % of their targets.
+- The loser comes back. It makes off when attacked, but where it goes next does not depend on where it was beaten.
+- The meals did not make food scarce. The fish live on the tank's small animals as well, and their reserves were alike in all runs. In a look at seed 13 until 16:40 of day 1, 42 of 63
+  attacks were (also) about a hole.
+- That six fish fight less each was a guess of the design, from keepers' advice; no source gives a number. There were 4 or 5 holes for the
+  six, and the design itself says that fish fight more where holes run short.
