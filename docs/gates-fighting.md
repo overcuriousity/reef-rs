@@ -69,3 +69,21 @@ only the meals feed the fish. All three, in all three seeds:
 
 The old condition 4 (six fight less each than three) no longer decides: it rested on no source, and six fish for 4 or 5 holes lack holes, where the design expects more fights. It is counted as first written all the same. Deaths
 are recorded on their own.
+
+**Result of the repeat, 2027-01-02: one condition held, two missed.** Fifteen runs, all five days long:
+
+| | seed 13 | seed 14 | seed 15 | |
+|---|---|---|---|---|
+| 1. on a fish as heavy or lighter, of all | 656 of 672 (98 %) | 639 of 649 (98 %) | 711 of 715 (99 %) | held in all |
+| 2. middling, day 1 and day 5 | 47, 34 | 36, 39 | 39, 32 | missed in all |
+| 3. scarce, middling, plenty, hours after meals | 5, 16, 43 | 5, 12, 36 | 10, 10, 44 | missed in all: the more food, the more attacks |
+| old 4. per fish and day, middling and six | 11.9, 11.0 | 12.2, 10.8 | 12.3, 11.4 | as first written it would have held in all |
+
+**Deaths: none in 15 runs** (before: 6 in 12), and no fish carried more than 0.5 % harm a day. That follows from the lower `bite_injury`, which is an assumption, so it is no evidence for it. Three fish gave each other 0 to 9 bites in the five days, about as
+many as before.
+
+What the data show:
+
+- The order of size stands from the first day, so there is little left to settle, and the chasing goes on: about 12 attacks per fish and day where there are small animals to eat, 2 to 6 where there are none.
+- Attacks follow the food in sight. Even the plentiful meal drifts by in portions, so at any moment there is seldom enough in sight for two. The falling side of the curve was not reached.
+- Conditions 2 and 3 were taken from other fish (damselfish, cichlids). For grammas only the order of size and the chasing over feeding places are reported, and both are seen here.
