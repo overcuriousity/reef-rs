@@ -96,6 +96,9 @@ bite_pain = { value = 0.05, unit = "harm of that size would hurt so, for a biter
 bite_injury = { value = 0.5, unit = "share of the pain that is harm", source = "assumption" }
 threat_resp_mult = { value = 4.0, unit = "times its resting breathing", source = "assumption: gaping and spread fins raise the breathing of Betta splendens (Castro et al. 2012); the amount was not read" }
 chase_resp_mult = { value = 8.0, unit = "times its resting breathing", source = "assumption: near the most a small reef fish can breathe" }
+spent_threat_s = { value = 900.0, unit = "s, for a grown one", source = "assumption" }
+spent_chase_s = { value = 120.0, unit = "s, for a grown one", source = "assumption: fish tire of bursts within minutes" }
+rest_half_s = { value = 1800.0, unit = "s", source = "assumption: fish need an hour to several to recover from bursts" }
 lr = { value = 0.1, unit = "-", source = "author's call" }
 trace_decay = { value = 0.95, unit = "-", source = "author's call: credit for about three minutes" }
 

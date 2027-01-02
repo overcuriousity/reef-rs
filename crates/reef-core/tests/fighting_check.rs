@@ -36,6 +36,7 @@ fn rivals() {
     w.animals.foragers.clear();
     let holes = gramma::holes(&w);
     let gut_share = w.animals.defs.iter().find_map(|d| d.gramma.as_ref()).expect("the gramma").gut_share;
+    let trace = text("TRACE", "0") == "1";
     let mut guts = 0.0;
     for (i, by) in weights.iter().enumerate() {
         gramma::add(&mut w, holes[i * holes.len() / weights.len()].0).expect("a fish");
@@ -71,6 +72,11 @@ fn rivals() {
                     if f.a.c >= its { down += 1 } else { up += 1 }
                     by_hour[hour] += 1;
                     *pairs.entry(format!("{}>{}", f.a.id, now.0.unwrap_or(0))).or_default() += 1;
+                }
+                if trace && now.1 != Stance::LetBe {
+                    let o = w.animals.foragers.iter().find(|o| Some(o.a.id) == now.0);
+                    let at = o.map(|o| ((o.a.x - f.a.x).hypot(o.a.y - f.a.y), o.fish.as_ref().map(|k| (k.hidden, k.home, k.contest.stance))));
+                    println!("{} {} {:?} hidden {} home {:?} doing {:?} pain {:.2} harm {:.2} rival {:?} {at:?}", w.step, f.a.id, now.1, c.hidden, c.home, c.doing, c.contest.pain, f.a.harm, now.0);
                 }
                 before.insert(f.a.id, now);
                 let was = harm.insert(f.a.id, f.a.harm).unwrap_or(f.a.harm);

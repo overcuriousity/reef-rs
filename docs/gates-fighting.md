@@ -22,3 +22,8 @@ An attack is counted when a fish begins one; going on with it in the next steps 
 4. fewer attacks per fish and day in the run of six than in the middling run.
 
 Recorded without a condition: deaths, bites, harm, what each fish knows of the others, hours without a hole. A failed condition goes to the owner before anything is changed.
+
+**First try, 2027-01-02: broken off on day 1 of seed 13, for faults in the program.** In the run of six, fish attacked each other for 10,000 of 44,000 steps without end, and in
+the others they threatened each other for hours. Nothing in the body ended a fight, a neighbour resting in its own hole counted as one that wants the fish's hole, and the learning overshot. Corrected
+and tried for one day on seed 7, which is not in the test, the attacks are short again. Conditions, tanks and food are unchanged; all twelve runs start anew. The data of the
+broken-off runs: `fighting/early-test/broken-off/` in the project's files.

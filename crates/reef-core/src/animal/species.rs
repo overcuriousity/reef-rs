@@ -1070,7 +1070,7 @@ impl AnimalDef {
             for (what, v) in &d.numbers()[2..6] {
                 share(what, *v)?;
             }
-            for (what, v) in &d.numbers()[8..] {
+            for (what, v) in &d.numbers()[11..] {
                 share(what, *v)?;
             }
         }

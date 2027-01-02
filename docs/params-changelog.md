@@ -3674,3 +3674,9 @@ Written before any run of a tank day that uses it. Design: `docs/superpowers/spe
 - A bite of an equal hurts as 0.05 of harm would and does half of that as harm. It is no fright: a bitten gramma chooses what to do.
 - Of two grammas at one hole the heavier no longer simply has it: the one that holds it keeps it until it gives way. One without a hole tries for a held one unless it expects to lose.
 - A gramma alone lives exactly as before (test `alone_a_fish_lives_as_if_it_could_not_fight`).
+
+**Changed the same day after an outcome was seen** (the broken-off first try in `docs/gates-fighting.md`):
+
+- New: `spent_threat_s` 900, `spent_chase_s` 120, `rest_half_s` 1800. Threats, attacks and flights tire a fish; spent, it swims half as fast, its bite does not land, and it is inclined to stop or give way. Assumptions.
+- A rival that rests in its own hole is a neighbour and does not count as one that wants the fish's.
+- Learning: a step is cut that would overshoot its own surprise (as the crab's network does), `lr` is 0.1, and a reward an hour away counts 0.37 (before: a day away).

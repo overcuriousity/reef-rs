@@ -43,6 +43,11 @@ pub struct FighterDef {
     /// How many times its resting breathing it breathes while it threatens, and while it attacks or flees.
     pub threat_resp_mult: f64,
     pub chase_resp_mult: f64,
+    /// How long a grown one can threaten, and attack or flee, until it is spent, s (in proportion to its length), and how long
+    /// it rests until half of that is gone.
+    pub spent_threat_s: f64,
+    pub spent_chase_s: f64,
+    pub rest_half_s: f64,
     /// How fast it learns from reward, and how much of a choice's credit is left at the next step.
     pub lr: f64,
     pub trace_decay: f64,
@@ -50,7 +55,7 @@ pub struct FighterDef {
 
 impl FighterDef {
     /// Every number with its name, for the species' check.
-    pub fn numbers(&self) -> [(&'static str, f64); 10] {
+    pub fn numbers(&self) -> [(&'static str, f64); 13] {
         [
             ("fighter.notice_fine", f64::from(self.notice_fine)),
             ("fighter.reach_fine", f64::from(self.reach_fine)),
@@ -60,6 +65,9 @@ impl FighterDef {
             ("fighter.bite_injury", self.bite_injury),
             ("fighter.threat_resp_mult", self.threat_resp_mult),
             ("fighter.chase_resp_mult", self.chase_resp_mult),
+            ("fighter.spent_threat_s", self.spent_threat_s),
+            ("fighter.spent_chase_s", self.spent_chase_s),
+            ("fighter.rest_half_s", self.rest_half_s),
             ("fighter.lr", self.lr),
             ("fighter.trace_decay", self.trace_decay),
         ]
@@ -89,7 +97,7 @@ pub fn loss(food: f64, room: f64, its_room: f64) -> f64 {
 }
 
 /// What the network reads.
-pub const N_IN: usize = 17;
+pub const N_IN: usize = 19;
 /// Food at stake that reads as half, days of upkeep (author's call: a thirtieth of a meal).
 const FOOD_HALF: f32 = 0.03;
 /// How a difference in weight reads as the chance to win (author's call: twice as heavy and it is nearly sure).
@@ -110,8 +118,9 @@ const OVER_S: f64 = 60.0;
 const PAIN_HALF_S: f64 = 60.0;
 /// Pain that reads as half.
 const PAIN_HALF: f32 = 0.05;
-/// What a reward a day away is worth (as the network's of the crab).
-const DISCOUNT_PER_DAY: f64 = 0.37;
+/// What a reward an hour away is worth (author's call: a quarrel is over within the hour, and what life costs for the rest
+/// of the day is none of its doing).
+const DISCOUNT_PER_HOUR: f64 = 0.37;
 /// The most one surprise counts, days of upkeep, and the largest weight.
 const DELTA_MAX: f32 = 10.0;
 const W_MAX: f32 = 12.0;
@@ -139,6 +148,8 @@ const LEANING: [[f32; 3]; N_IN] = [
     [ 0.0,  4.0,  0.0],  // it threatened, and the rival is still there
     [-8.0, -10.0, 0.0],  // the rival gives way
     [ 0.0,  0.0,  0.0],  // how near it is
+    [-10.0, -14.0, 0.0], // tired
+    [ 0.0,  0.0,  6.0],  // tired, and threatened or attacked
 ];
 
 /// What an animal knows of its rivals, what it does about one now, and its network. Format 30.
@@ -163,6 +174,8 @@ pub struct Contest {
     decided: bool,
     /// How much the bites it took still hurt.
     pub pain: f32,
+    /// How spent it is by threats, attacks and flights, 0 to 1; rest brings it back.
+    pub tired: f32,
     /// Breathing for threats and chases since the last body step, resting breathing times s.
     pub effort_s: f64,
     /// How much better (above 0) or worse it thinks it does than its weight says: in general, and against each rival it
@@ -186,6 +199,7 @@ impl Default for Contest {
             hostile: false,
             decided: false,
             pain: 0.0,
+            tired: 0.0,
             effort_s: 0.0,
             of_itself: 0.0,
             known: Vec::new(),
@@ -215,7 +229,8 @@ impl Contest {
         let stays = self.with == Some(r.id) && self.stance.hostile() && !yields;
         [
             1.0, win, lose, food, hole, food * win, food * lose, hole * win, hole * lose, threat, threat * win, threat * lose,
-            self.pain / (self.pain + PAIN_HALF), harm, f32::from(u8::from(stays)), f32::from(u8::from(yields)), r.near,
+            self.pain / (self.pain + PAIN_HALF), harm, f32::from(u8::from(stays)), f32::from(u8::from(yields)), r.near, self.tired,
+            self.tired * threat,
         ]
     }
 
@@ -240,14 +255,19 @@ impl Contest {
         if self.credit.is_empty() {
             return;
         }
-        let keep = DISCOUNT_PER_DAY.powf(dt_s / 86_400.0) as f32;
+        let keep = DISCOUNT_PER_HOUR.powf(dt_s / 3600.0) as f32;
         let v = x.map_or(0.0, |x| x.iter().zip(&self.value).map(|(a, b)| a * b).sum::<f32>());
         let delta = (reward + keep * v - self.last_v).clamp(-DELTA_MAX, DELTA_MAX);
         self.last_v = v;
         if on && delta.is_finite() {
-            for (w, c) in self.weights.iter_mut().zip(&self.credit).chain(self.value.iter_mut().zip(&self.value_credit)) {
-                *w = (*w + d.lr as f32 * delta * c).clamp(-W_MAX, W_MAX);
-            }
+            // a step that would overshoot its own surprise is cut, as in `crab_net::learn`
+            let step = |credit: &[f32], kappa: f32| {
+                let (lr, size) = (d.lr as f32, credit.iter().map(|c| c.abs()).sum::<f32>());
+                delta * lr / (kappa * lr * delta.abs().max(1.0) * size).max(1.0)
+            };
+            let (by, by_value) = (step(&self.credit, 3.0), step(&self.value_credit, 2.0));
+            self.weights.iter_mut().zip(&self.credit).for_each(|(w, c)| *w = (*w + by * c).clamp(-W_MAX, W_MAX));
+            self.value.iter_mut().zip(&self.value_credit).for_each(|(w, c)| *w = (*w + by_value * c).clamp(-W_MAX, W_MAX));
         }
         let keep = keep * d.trace_decay as f32;
         let mut most = 0.0f32;
@@ -333,13 +353,21 @@ impl Contest {
         s
     }
 
-    /// Books the breathing of its stance for `dt_s`, above the `active` times its rest it breathes anyway.
-    pub fn strain(&mut self, d: &FighterDef, active: f64, dt_s: f64) {
-        let mult = match self.stance {
-            Stance::LetBe => return,
-            Stance::Threaten => d.threat_resp_mult,
-            Stance::Attack | Stance::GiveWay => d.chase_resp_mult,
+    /// What its stance costs its body in `dt_s`: breathing above the `active` times its rest it breathes anyway, and strength;
+    /// it is as long as `length` grown ones. Letting be, it rests.
+    pub fn strain(&mut self, d: &FighterDef, active: f64, length: f64, dt_s: f64) {
+        let (mult, lasts_s) = match self.stance {
+            Stance::LetBe => {
+                if self.tired > 0.0 {
+                    let left = self.tired * (-std::f64::consts::LN_2 * dt_s / d.rest_half_s).exp() as f32;
+                    self.tired = if left < LEAST { 0.0 } else { left };
+                }
+                return;
+            }
+            Stance::Threaten => (d.threat_resp_mult, d.spent_threat_s),
+            Stance::Attack | Stance::GiveWay => (d.chase_resp_mult, d.spent_chase_s),
         };
+        self.tired = (self.tired + (dt_s / (lasts_s * length.max(0.1))) as f32).min(1.0);
         self.effort_s += (mult - active).max(0.0) * dt_s;
     }
 
@@ -369,7 +397,7 @@ impl Contest {
     pub fn check(&self) -> Result<(), String> {
         let long = |v: &Vec<f32>, n: usize| v.is_empty() || v.len() == n;
         let all = self.weights.iter().chain(&self.credit).chain(&self.value).chain(&self.value_credit);
-        let one = [self.last_v, self.reward, self.pain, self.of_itself];
+        let one = [self.last_v, self.reward, self.pain, self.tired, self.of_itself];
         let fine = all.chain(&one).chain(self.known.iter().map(|k| &k.1)).all(|v| v.is_finite());
         let sized = long(&self.weights, 3 * N_IN) && long(&self.credit, 3 * N_IN) && long(&self.value, N_IN) && long(&self.value_credit, N_IN);
         let times = [self.since_s, self.effort_s].iter().all(|v| v.is_finite() && *v >= 0.0);
@@ -508,6 +536,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_long_standoff_that_costs_little_does_not_upset_what_it_learned() {
+        let d = fighter();
+        let mut c = Contest::default();
+        let mut rng = crate::rng::Rng::new(7, 8, 9);
+        let r = Rival { food: 1.0, hole: true, to_me: Some(Stance::Threaten), ..rival(0.0) };
+        for k in 0..20_000 {
+            c.meet(&d, Some(&r), 0.0, rng.unit(), 10.0, true);
+            c.strain(&d, 2.5, 0.6, 10.0);
+            // (a body step a minute: what it burns)
+            c.reward -= if k % 6 == 0 { 0.003 } else { 0.0 };
+        }
+        // it expects no more than what comes: 0.18 of a day's upkeep in the hour
+        let v: f32 = c.read(&r, 0.0).iter().zip(&c.value).map(|(x, v)| x * v).sum();
+        assert!((-0.4..0.0).contains(&v), "{:?}", c.value);
+        let most = |s: usize| (0..N_IN).map(|i| (c.weight(i, s) - LEANING[i][s - 1]).abs()).fold(0.0, f32::max);
+        assert!((1..4).all(|s| most(s) < 3.0), "{} {} {}", most(1), most(2), most(3));
+    }
+
+    #[test]
+    fn two_equals_at_one_hole_end_it_before_long_and_rest() {
+        let d = fighter();
+        let mut rng = crate::rng::Rng::new(4, 5, 6);
+        let mut long = 0;
+        for _ in 0..50 {
+            let mut both = [Contest::default(), Contest::default()];
+            let mut last = [None, None];
+            let steps = (1..=360).find(|_| {
+                let now = [0, 1].map(|k: usize| {
+                    let r = Rival { id: 1 - k as u64, hole: true, to_me: last[1 - k], ..rival(0.0) };
+                    let s = both[k].meet(&d, Some(&r), 0.0, rng.unit(), 10.0, true);
+                    both[k].strain(&d, 2.5, 0.6, 10.0);
+                    Some(s)
+                });
+                last = now;
+                now.contains(&Some(Stance::GiveWay))
+            });
+            long += u32::from(steps.is_none_or(|n| n > 90));
+            both[0].stance = Stance::LetBe;
+            (0..2000).for_each(|_| both[0].strain(&d, 2.5, 0.6, 10.0));
+            assert_eq!(both[0].tired, 0.0);
+        }
+        assert!(long <= 5, "{long} of 50 over a quarter of an hour");
+    }
+
+    #[test]
     fn alone_nothing_of_it_changes() {
         let mut c = Contest::default();
         for _ in 0..5 {
@@ -523,7 +596,7 @@ pub(crate) mod tests {
         assert!((f64::from(bite_pain(&d, 1.0, 1.0)) - d.bite_pain).abs() < 1e-9);
         assert!(bite_pain(&d, 2.0, 1.0) > bite_pain(&d, 1.0, 1.0) && bite_pain(&d, 1e9, 1.0) == 1.0);
         let mut c = Contest { stance: Stance::Attack, ..Contest::default() };
-        c.strain(&d, 2.5, 10.0);
+        c.strain(&d, 2.5, 1.0, 10.0);
         assert!((c.effort_s - (d.chase_resp_mult - 2.5) * 10.0).abs() < 1e-9);
         c.bitten(0.05, 5.0);
         assert!((c.reward + 0.25).abs() < 1e-6 && c.pain == 0.05);

@@ -745,7 +745,8 @@ fn notice(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, d: &Fighter
     let room = (gd.gut_share * f.a.c - c.gut[0]).max(0.0);
     let (mine, its) = (door_of(w, cache, c), o.fish.as_ref().and_then(|k| door_of(w, cache, k)));
     let at_door = |door: Option<Cell>, a: &Animal| door.is_some_and(|k| far(k, a.x, a.y) <= FEELS_FINE);
-    let hole = if mine.is_some() { at_door(mine, &o.a) } else { c.doing == Doing::Hide && c.to == its && at_door(its, &f.a) };
+    // (one in its own hole beside it is a neighbour)
+    let hole = if mine.is_some() { at_door(mine, &o.a) && !o.fish.as_ref().is_some_and(|k| k.hidden) } else { c.doing == Doing::Hide && c.to == its && at_door(its, &f.a) };
     Some(Rival {
         id: o.a.id,
         heavier: contest::heavier(f.a.c, o.a.c),
@@ -769,7 +770,7 @@ fn rival_turn(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, d: &Fig
     let rival = if c.startled_s > 0.0 { None } else { notice(w, cache, def, gd, d, f, c, at, around) };
     let u = Rng::new(w.cfg.seed ^ SALT_RIVAL, w.step, f.a.id).unit();
     let stance = c.contest.meet(d, rival.as_ref(), f.a.harm, u, dt_s, c.learning);
-    c.contest.strain(d, if c.hidden { 1.0 } else { gd.active_resp_mult }, dt_s);
+    c.contest.strain(d, if c.hidden { 1.0 } else { gd.active_resp_mult }, length_mm(def, f.a.c) / ADULT_MM, dt_s);
     let Some(r) = rival.filter(|_| stance != Stance::LetBe) else { return false };
     let Some(o) = w.animals.foragers.iter().find(|o| o.a.id == r.id) else { return false };
     let its = cell_of(w, o);
@@ -793,7 +794,7 @@ fn rival_turn(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, d: &Fig
     };
     if stance != Stance::Threaten {
         (c.hidden, c.done, c.to) = (false, true, None);
-        let reach = def.body.speed_swim * speed_scale(f.a.c, def.body.c_adult) * gd.dart * dt_s / CELL_M;
+        let reach = def.body.speed_swim * speed_scale(f.a.c, def.body.c_adult) * gd.dart * dt_s / CELL_M * (1.0 - 0.5 * f64::from(c.contest.tired));
         follow(f, at, &to.unwrap_or_default(), reach);
     }
     true
@@ -818,7 +819,7 @@ pub(crate) fn fish_bite(w: &World, foragers: &mut [Forager]) {
         let by = me.a.c;
         let id = me.a.id;
         let beside = cell_of(w, o);
-        if Rng::new(w.cfg.seed ^ SALT_BITE, w.step, id).unit() < if stands { d.hit } else { d.hit_chase } {
+        if Rng::new(w.cfg.seed ^ SALT_BITE, w.step, id).unit() < if stands { d.hit } else { d.hit_chase } * (1.0 - f64::from(c.contest.tired)) {
             let o = &mut foragers[j];
             let pain = contest::bite_pain(d, by, o.a.c);
             let harm = (d.bite_injury * f64::from(pain)) as f32;
