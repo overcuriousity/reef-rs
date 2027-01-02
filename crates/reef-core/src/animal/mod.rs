@@ -6,6 +6,7 @@ pub mod berghia;
 pub mod berghia_fit;
 pub mod body;
 pub mod brain;
+pub mod contest;
 pub mod crab;
 pub mod food_memory;
 pub mod gramma;

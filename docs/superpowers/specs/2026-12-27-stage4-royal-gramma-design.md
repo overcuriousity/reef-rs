@@ -179,8 +179,8 @@ a fast forward has nobody at the glass. A new gramma is shy of the person and ge
 - The inspector shows what it is doing, how full it is, and its memory as a small map: where and at
   what hours it expects food.
 - The shop advises one a tank and water with ammonia and nitrite at rest, but sells more, into any water
-  (owner, 2027-01-01); Remove takes it out. Of two at one hole the bigger has it; that they chase each
-  other is not simulated.
+  (owner, 2027-01-01); Remove takes it out. How they fight:
+  `2027-01-02-fighting-design.md`.
 - Automatic feeding gets a share for the fish, 10 % of its carbon a day, within the tank's cap. A small
   gramma burns about 4 %, a fifth dissolves and some is missed. A tank with a fish gets it in two meals,
   10:00 and 16:00, instead of one at noon; the fish can hold half a day's need at once.

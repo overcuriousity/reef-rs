@@ -3663,3 +3663,14 @@ Written before any multi-day run; none was made. The numbers stand in `animal/ke
 - `HAND` = 0.5: how shy a hand in the water leaves it at least. `STAYS_STEPS` = 6: a person counts as there for a minute after the last word of them (author's calls).
 - The fish goes to the person, not to the feeding ring: cod swam to the light first, too (Nilsson et al. 2008, second paper, as cited by the study on halibut in Behav. Processes 83:257).
 - The network was not fitted anew: the person is one more place where food is expected, and the stronger of the two expectations is read.
+
+## 2027-01-02: grammas fight
+
+Written before any run of a tank day that uses it. Design: `docs/superpowers/specs/2027-01-02-fighting-design.md`. Not in any release.
+
+- New table `[fighter]` in `animals/gramma/species.toml`; only the two breathing numbers lean on a source, and that gives no amount. The rest are assumptions.
+- `animal/contest.rs`, author's calls or assumptions: the inborn leaning (`LEANING`), food at stake that reads as half (0.03 days of upkeep), how a difference in weight tells (2), the share of a
+  surprise learned of a rival (0.5) and of itself (0.2), forgotten by half in 5 days and in 1 day.
+- A bite of an equal hurts as 0.05 of harm would and does half of that as harm. It is no fright: a bitten gramma chooses what to do.
+- Of two grammas at one hole the heavier no longer simply has it: the one that holds it keeps it until it gives way. One without a hole tries for a held one unless it expects to lose.
+- A gramma alone lives exactly as before (test `alone_a_fish_lives_as_if_it_could_not_fight`).

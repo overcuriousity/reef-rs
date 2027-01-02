@@ -85,6 +85,20 @@ w_harm = { value = 5.0, unit = "-", source = "author's call, as the crab" }
 w_stress = { value = 1.0, unit = "-", source = "author's call, as the crab" }
 w_mate = { value = 0.0, unit = "-", source = "it does not mate here" }
 
+# How it deals with its own kind (design 2027-01-02-fighting-design.md). Wild grammas chase each other by size over the best
+# feeding places (Webster and Hixon 2000, Mar. Ecol. Prog. Ser. 196:187); how hard they bite was not measured.
+[fighter]
+notice_fine = { value = 83.0, unit = "fine cells of 3 mm", source = "assumption: 25 cm" }
+reach_fine = { value = 10.0, unit = "fine cells of 3 mm", source = "assumption: 3 cm, half its length" }
+hit = { value = 0.5, unit = "chance of a bite in ten seconds of attack on one that stands up to it", source = "assumption: keepers see mostly gaping mouths, and torn lips where two really fight" }
+hit_chase = { value = 0.1, unit = "the same on one that does not", source = "assumption: chases in the wild leave few wounds" }
+bite_pain = { value = 0.05, unit = "harm of that size would hurt so, for a biter of equal weight", source = "assumption" }
+bite_injury = { value = 0.5, unit = "share of the pain that is harm", source = "assumption" }
+threat_resp_mult = { value = 4.0, unit = "times its resting breathing", source = "assumption: gaping and spread fins raise the breathing of Betta splendens (Castro et al. 2012); the amount was not read" }
+chase_resp_mult = { value = 8.0, unit = "times its resting breathing", source = "assumption: near the most a small reef fish can breathe" }
+lr = { value = 0.1, unit = "-", source = "author's call" }
+trace_decay = { value = 0.95, unit = "-", source = "author's call: credit for about three minutes" }
+
 [[stage]]
 name = "fish"
 days = { value = 500.0, unit = "days", source = "assumption: from nothing to 8 cm when well fed" }

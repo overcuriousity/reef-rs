@@ -14,6 +14,7 @@ use crate::animal::senses::{fine_cell, sense_forager};
 use crate::animal::species::{AnimalDef, CrabDef};
 use crate::animal::{Animal, Forager, Layer3};
 use crate::config::{DT_S, FINE_M, Layer};
+use crate::coral::body::COR_EVERY;
 use crate::coral::species::CORAL_SCENT_LEN;
 use crate::coral::{CoralCell, FREE};
 use crate::dynamics::Event;
@@ -410,7 +411,9 @@ pub(crate) fn crab_reward(def: &AnimalDef, drives: &Learning, gained_c: f64, d_h
 /// How many times its resting breathing the forager `f` breathes: more for a crab, a fish or a slug out of
 /// its shelter.
 pub(crate) fn resp_mult(def: &AnimalDef, f: &Forager) -> f64 {
-    match (&def.crab, &f.crab) {
+    let effort = f.fish.as_ref().map_or(0.0, |c| c.contest.effort_s / (COR_EVERY as f64 * DT_S));
+    effort
+        + match (&def.crab, &f.crab) {
         (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,
         _ => match (&def.gramma, &f.fish) {
             (Some(d), Some(c)) if !c.hidden => d.active_resp_mult,

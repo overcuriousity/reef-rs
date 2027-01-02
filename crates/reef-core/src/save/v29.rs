@@ -3,7 +3,7 @@
 //! Differences from format 30:
 //! - `World` had no `keeper`: nobody stood before the glass.
 //! - `Forager` had no `slug`, `Animals` no `nursery`: the nudibranch Berghia was unknown (design 2026-12-30-berghia-design.md).
-//! - `FishState` had no `keeper`: a fish knew nothing of them.
+//! - `FishState` had no `keeper` and no `contest`: a fish knew nothing of them, nor of other fish.
 //!
 //! Upgrading format 29 -> 30 gives every fish the memory of one that never saw a person; it changes nothing else.
 
@@ -58,7 +58,7 @@ pub struct FishState {
 
 impl From<FishState> for gramma::FishState {
     fn from(c: FishState) -> Self {
-        Self { genome: c.genome, mind: c.mind, memory: c.memory, doing: c.doing, doing_s: c.doing_s, lack_s: c.lack_s, done: c.done, to: c.to, unseen_s: c.unseen_s, seen_s: c.seen_s, harm_before: c.harm_before, light_before: c.light_before, startled_s: c.startled_s, home: c.home, hidden: c.hidden, gut: c.gut, learning: c.learning, remembers: c.remembers, keeper: Default::default(), written: false }
+        Self { genome: c.genome, mind: c.mind, memory: c.memory, doing: c.doing, doing_s: c.doing_s, lack_s: c.lack_s, done: c.done, to: c.to, unseen_s: c.unseen_s, seen_s: c.seen_s, harm_before: c.harm_before, light_before: c.light_before, startled_s: c.startled_s, home: c.home, hidden: c.hidden, gut: c.gut, learning: c.learning, remembers: c.remembers, contest: Default::default(), keeper: Default::default(), written: false }
     }
 }
 
