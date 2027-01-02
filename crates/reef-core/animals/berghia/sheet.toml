@@ -1,0 +1,21 @@
+# The sheet of Berghia: what a keeper reads about it. Keep it short; what each number rests on is in species.toml.
+
+summary = "A small sea slug that eats only glass anemones."
+
+origin = "Florida Keys, among mangroves and rubble."
+
+[[care]]
+text = "Starves within one to two weeks without glass anemones."
+source = "Silva et al. 2021, Animals 11:2200"
+
+[[care]]
+text = "Active at night. A pale slug is hungry."
+source = "SICB abstract P2-85 (read 2026); Sea Slug Forum (read 2027)"
+
+[[care]]
+text = "Two are needed to breed."
+source = "Taraporevala et al. 2022, Integr. Org. Biol. 4:obac030"
+
+[[care]]
+text = "Crabs may kill it."
+source = "saltwateraquariumblog.com (read 2026)"

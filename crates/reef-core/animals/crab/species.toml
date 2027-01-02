@@ -48,6 +48,11 @@ stage = "Young"
 species = "crab"
 stage = "Young"
 
+# Slugs of any size up to its own weight (design 2026-12-30-berghia-design.md, section 5: keepers report several crabs; whether
+# this one does is an assumption).
+[[prey]]
+species = "berghia"
+
 [body]
 c_adult = { value = 4.0e-3, unit = "mol C per head (structure)", source = "derived: 0.5 g wet (above), 33 % dry (whole Carcinus maenas, MEPS 667:99), 65 % of that organic (its energy content per dry and ash-free dry weight), the note 2.2; 45 % carbon of organic matter is an assumption: 48 mg C" }
 c_egg = { value = 2.5e-7, unit = "mol C per egg", source = "derived: Leptodius eggs of 0.36 mm (PeerJ 12:e16916, the note 2.7), a sphere at the density of water, a quarter of it dry and half of that carbon (assumptions): 3 ug C." }

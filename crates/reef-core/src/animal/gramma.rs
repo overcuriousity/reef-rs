@@ -363,13 +363,13 @@ struct Around {
 }
 
 /// The local hour, 0 to 24.
-fn hour(w: &World) -> f64 {
+pub(crate) fn hour(w: &World) -> f64 {
     f64::from(w.clock.second_of_day(w.step)) / 3600.0
 }
 
 /// How light it is in the open water before the fish, from 0 to 1. (In its hole it is dark all
 /// day.)
-fn light_before(w: &World, at: Cell) -> f32 {
+pub(crate) fn light_before(w: &World, at: Cell) -> f32 {
     let l = front_light(w, at.1 as usize * FINE, at.2 as usize * FINE).max(0.0);
     l / (1.0 + l)
 }
@@ -702,6 +702,14 @@ pub(crate) fn fish_eat(w: &mut World, foragers: &mut [Forager]) {
         if c.hidden || light_before(w, at) <= SEED_DAY_LIGHT {
             continue;
         }
+        let room = (most - c.gut[0]).max(0.0);
+        let ate = take_larvae(w, &gd, room);
+        if ate > 0.0 {
+            for (g, per_c) in c.gut.iter_mut().zip([1.0, BIOMASS_N_PER_C, BIOMASS_P_PER_C]) {
+                *g += ate * per_c;
+            }
+            c.mind.reward += (ate * worth) as f32;
+        }
         for _ in 0..(gd.bites_per_s * DT_S).round() as usize {
             let room = most - c.gut[0];
             if room <= 1e-3 * most {
@@ -744,6 +752,34 @@ pub(crate) fn fish_eat(w: &mut World, foragers: &mut [Forager]) {
             }
         }
     }
+}
+
+/// The drifting larvae a fish takes in a step: of each cohort of a species of `larvae` the share its searched water is of the
+/// open water, together at most `room`, mol C.
+fn take_larvae(w: &mut World, gd: &GrammaDef, room: f64) -> f64 {
+    if w.animals.water.cohorts.is_empty() {
+        return 0.0;
+    }
+    let full = w.full_pool_m3();
+    let a = &mut w.animals;
+    let pool_m3 = full * w.volume_factor;
+    let eaten = |sp: u16| a.defs.get(sp as usize).is_some_and(|d| gd.larvae.contains(&d.name));
+    let there: f64 = a.water.cohorts.iter().filter(|c| eaten(c.species)).map(|c| c.larvae * c.c_each).sum();
+    if there <= 0.0 || pool_m3 <= 0.0 {
+        return 0.0;
+    }
+    let share = (1.0 - (-gd.larva_m3_s * DT_S / pool_m3).exp()).min(room / there);
+    for i in 0..a.water.cohorts.len() {
+        let c = &mut a.water.cohorts[i];
+        let (species, n) = (c.species, c.larvae * share);
+        if !a.defs.get(species as usize).is_some_and(|d| gd.larvae.contains(&d.name)) {
+            continue;
+        }
+        c.larvae -= n;
+        let c_mol = n * c.c_each;
+        a.species_today_mut(species).fish_took(0, c_mol);
+    }
+    there * share
 }
 
 /// The length of the grown fish of its species' `c_adult`, mm (species file).
@@ -952,6 +988,28 @@ pub(crate) mod tests {
         let day = *w.animals.species_today_mut(0);
         assert_eq!((day.caught, day.by_fish, day.by_fish_c), (1, 1, c));
         assert!(w.drift_since(before) < 1e-15, "{}", w.drift_since(before));
+    }
+
+    #[test]
+    fn by_day_it_takes_the_slugs_larvae_and_no_others() {
+        for hour in [12, 0] {
+            let mut w = with_fish(hour);
+            w.step();
+            fish(&mut w).hidden = false;
+            let at = crate::animal::nursery::Spot { layer: Layer3::Rock, on_face: false, x: 1, y: 1 };
+            crate::animal::nursery::tests::spiral(&mut w, at, 1000.0, 1e6);
+            let s = w.animals.nursery.spirals.pop().unwrap();
+            let mut slugs = crate::animal::tests::cohort(0.0, 1000.0, s.c_each);
+            (slugs.species, slugs.parents) = (s.species, Some(s.parents));
+            w.animals.water.cohorts = vec![crate::animal::tests::cohort(0.0, 1000.0, 2.4e-9), slugs];
+            let (before, gut) = (w.inventory(), fish(&mut w).gut[0]);
+            eat(&mut w);
+            let left = w.animals.water.cohorts[1].larvae;
+            assert_eq!(w.animals.water.cohorts[0].larvae, 1000.0);
+            assert_eq!(left < 1000.0, hour == 12, "{left}");
+            assert!((fish(&mut w).gut[0] - gut - (1000.0 - left) * s.c_each).abs() < 1e-15);
+            assert!(w.drift_since(before) < 1e-12);
+        }
     }
 
     #[test]

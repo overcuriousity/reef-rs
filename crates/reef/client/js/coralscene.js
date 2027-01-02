@@ -36,6 +36,7 @@ import { drawPlace, footOf, rockAbove, offsetOf } from "./animalplace.js";
 import { AnimalMotion } from "./animalmotion.js";
 import { TROCHUS_REFLECTANCE, trochusSprite } from "./trochus.js";
 import { CAPITELLA_REFLECTANCE, capitellaSprite } from "./capitella.js";
+import { BERGHIA_REFLECTANCE, berghiaSprite, spiralSprite } from "./berghia.js";
 import { ELASMOPUS_REFLECTANCE, elasmopusSprite } from "./elasmopus.js";
 import { CRAB_REFLECTANCE, crabSprite } from "./crab.js";
 import { FoodMotion } from "./food.js";
@@ -90,7 +91,7 @@ const PIGMENT_AT = 36;
 // The palettes of the animals drawn as sprites, by species.
 const SPRITE_COLOURS = {
   trochus: TROCHUS_REFLECTANCE, capitella: CAPITELLA_REFLECTANCE, elasmopus: ELASMOPUS_REFLECTANCE, crab: CRAB_REFLECTANCE,
-  gramma: GRAMMA_REFLECTANCE,
+  gramma: GRAMMA_REFLECTANCE, berghia: BERGHIA_REFLECTANCE,
 };
 
 // The feeding ring is this far across from its middle, fine cells (reef-core food.rs), and this deep in
@@ -106,6 +107,17 @@ function fishOf(animals, i, headingRad, world) {
   const fish = animals.fish?.get(animals.id[i]);
   const over = fish?.doing === "hover" && rockAbove(world, animals.layer[i], animals.x[i], animals.y[i]);
   return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over });
+}
+
+// The sprite of the slug at index `i` of the animals picture (one in a hole sits on its floor), and of the egg
+// spiral at `i` of its spirals.
+function slugOf(animals, i, headingRad, world, inIt) {
+  const foot = inIt ? undefined : footOf(world, animals.layer[i], animals.x[i], animals.y[i]);
+  return berghiaSprite({ ...animals.slug?.get(animals.id[i]), headingRad, foot, view: animals.layer[i] === A_FACE && !inIt ? "above" : "side" });
+}
+function spiralOf(spirals, i, world) {
+  const foot = footOf(world, spirals.layer[i], spirals.x[i], spirals.y[i]);
+  return spiralSprite({ acrossMm: spirals.across[i], foot, view: spirals.layer[i] === A_FACE ? "above" : "side" });
 }
 
 // The sprite of the crab at index `i` of the animals picture.
@@ -616,6 +628,7 @@ export class CoralScene {
       if (name === "elasmopus") return elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i]));
       if (name === "crab") return crabOf(animals, i, headingOf(i), world);
       if (name === "gramma") return fishOf(animals, i, headingOf(i), world);
+      if (name === "berghia") return slugOf(animals, i, headingOf(i), world, this.holeOf(animals, i) > 0);
       if (name !== "trochus") return null;
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
@@ -633,11 +646,11 @@ export class CoralScene {
   // (trochus.js): from the side on rock, sand and the side panes, its foot turned to what it
   // stands on; its foot on the glass; its shell on the rock's face; its palette lit by the
   // light of its cell. A bristle worm is its sprite (capitella.js), an amphipod its own
-  // (elasmopus.js), a crab its own (crab.js), lit the same way; a crab or a fish in its hole is
+  // (elasmopus.js), a crab its own (crab.js), lit the same way; a crab, a slug or a fish in its hole is
   // seen in the hole's mouth, in its shade (holes.js). One on the glass is drawn in the front pass.
   drawAnimals(tank, pass) {
     const animals = tank.animals;
-    if (!animals || animals.n === 0 || !tank.light) return;
+    if (!animals || (animals.n === 0 && !(animals.spirals?.n > 0)) || !tank.light) return;
     const light = this.scene.seenLight ? this.scene.cellLight : tank.light;
     if (light !== this.animalLight) {
       this.animalLight = light;
@@ -662,14 +675,12 @@ export class CoralScene {
     const names = (this.hello.animal_species || []).map((s) => s.name);
     const world = this.animalWorld(tank);
     const headingOf = this.animalHeadingAt(animals);
-    const spriteOf = (i) => {
-      const name = names[animals.species[i]];
-      if (!SPRITE_COLOURS[name]) return null;
-      const shade = name === "gramma" && this.holeOf(animals, i) > 0 ? HOLE_ANIMAL : 1;
-      const cx = Math.min(W - 1, Math.max(0, Math.floor(animals.x[i] / 2)));
-      const cy = Math.min(H - 1, Math.max(0, Math.floor(animals.y[i] / 2)));
+    // the palette of `name` under the light at fine cell (x, y), `shade` of it
+    const coloursAt = (name, x, y, shade = 1) => {
+      const cx = Math.min(W - 1, Math.max(0, Math.floor(x / 2)));
+      const cy = Math.min(H - 1, Math.max(0, Math.floor(y / 2)));
       const cell = cy * W + cx;
-      const colours = SPRITE_COLOURS[name].map((r, k) => {
+      return SPRITE_COLOURS[name].map((r, k) => {
         if (!r) return null;
         const key = `${name}:${cell}:${k}:${shade}`;
         let rgb = this.animalColours.get(key);
@@ -681,12 +692,19 @@ export class CoralScene {
         }
         return rgb;
       });
+    };
+    const spriteOf = (i) => {
+      const name = names[animals.species[i]];
+      if (!SPRITE_COLOURS[name]) return null;
+      const shade = name === "gramma" && this.holeOf(animals, i) > 0 ? HOLE_ANIMAL : 1;
+      const colours = coloursAt(name, animals.x[i], animals.y[i], shade);
       if (name === "capitella") return { sprite: capitellaSprite(headingOf(i)), colours };
       if (name === "elasmopus") {
         return { sprite: elasmopusSprite(headingOf(i), footOf(world, animals.layer[i], animals.x[i], animals.y[i])), colours };
       }
       if (name === "crab") return { sprite: crabOf(animals, i, headingOf(i), world), colours };
       if (name === "gramma") return { sprite: fishOf(animals, i, headingOf(i), world), colours };
+      if (name === "berghia") return { sprite: slugOf(animals, i, headingOf(i), world, this.holeOf(animals, i) > 0), colours };
       const layer = animals.layer[i];
       const view = layer === A_GLASS ? "foot" : layer === A_FACE ? "shell" : "side";
       const foot = view === "side" ? footOf(world, layer, animals.x[i], animals.y[i]) : undefined;
@@ -703,6 +721,13 @@ export class CoralScene {
     };
     const placeAt = this.animalPlaceAt(tank, animals);
     const alphaOf = (i) => (names[animals.species[i]] === "tisbe" ? COPEPOD_ALPHA : 1);
+    const eggs = animals.spirals;
+    if (eggs?.n > 0) {
+      const view = this.animalView();
+      drawAnimals(this.pixels, this.width, cp, eggs, pass, () => null, haze, hidden,
+        (i) => ({ sprite: spiralOf(eggs, i, world), colours: coloursAt("berghia", eggs.x[i], eggs.y[i]) }),
+        (i) => drawPlace(world, eggs, i, view));
+    }
     drawAnimals(this.pixels, this.width, cp, animals, pass, colourOf, haze, hidden, spriteOf, placeAt, alphaOf);
   }
 

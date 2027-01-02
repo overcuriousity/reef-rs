@@ -48,7 +48,7 @@ const baseSpecies = () => [
 ];
 function hello(species = baseSpecies()) {
   return {
-    protocol: 15, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
+    protocol: 16, cell_mm: 6, cfg: { length_cells: W, depth_m: 0.3, seed: 7 },
     width: W, height: H, slabs: 8, band_centres_nm: BAND_NM, band_full_umol: FULL,
     scatter: 0.3, scatter_reach: 3, species,
   };
@@ -900,7 +900,7 @@ test("animals_are_drawn_where_the_motion_puts_them", () => {
   const set = setUp();
   set.tank.hello.animal_species = [{ name: "tisbe" }];
   // one copepod in the front layer's open water, fine cell (10, 20)
-  const bytes = new Uint8Array(4 + 12 + 4 + 4);
+  const bytes = new Uint8Array(4 + 12 + 4 * 4);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, 1, true);
   dv.setUint32(4, 77, true);
@@ -923,7 +923,7 @@ test("animals_are_drawn_where_the_motion_puts_them", () => {
 
 // One copepod of the rock layer at fine cell (x, y), on a surface or not, as a picture.
 function oneCopepod(x, y, onSurface) {
-  const bytes = new Uint8Array(4 + 12 + 4 + 4);
+  const bytes = new Uint8Array(4 + 12 + 4 * 4);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, 1, true);
   dv.setUint32(4, 78, true);
@@ -939,7 +939,7 @@ test("a_fish_in_its_hole_is_seen_in_the_mouth_and_nowhere_else", () => {
   const set = setUp({ kinds, colonies: [], holes: [[10, 20, 27, 18]] });
   set.tank.hello.animal_species = [{ name: "gramma" }];
   // one fish, 5 cm long, in the front layer before fine cell (21, 41)
-  const bytes = new Uint8Array(4 + 12 + 4 + 4 + 6);
+  const bytes = new Uint8Array(4 + 12 + 4 + 4 + 6 + 8);
   const dv = new DataView(bytes.buffer);
   dv.setUint32(0, 1, true);
   dv.setUint32(4, 9, true);
