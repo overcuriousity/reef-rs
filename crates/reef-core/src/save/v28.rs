@@ -133,6 +133,7 @@ impl Animals {
             shell_mol: f.shell_mol,
             crab: f.crab,
             fish: None,
+            slug: None, prey: Default::default(),
         };
         crate::animal::Animals {
             list: all(self.list),
@@ -152,7 +153,7 @@ impl Animals {
         let forager = |f: crate::animal::Forager| Forager { a: f.a.into(), state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab };
         Animals {
             list: all(a.list),
-            foragers: a.foragers.into_iter().filter(|f| f.fish.is_none()).map(forager).collect(),
+            foragers: a.foragers.into_iter().filter(|f| f.fish.is_none() && f.slug.is_none()).map(forager).collect(),
             next_id: a.next_id,
             water: a.water,
             pools: all(a.pools),
@@ -239,11 +240,12 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         }
     }
 
-    /// A current tank as format 28 stores it, without its fish and the food in the water. The
+    /// A current tank as format 28 stores it, without its fish and slugs and the food in the water. The
     /// upgrade from 27 writes its result so, and the tests their tanks of format 28.
     pub fn from_world(w: crate::world::World) -> World {
         World {

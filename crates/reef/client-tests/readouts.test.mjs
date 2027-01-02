@@ -178,6 +178,7 @@ test("events_are_told_in_plain_words", () => {
     "strain 7 from 3: aerobic heterotroph, phototroph");
   assert.equal(eventText({ Extinct: { id: 12, step: 100 } }), "strain 12: died out");
   assert.equal(eventText({ Culled: { id: 9, step: 100 } }), "strain 9: removed (strain limit)");
+  assert.equal(eventText({ Command: { step: 100, text: "Presence { x: 1, y: 2 }" } }), null);
   assert.equal(eventText({ Command: { step: 100, text: "Feed { grams: 1.0 }" } }), "feed: 1.0");
   assert.equal(commandText("SetWaterChanger { every_days: 7.0, fraction: 0.1 }"), "set water changer");
   assert.equal(commandText("Rollback { day: 3 }"), "rollback: 3");

@@ -159,8 +159,10 @@ pub struct World {
     pub plume: Plume,
     /// What every colony exchanged with the water so far today, for the plumes.
     pub(crate) plume_day: PlumeDay,
-    /// The feeding ring and the food in the water. The last saved field. Format 29.
+    /// The feeding ring and the food in the water. Format 29.
     pub food: crate::food::Food,
+    /// The key holder before the glass, as last told (`Command::Presence`). The last saved field. Format 30.
+    pub keeper: Option<crate::animal::keeper::Keeper>,
     /// Values derived from the state above; rebuilt whenever missing.
     #[serde(skip)]
     pub(crate) cache: Option<Box<Cache>>,
@@ -616,6 +618,7 @@ impl World {
             plume: Plume::default(),
             plume_day: PlumeDay::default(),
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         world.food.ring = crate::food::ring_place(&world);
@@ -1782,7 +1785,7 @@ impl World {
     }
 
     /// The open water of the full tank (water level 1.0).
-    fn full_pool_m3(&self) -> f64 {
+    pub(crate) fn full_pool_m3(&self) -> f64 {
         crate::fields::full_pool_m3(&self.cfg, &self.grid, self.front.n_porous())
     }
 
@@ -2225,6 +2228,10 @@ impl World {
                 self.corals.disturb(&mut self.pool, layer, x, y, radius_cells, &self.params);
                 crate::animal::gramma::startle(self, x as f32, y as f32, radius_cells as f32);
             }
+            Command::Presence { x, y } => {
+                let until = self.step + crate::animal::keeper::STAYS_STEPS;
+                self.keeper = Some(crate::animal::keeper::Keeper { x: x as u16, y: y as u16, until });
+            }
             Command::AddAnimal { species, brain, layer, glass, x, y } => {
                 let id = self.buy_forager(&species, brain, layer, glass, x, y).map_err(CommandError::Refused)?;
                 self.events.push(Event::AnimalAdded { id, step: self.step, species });
@@ -2316,6 +2323,9 @@ impl World {
             let what = if glass { "glass" } else { "surface" };
             return Err(format!("no {what} here to stand on"));
         };
+        if def.berghia.is_some() {
+            return crate::animal::berghia::buy(self, layer, fx, fy);
+        }
         let id = self.animals.next_id;
         let mut f = Forager::of(&def, sp as u16, id);
         f.a.female = crate::animal::spawn::female_of(&def, self.cfg.seed, id);
@@ -3005,7 +3015,7 @@ impl World {
             })
             .sum();
         let water_o2 = crate::animal::larvae::water_o2_asked(&self.animals.water, &self.animals.defs, self.temp_c, dt_s);
-        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2;
+        let total_asked = swarm_o2 + pool_o2 + forager_o2 + water_o2 + crate::animal::nursery::o2_asked(self, dt_s);
         let avail = self.pool[Field::O2 as usize].max(0.0) * self.params.coral.uptake_share;
         if avail <= 0.0 {
             0.0
@@ -3048,9 +3058,10 @@ impl World {
         if self.step % COR_EVERY == 2 {
             self.pools_turn_with_o2(cache, o2_share);
         }
-        self.foragers_turn(cache, o2_share);
+        shapes_changed |= self.foragers_turn(cache, o2_share);
         if self.step % COR_EVERY == 2 {
             self.water_turn(cache.vol.pool_m3, o2_share);
+            shapes_changed |= crate::animal::nursery::nursery_turn(self, cache, o2_share, dt_s);
         }
         shapes_changed
     }
@@ -3587,6 +3598,9 @@ impl World {
         self.pool[Field::PomN as usize] += d * BIOMASS_N_PER_C;
         self.pool[Field::PomP as usize] += d * BIOMASS_P_PER_C;
         for (i, n) in out.settling {
+            if self.animals.defs[self.animals.water.cohorts[i].species as usize].berghia.is_some() {
+                continue; // (they settle as groups: `nursery::nursery_turn`)
+            }
             const SALT_SETTLE: u64 = 0xA42C_0003;
             let mut rng = crate::rng::Rng::new(self.cfg.seed ^ SALT_SETTLE, self.step, i as u64);
             let represents = f64::from(self.animals.represented(self.animals.water.cohorts[i].species) as u32);
@@ -3821,14 +3835,14 @@ impl World {
     /// `intake`), breathes, grows and may die (`body_step`, booked as the swarm's). The foragers
     /// together breathe at most `coral.uptake_share` of the open water's oxygen in a body step, by
     /// what each asks.
-    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) {
+    fn foragers_turn(&mut self, cache: &Cache, o2_share: f64) -> bool {
         use crate::animal::brain::{S_OUT, SOUT_BREED, SOUT_EAT};
         use crate::animal::crawl::move_forager;
         use crate::animal::motion::Moved;
         use crate::animal::senses::sense_forager;
         use crate::animal::species::AnimalPlan;
         if self.animals.foragers.is_empty() {
-            return;
+            return false;
         }
         // (moved on a copy: a crab looks for the others where they were)
         let mut foragers = self.animals.foragers.clone();
@@ -3845,6 +3859,7 @@ impl World {
                 }
                 let out = match world.animals.defs.get(f.a.species as usize) {
                     Some(def) if def.crab.is_some() => crate::animal::crab::crab_decide(world, cache, def, f, DT_S),
+                    Some(def) if def.berghia.is_some() => crate::animal::berghia::slug_decide(world, cache, def, f, DT_S),
                     Some(def) if def.plan == AnimalPlan::Forager => {
                         def.rule.expect("forager rule").decide(
                             &sense_forager(world, cache, def, f),
@@ -3873,6 +3888,7 @@ impl World {
         for (f, (out, m)) in foragers.into_iter().zip(moved) {
             if m == Moved::Exported {
                 self.ledger.exported.add(biomass_elements().scaled(f.carbon()));
+                self.ledger.exported.add(f.gut_elements());
                 if f.shell_mol > 0.0 {
                     self.ledger.exported.add(crate::animal::shell_elements(f.shell_mol));
                 }
@@ -3890,6 +3906,9 @@ impl World {
         crate::animal::crab::crabs_nip(self, &mut kept);
         crate::animal::crab_life::crabs_mate(self, &mut kept);
         crate::animal::gramma::fish_eat(self, &mut kept);
+        let shapes_changed = crate::animal::berghia::slugs_eat(self, &mut kept);
+        crate::animal::berghia::slugs_mate(self, &mut kept);
+        crate::animal::berghia::slugs_lay(self, &mut kept);
         if self.step % COR_EVERY == 2 {
             let dt_s = COR_EVERY as f64 * DT_S;
             let mut alive = Vec::with_capacity(kept.len());
@@ -3901,6 +3920,7 @@ impl World {
             kept = alive;
         }
         self.animals.foragers = kept;
+        shapes_changed
     }
 
     /// The empty shell of the dead forager `f` sinks from its place to the first surface below.
@@ -3959,10 +3979,14 @@ impl World {
         let (fx, fy) = fine_cell(self, f.a.x, f.a.y);
         let taste = crate::animal::crab::with_own_taste(def, f);
         let eat = if f.crab.is_some() { eat * crate::animal::crab::appetite(def, &f.a) as f32 } else { eat };
-        let mut ate = if let (Some(gd), Some(c)) = (&def.gramma, f.fish.as_deref_mut()) {
-            // a fish digests the food in its gut: it passes through the open water's particles, from
-            // which an animal's meals are booked
-            let food = crate::animal::gramma::digested(gd, c, dt_s);
+        let digested = match (&def.gramma, f.fish.as_deref_mut(), &def.berghia, f.slug.as_deref_mut()) {
+            (Some(gd), Some(c), ..) => Some(crate::animal::gramma::digested(gd, c, dt_s)),
+            (_, _, Some(bd), Some(c)) => Some(crate::animal::berghia::digested(bd, c, dt_s)),
+            _ => None,
+        };
+        let mut ate = if let Some(food) = digested {
+            // a fish or a slug digests the food in its gut: it passes through the open water's particles,
+            // from which an animal's meals are booked
             for (field, v) in crate::food::PARTICLES.into_iter().zip(food) {
                 self.pool[field as usize] += v;
             }
@@ -3997,6 +4021,10 @@ impl World {
             let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
             c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
         }
+        if let Some(c) = f.slug.as_mut() {
+            let stress = o2_stress(def, env.conc[Field::O2 as usize]).max(tan_stress(def, env.conc[Field::Tan as usize]));
+            c.mind.reward += crate::animal::gramma::body_reward(def, &c.genome.learn, f.a.c, r.d_h2o, r.d_harm, stress as f32, dt_s);
+        }
         let real = u64::from(def.represents);
         self.book_animal_out(&r);
         self.animals.today.ate(f.a.species, r.ate_c);
@@ -4015,7 +4043,7 @@ impl World {
             self.pool[Field::PomC as usize] += eggs;
             self.pool[Field::PomN as usize] += eggs * BIOMASS_N_PER_C;
             self.pool[Field::PomP as usize] += eggs * BIOMASS_P_PER_C;
-            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.fish.as_ref().map_or([0.0; 3], |c| c.gut)) {
+            for (field, v) in crate::food::PARTICLES.into_iter().zip(f.gut()) {
                 self.pool[field as usize] += v;
             }
             return false;
@@ -4033,7 +4061,7 @@ impl World {
             self.crab_brood(f, dt_s);
             let def = &self.animals.defs[f.a.species as usize];
             f.a.since_meal_s = crate::animal::crab::unfed_s(def, f.a.since_meal_s, r.ate_c);
-        } else if r.ate_c > 0.0 && f.fish.is_none() {
+        } else if r.ate_c > 0.0 && f.fish.is_none() && f.slug.is_none() {
             f.a.since_meal_s = 0.0;
         }
         let def = &self.animals.defs[f.a.species as usize];
@@ -6298,8 +6326,8 @@ mod tests {
         let mut bytes = w.to_bytes();
         let mut tail = postcard::to_allocvec(&w.corals).unwrap();
         tail.extend(postcard::to_allocvec(&w.animals).unwrap());
-        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food)).unwrap());
-        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes and the food are the last saved fields");
+        tail.extend(postcard::to_allocvec(&(w.plumes, &w.plume, &w.plume_day, &w.food, &w.keeper)).unwrap());
+        assert!(bytes.ends_with(&tail), "the corals, the animals, the plumes, the food and the keeper are the last saved fields");
         bytes.truncate(bytes.len() - tail.len());
         // the corals' and the plumes' parameters, then the water's (kept), then the animals'
         let mut params = postcard::to_allocvec(&w.params.coral).unwrap();

@@ -3553,8 +3553,113 @@ in the two `species.toml` files.
   forms may grow faster for it; that was not simulated.
 - The stocks' networks were not made anew. A tank takes the new values at `reef migrate`.
 
+## 2026-12-30: the nudibranch Berghia, parts 1 and 2
+
+Written before any run that uses it. Design: `docs/superpowers/specs/2026-12-30-berghia-design.md`. Not in any release.
+
+- The numbers of `animals/berghia/species.toml`, each with its source; most are assumptions.
+- The sting memory (`animal::sting_memory`), author's calls: small anemones hold under 1e-4 mol C of tissue, large ones 4e-4 or more; harm and carbon
+  remembered halve in 3 days (after *Pleurobranchaea*, which still knew after one to three days); what it expects is `r / (r + 0.003)`, `r` the harm per
+  day's upkeep eaten, with one day's upkeep added to the meal. (First 0.2 days; changed the same day, before any tank run: in a unit test one sting at the first bites of a
+  middle anemone was enough to leave it, while *Pleurobranchaea* took about five tries.)
+- It leaves an anemone when that is above 0.3 + 0.7 x hunger, hunger being the empty share of its reserve: a starved slug attacks any.
+- An anemone at or below a torn piece's size (3.5e-6 mol C) is too small to be found. One eaten down to that size stays with the chance `regrow_chance` of its species (0.3), else it is eaten up.
+
+## 2027-01-01: Berghia, part 3: eggs, larvae, young, enemies
+
+Written before any run that uses it. Not in any release.
+
+- `animals/berghia/species.toml`: the egg's carbon (1.0e-9 before, a placeholder; now 2.7e-8), spirals, mating, larvae and young, each with its source.
+- The young until 3 mm are groups. They eat as much of their body a day as a grown slug can (`gut_share` and `gut_hours`, 0.6), only anemones under 1e-4 mol C
+  within 3 cm, the smallest first, torn pieces too, and are stung by the grown slug's rule, an anemone counting for at most 13 times their own weight. (Without that bound a sum gives under one in
+  10,000 alive at 3 mm on a small anemone, yet they are raised on those in numbers; with it about a third of the well fed. So their losses to stings are in effect set,
+  from no measured rate. Those to hunger, drift and enemies follow from the tank.) Changed the same day, before any run.
+- A slug finds anemones heavier than a torn piece or than a tenth of itself, whichever is less (before: than a piece). Slugs above 8 mm see no difference.
+- The crab has slugs as prey, and eats spirals and groups its claws reach. A slug that ate within three days drives it off four times in five.
+- The gramma takes the slug's larvae. Those of the snail and the crab it still does not, though it might: tanks with them were checked without.
+- Author's call: eggs in a spiral do not breathe (as the crab's under their mother).
+
+## 2027-01-01: Berghia: a stung crab stays away
+
+- New: `wary_h` 12. A crab that a slug has stung leaves slugs alone for 12 hours, the rest of the night. An assumption: no duration was found. Before, it let go but
+  struck again within seconds, up to ten times in five minutes, until the slug was eaten, so the four times in five counted for nothing. **Changed after an outcome was seen:** in the
+  first run of the 30-day check crabs ate four of five slugs on day 1 in the tank of seed 12 (`docs/gates-berghia.md`).
+
+## 2027-01-01: Berghia: nothing of its behaviour or the crab's is forced
+
+Written before any run that uses it. It replaces the section above: the owner wants no hard coded behaviour of animals. `wary_h`, `drives_off`, `armed_days`, `retreat_s`,
+`bold_after_days` and the hunger term of `retreat_harm` are gone.
+
+- **Stinging cells are a store.** What a slug eats of anemones fills it (`store_c` 0.3 of its carbon), they wear out by half in `store_days` 3, and when an animal seizes it a quarter
+  (`discharge`) goes off. It hurts by `crab_harm` 1.0 x store x (slug's / crab's carbon)^(2/3). All assumptions.
+- **The crab lets go by the reflex it has for any harm** (above 0.05 at once); less harm and it eats the slug. So a slug of 12 mm with a full store holds a grown crab off about three times in a row,
+  a small or starved one not at all.
+- **The crab learns of each kind of prey** (`animal::prey_memory`): half of the surprise between the meal it saw and what came of it, forgotten by half in 3 days (assumptions). It goes for
+  what it expects something good of. Harm counts by its own inherited `w_harm`. It holds for all its prey; only slugs hurt so far, so tanks without slugs are unchanged.
+- **The slug's network decides in light and when stung.** Before, it was made to rest in light unless starved for two days and to leave all anemones for ten minutes after a hard sting. Now
+  light outside its shelter is unpleasant (`light_dislike` 30 days of upkeep a day in full light, author's call: about what eating brings), and it reads how much a sting still hurts
+  (`pain_s` 600). A sting above `flinch_harm` 0.005 makes it turn and choose anew, the same for all.
+- **Which anemone:** before, it was blind to those its memory called not worth it. Now it smells all and reads what it remembers of the one that draws it most (nearness x (1 - hurt)).
+- The old rules stay in `seed_rule` only, to which its first network is fitted: what it is born with, which it may leave and unlearn. That network is fitted anew.
+- **Changed the same day after an outcome was seen:** the discharge counted as harm to the crab's body, and harm is also its chance to die (`animal::body`), so one sting of 0.1 killed
+  a crab one time in five. In the first three to four days of the third run a crab died in two of three tanks, none without slugs. No source says such slugs kill crabs. Now a sting
+  hurts (the crab lets go and learns as before) but does no lasting harm: `crab_pain` in place of `crab_harm`, the same number.
+
 ## 2027-01-01: the keeper can always overstock
 
 No value changed. `animal.max_foragers` (200) no longer stops the keeper from buying; it still stops
 young from settling and live rock from bringing crabs. A second gramma, and a gramma in water with
 ammonia or nitrite, are sold too. The stocking numbers of the species files are advice only.
+
+## 2027-01-01: Berghia in the rock's holes
+
+Written before any run that uses it. The slug rests and lays only in the rock's holes (`rock_holes`), as the crab: in one it fits into, as wide and high as 0.3 of its length (author's call, by the
+drawn body). It is nearly blind and feels a hole from 2 cm (author's call; before, it knew every crevice within 12 cm), remembers the one it used, and crawls about while it has none. Its larvae
+still settle in any crevice. As for the other animals, foul water no longer stops the keeper from buying one.
+
+## 2027-01-01: Berghia: what a sting hurts and what it harms
+
+**Changed after an outcome was seen:** the first whole 30-day check missed "three of five alive" in one of three tanks (`docs/gates-berghia.md`). Four of fifteen slugs died by chance of the harm
+of stings, as the sum of their harm predicts (3.7). At that rate hardly any would live the 6 to 18 months they do in culture on anemones. The size below comes from that lifespan, not from the check.
+
+- `sting_harm` is now `sting_pain` (0.002, unchanged): what it feels, flinches at, remembers and learns from.
+- New: `sting_injury` 0.02, the share of it that harms the body; the rest is kept out by slime and the hard bodies in its skin. The harm heals as before and can still kill. With the pain of the first
+  check it takes about one grown slug in ten in a year. That one in ten is an assumption; no measured death rate by stings was found.
+- `young_sting_most` (13) is gone. It was a bound set so that a third of the well fed young grow up. The young now have the same protection and no bound; an anemone is as much heavier than they are as it is.
+  More of the well fed will grow up than a third. How many do in reality was not found.
+
+## 2027-01-01: Berghia: some hatch as crawling young
+
+**Changed after an outcome was seen:** by day 36 no young slug had settled in any tank. Of 1,900 larvae put in by hand 1 % were adrift after a day without the gramma (corals and anemones catch them) and, with it,
+fewer than one; they can settle only after a day. Keepers find young slugs in tanks with corals and say that the offspring clear the tank.
+
+Source 8 of the design (Carroll and Kempf 1990), read again, says what was left out: from a spiral left undisturbed some hatch as larvae and others change inside the egg and hatch as crawling young. Only from
+spirals shaken by air did all hatch as larvae. Here the spirals lie in the rock's holes, so they count as undisturbed.
+
+- New: `hatch_crawling` 0.5, the mean share that hatches crawling. Each spiral draws its own, from none to all, since the source says the share differs considerably and gives no number. The half is an assumption.
+- New: `young_crawl_fine` 100 (30 cm), how far they spread over the crevices before their first meal (assumption).
+- Nothing else is changed: they eat, starve, are stung and are caught by crabs as the settled larvae are. How fast corals and the gramma take larvae stays as it was; both are assumptions too.
+
+## 2027-01-01: Berghia: the young search for food
+
+**Changed after an outcome was seen:** in the 90-day run none of 23,000 young grew up (`docs/gates-berghia.md`); they starved where they first came to rest. Real ones do not stay: within a day of changing they gather at the
+feet of anemones, crawl about at random, and come back to eat at 3 to 4 days (8).
+
+- The young crawl from crevice to crevice until they smell, within 3 cm as before (`settle_near_fine`), an anemone small enough to eat, and stay there. When it is eaten they crawl on.
+- New: `young_speed` 0.2 mm/s and `young_turn_m` 1 cm, both assumptions. They replace `young_crawl_fine`: crawling young start at their spiral instead of being spread over 30 cm.
+- Unchanged: they eat only small anemones. Keepers say the same: the young draw back from large ones (wetwebmedia.com/aiptasiaantoine.htm).
+- **Stays a fixed rule:** random crawling, and stopping at the smell of food. Until 3 mm the young are counted in groups and have no network of their own, since a spiral gives up to 2,000; each gets its own, a mix of its parents',
+  at 3 mm. A group moves as one, so it finds food or starves as one. Light and stings do not turn them away.
+## 2026-12-30: the gramma and the person at the glass
+
+Written before any multi-day run; none was made. The numbers stand in `animal/keeper.rs`. Read 2026-12-30.
+
+- `LEARN` = 0.06 of the way to certainty per visit with food, so six visits make a hungry fish wait before the person. Cod needed five to eight pairings of a light
+  with food (Nilsson et al. 2008, Animal Cognition).
+- `TRACE_S` = 60 s: food counts for a visit up to a minute after the sight. The same cod learned it over 60 s; over 120 s one of two groups did.
+- `UNLEARN` = 0.02 per visit without food (author's call: slower than learning). Without visits nothing is forgotten: the cod still knew after 70 to 88 days.
+- `CALMS` = 0.9: what is left of its shyness after each visit it sees, and again after one with food (author's call). A new fish always flees at the first sight. Owners report a
+  new gramma hiding from who walks by for some days to three weeks, and not from who feeds it later (forum reports, no measurement was found).
+- `HAND` = 0.5: how shy a hand in the water leaves it at least. `STAYS_STEPS` = 6: a person counts as there for a minute after the last word of them (author's calls).
+- The fish goes to the person, not to the feeding ring: cod swam to the light first, too (Nilsson et al. 2008, second paper, as cited by the study on halibut in Behav. Processes 83:257).
+- The network was not fitted anew: the person is one more place where food is expected, and the stronger of the two expectations is read.

@@ -1,7 +1,7 @@
 //! The animals picture (tag 7): where every animal is, for the viewers to draw.
 
 use reef_core::World;
-use reef_core::animal::{Animal, Animals, Layer3};
+use reef_core::animal::{Animal, Animals, Layer3, berghia};
 
 /// The most swarm animals a picture holds; beyond it those with the highest ids are left out.
 /// Foragers are always sent.
@@ -22,7 +22,9 @@ pub fn picture(world: &World) -> Vec<u8> {
 /// heading in 16 steps, `round(heading / 2π · 16) mod 16`), all little-endian, in the order of
 /// the tank's lists. Then the crabs: `u32 m`, and per crab, in forager order, `id: u32` and
 /// `state: u8` (`crab_state`). Then the fish the same way: `u32 k`, and per fish `id: u32`, `state: u8`
-/// (`fish_state`) and `length: u8`, mm.
+/// (`fish_state`) and `length: u8`, mm. Then the slugs: `u32 s`, and per slug `id: u32`, `state: u8` (`slug_state`),
+/// `length: u8`, mm, and `brown: u8` (255 just fed, 0 two and a half days after). Last their egg spirals: `u32 e`, and
+/// per spiral `x: u16`, `y: u16`, `layer: u8` as above and `across: u8`, mm.
 pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
     let list = &animals.list;
     // over the cap: the lowest ids, kept in list order
@@ -56,6 +58,20 @@ pub fn picture_of(animals: &Animals, cap: usize) -> Vec<u8> {
         out.extend_from_slice(&(a.id as u32).to_le_bytes());
         out.extend_from_slice(&[fish_state(state), mm.round().clamp(0.0, 255.0) as u8]);
     }
+    let slugs: Vec<_> = animals.foragers.iter().filter_map(|f| Some((&f.a, f.slug.as_deref()?))).collect();
+    out.extend_from_slice(&(slugs.len() as u32).to_le_bytes());
+    for (a, state) in slugs {
+        let mm = animals.defs.get(usize::from(a.species)).map_or(0.0, |d| berghia::length_mm(d, a.c));
+        out.extend_from_slice(&(a.id as u32).to_le_bytes());
+        let brown = (255.0 * berghia::brown(a.since_meal_s)).round() as u8;
+        out.extend_from_slice(&[slug_state(state), mm.round().clamp(0.0, 255.0) as u8, brown]);
+    }
+    out.extend_from_slice(&(animals.nursery.spirals.len() as u32).to_le_bytes());
+    for s in &animals.nursery.spirals {
+        out.extend_from_slice(&tenths(f32::from(s.at.x) + 0.5).to_le_bytes());
+        out.extend_from_slice(&tenths(f32::from(s.at.y) + 0.5).to_le_bytes());
+        out.extend_from_slice(&[layer_byte(s.at.layer, s.at.on_face), spiral_mm(s.eggs)]);
+    }
     out
 }
 
@@ -69,6 +85,17 @@ fn crab_state(c: &reef_core::animal::crab::CrabState) -> u8 {
 /// startled.
 fn fish_state(c: &reef_core::animal::gramma::FishState) -> u8 {
     c.doing as u8 | u8::from(c.hidden) << 3 | u8::from(c.startled_s > 0.0) << 4
+}
+
+/// What a slug does: bits 0 to 2 its choice (`berghia::Doing`'s order), bit 3 hidden in its shelter.
+fn slug_state(c: &berghia::SlugState) -> u8 {
+    c.doing as u8 | u8::from(c.hidden) << 3
+}
+
+/// How far across a spiral of `eggs` is drawn, mm: a full one of 1,500 is 8 mm (author's call), a smaller one of a
+/// share of its area.
+fn spiral_mm(eggs: f64) -> u8 {
+    (8.0 * (eggs / 1500.0).max(0.0).sqrt()).round().clamp(1.0, 255.0) as u8
 }
 
 /// The food picture (tag 10): `ring: u16` (tenths of a fine cell from the left), `u32 n`, then per morsel,
@@ -88,6 +115,15 @@ fn tenths(v: f32) -> u16 {
     (v * 10.0).round().clamp(0.0, f32::from(u16::MAX)) as u16
 }
 
+fn layer_byte(layer: Layer3, on_face: bool) -> u8 {
+    match layer {
+        _ if on_face => 4,
+        Layer3::Rock => 0,
+        Layer3::Front => 1,
+        Layer3::Back => 2,
+    }
+}
+
 fn put(out: &mut Vec<u8>, a: &Animal) {
     out.extend_from_slice(&(a.id as u32).to_le_bytes());
     out.extend_from_slice(&tenths(a.x).to_le_bytes());
@@ -95,10 +131,7 @@ fn put(out: &mut Vec<u8>, a: &Animal) {
     out.push(a.species.min(u16::from(u8::MAX)) as u8);
     out.push(match a.layer {
         _ if a.on_glass => 3,
-        _ if a.on_face => 4,
-        Layer3::Rock => 0,
-        Layer3::Front => 1,
-        Layer3::Back => 2,
+        layer => layer_byte(layer, a.on_face),
     });
     out.push(a.stage);
     let turn = a.heading as f64 / std::f64::consts::TAU * 16.0;
@@ -119,7 +152,9 @@ mod tests {
         let end = 4 + n * ANIMAL_BYTES;
         let count = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         let fish = end + 4 + 5 * count(end);
-        assert_eq!(bytes.len(), fish + 4 + 6 * count(fish));
+        let slugs = fish + 4 + 6 * count(fish);
+        let spirals = slugs + 4 + 7 * count(slugs);
+        assert_eq!(bytes.len(), spirals + 4 + 6 * count(spirals));
         bytes[4..end]
             .chunks(ANIMAL_BYTES)
             .map(|b| {
@@ -161,14 +196,14 @@ mod tests {
     fn a_tank_without_animals_sends_a_count_of_none() {
         let mut w = tank();
         w.animals.list.clear();
-        assert_eq!(picture(&w), vec![0; 12], "no animal, no crab, no fish");
+        assert_eq!(picture(&w), vec![0; 20], "no animal, no crab, no fish, no slug, no spiral");
     }
 
     #[test]
     fn a_picture_without_crabs_ends_with_a_count_of_none() {
         let mut w = tank();
         w.animals.foragers.push(forager(9_999, 10.0, 10.0));
-        assert_eq!(picture(&w)[4 + ANIMAL_BYTES * (w.animals.list.len() + 1)..], [0; 8]);
+        assert_eq!(picture(&w)[4 + ANIMAL_BYTES * (w.animals.list.len() + 1)..], [0; 16]);
     }
 
     #[test]
@@ -177,7 +212,7 @@ mod tests {
         let mut w = tank();
         let hole = gramma::holes(&w)[0].0;
         let id = gramma::add(&mut w, hole).unwrap() as u32;
-        let tail = |w: &World| picture(w)[picture(w).len() - 10..].to_vec();
+        let tail = |w: &World| picture(w)[picture(w).len() - 18..picture(w).len() - 8].to_vec();
         let mut want = vec![1, 0, 0, 0];
         want.extend_from_slice(&id.to_le_bytes());
         assert_eq!(tail(&w), [want.clone(), vec![8, 50]].concat(), "in its hole, 5 cm long");
@@ -219,6 +254,31 @@ mod tests {
         assert_eq!(state(&w), 0b10_0010);
     }
 
+    #[test]
+    fn the_picture_ends_with_the_slugs_and_their_spirals() {
+        use reef_core::animal::nursery::{Spiral, Spot};
+        let mut w = tank();
+        w.animals.list.clear();
+        w.animals.foragers.clear();
+        berghia::add(&mut w, Layer3::Rock, false, 10, 20).unwrap();
+        let f = w.animals.foragers.last_mut().unwrap();
+        let id = f.a.id as u32;
+        f.a.since_meal_s = 1.25 * 86_400.0;
+        let c = f.slug.as_mut().unwrap();
+        (c.doing, c.hidden) = (berghia::Doing::Lay, true);
+        let genome = c.genome.clone();
+        let at = Spot { layer: Layer3::Front, on_face: false, x: 10, y: 20 };
+        let parents = Box::new((genome.clone(), genome));
+        w.animals.nursery.spirals =
+            vec![Spiral { id: 9, species: 7, mother: u64::from(id), at, eggs: 375.0, c_each: 2.7e-8, left_s: 60.0, parents }];
+        let bytes = picture(&w);
+        read(&bytes);
+        let mut tail = vec![1, 0, 0, 0];
+        tail.extend_from_slice(&id.to_le_bytes());
+        tail.extend_from_slice(&[0b1101, 12, 128, 1, 0, 0, 0, 105, 0, 205, 0, 1, 4]);
+        assert_eq!(bytes[bytes.len() - tail.len()..], tail);
+    }
+
     /// A trochus at fine cell (x, y) of the rock layer, with starting dials and default state.
     pub(crate) fn forager(id: u64, x: f32, y: f32) -> reef_core::animal::Forager {
         let def = &reef_core::animal::species::built_in_animals()[1];
@@ -251,6 +311,7 @@ mod tests {
             shell_mol: def.body.c_adult * def.body.shell_mol_per_c,
             crab: None,
             fish: None,
+            slug: None, prey: Default::default(),
         }
     }
 

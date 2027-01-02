@@ -145,6 +145,7 @@ impl Animals {
                     shell_mol: 0.0,
                     crab: None,
                     fish: None,
+                    slug: None, prey: Default::default(),
                 }
             })
             .collect();
@@ -331,6 +332,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         crate::animal::pool::merge_world(&mut world, REPRESENTS);

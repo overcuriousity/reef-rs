@@ -718,6 +718,7 @@ impl Animals {
     pub(crate) fn upgrade_raw(self) -> crate::animal::Animals {
         let defs = built_in_animals();
         crate::animal::Animals {
+            nursery: Default::default(),
             defs,
             list: self.list.into_iter().map(Animal::upgrade_raw).collect(),
             foragers: self
@@ -733,6 +734,7 @@ impl Animals {
                         shell_mol: 0.0,
                         crab: None,
                         fish: None,
+                        slug: None, prey: Default::default(),
                     }
                 })
                 .collect(),
@@ -829,6 +831,7 @@ impl Animals {
                     shell_mol,
                     crab: None,
                     fish: None,
+                    slug: None, prey: Default::default(),
                 }
             })
             .collect();
@@ -847,6 +850,7 @@ impl Animals {
         }
 
         crate::animal::Animals {
+            nursery: Default::default(),
             defs,
             list,
             foragers,
@@ -977,6 +981,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         (world, vec![NOTE.to_string()])

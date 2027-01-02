@@ -81,6 +81,11 @@ export function sheetRows(answer) {
         row.value = needs.stocking_l_per_head ? `${plain(needs.stocking_l_per_head)} L/head` : "tank capacity";
         row.note = `now ${of(c.value)} / ${of(c.limit)}`;
         break;
+      case "anemones":
+        row.label = "food";
+        row.value = "glass anemones";
+        row.note = c.value > 0 ? `tank: ${whole(c.value)}` : "tank: none";
+        break;
       case "food":
         row.value = (needs.feeds_on || []).join(", ") || "food in water";
         row.note = c.limit != null ? `fed: ${plain(c.value * 1000)} mg a day, ≥ ${plain(c.limit * 1000)}`
@@ -144,6 +149,8 @@ export function livingSections(answer) {
       : whole(x.heads);
     const reproParts = x.plan === "Forager"
       ? [`eggs ${whole(r.eggs)}`, `set ${whole(r.settled)}`, `larvae ${whole(x.larvae)}`,
+        ...(x.spirals > 0 ? [`egg spirals ${whole(x.spirals)}`] : []),
+        ...(x.young > 0 ? [`young ${whole(x.young)}`] : []),
         ...(x.shed_shells > 0 ? [`shed shells ${whole(x.shed_shells)}`] : [])]
       : [`born ${r.born ?? 0}/d`, `brood ${r.brooding ?? 0}`];
     const growthText = d.days > 0

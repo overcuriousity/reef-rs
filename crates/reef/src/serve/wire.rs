@@ -1,8 +1,22 @@
 //! Frames as messages on the wire, the protocol version, and the HTTP API.
 //!
-//! Protocol 15. Fields and routes may be added under the same protocol number; the number
+//! Protocol 16. Fields and routes may be added under the same protocol number; the number
 //! rises when a field changes meaning or goes away; clients ignore fields they do not know.
 //! (Messages too may be added, and are ignored the same way.)
+//!
+//! What changed from protocol 15 (the nudibranch Berghia):
+//! - The animals picture ends with the slugs and their egg spirals, after the fish: `u32 s`, then per slug, in the
+//!   order of the foragers, `id: u32` (its low 32 bits), `state: u8` (bits 0 to 2 what it is doing: 0 rest, 1
+//!   search, 2 follow a smell, 3 eat, 4 to a partner, 5 to lay; bit 3 hidden in its shelter), `length: u8`, mm, and
+//!   `brown: u8` (255 just fed, 0 two and a half days after a meal); then `u32 e` and per spiral `x: u16`,
+//!   `y: u16` (tenths of a fine cell), `layer: u8` (as an animal's) and `across: u8`, mm. A page of protocol 15
+//!   would refuse the picture.
+//! - `GET /api/animal/{id}` of a slug gains `"slug"`: `{"doing","hidden","gut" (how full its gut is, 0 to 1),
+//!   "length_mm","brown" (0 to 1),"can_lay" (it holds a partner's sperm),"spirals" (laid in its life),"unhatched",
+//!   "stings" (taken from small, middle and large anemones),"expects":[{"size","known","hurt"}]}`: how well it
+//!   knows anemones of that size and how much it expects a meal there to hurt, 0 to 1 each.
+//! - `GET /api/species/{name}` of a slug has the check `anemones` (how many the tank holds) in place of `food`.
+//! - The living report's animals gain `spirals` and `young` (settled, under 3 mm, not in `heads`).
 //!
 //! What changed from protocol 14 (the royal gramma; stage 4):
 //! - The animals picture ends with the fish, after the crabs: `u32 k`, then per fish, in the order of the
@@ -12,7 +26,8 @@
 //! - Picture 10 is the falling food (see the tags below).
 //! - `GET /api/animal/{id}` of a fish gains `"fish"`: `{"doing","hidden","startled","gut" (how full its gut
 //!   is, 0 to 1),"length_mm","expects":[[...]]}`: the food it expects to see, 0 to 1, for each stretch of the tank
-//!   from the left in each hour of the day from midnight.
+//!   from the left in each hour of the day from midnight; `"shy"` and `"trust"`, 0 to 1: how likely the sight of the
+//!   key holder at the glass sends it to its hole, and how surely it expects food from them.
 //! - `GET /api/species/{name}` of an animal gains `"swims"`: it is let into open water, not set on a surface.
 //!
 //! What changed from protocol 13 (the rubble crab; stage 3, patch 5):
@@ -289,7 +304,7 @@
 //! - `band_centres_nm`: the centre of each of the 16 light bands, in nm.
 //! - `glass_tile`: the edge of a tile of the film on the front glass, in cells (4).
 //! - `holes`: the holes in the rock's face, each `[x, y, wide, high, lean]`: the cell it is centred on, its size,
-//!   mm, and how far its long way leans from level, radians. A hidden crab or fish is in the one at its cell.
+//!   mm, and how far its long way leans from level, radians. A hidden crab, slug or fish is in the one at its cell.
 //! - `lamp_channels`: the names of the lamp's channels, in the order of a frame's `lamp`.
 //! - `max_viewers`: the most viewers at once.
 //! - `step_s`: tank seconds per step (10); `steps_per_day`: steps per tank day (8640).
@@ -626,6 +641,9 @@
 //!   K`);
 //!   `{"Disturb":{"layer":"Rock","x":x,"y":y,"radius_cells":r}}` brushes the corals of a layer
 //!   within r fine cells (1..20) of (x, y): they feel the touch and lose a little tissue;
+//!   `{"Presence":{"x":x,"y":y}}` says that the key holder stands before the front glass at fine cell
+//!   (x, y); it holds for a minute unless told again, and is not written to disk at once
+//!   (`saved` false);
 //!   `{"AddAnimal":{"species":"trochus","brain":"Naive","layer":"Rock","glass":false,"x":x,"y":y}}`
 //!   buys one simulated adult of a species the shop sells (hello's `sold`), standing for its
 //!   `represents` real animals: it is set at the nearest fine cell within 4 fine cells of
@@ -668,7 +686,7 @@ use super::corals::ColonyRow;
 use super::frame::{Frame, Hello, Mode, Readings, StrainRow};
 use super::pictures::WIRE_ORDER;
 
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 
 /// One frame, ready to send to every viewer.
 pub struct Encoded {
@@ -914,10 +932,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_is_15() {
-        assert_eq!(PROTOCOL, 15);
+    fn protocol_is_16() {
+        assert_eq!(PROTOCOL, 16);
         let v: Value = serde_json::from_str(&encode_hello(&hello(&world(), 20))).unwrap();
-        assert_eq!(v["protocol"], 15);
+        assert_eq!(v["protocol"], 16);
         assert_eq!(v["glass_tile"], 4);
         assert_eq!(v["animal_species"][0]["name"], "tisbe");
         assert_eq!(v["animal_species"][0]["plan"], "Swarm");
