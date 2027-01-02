@@ -87,3 +87,17 @@ What the data show:
 - The order of size stands from the first day, so there is little left to settle, and the chasing goes on: about 12 attacks per fish and day where there are small animals to eat, 2 to 6 where there are none.
 - Attacks follow the food in sight. Even the plentiful meal drifts by in portions, so at any moment there is seldom enough in sight for two. The falling side of the curve was not reached.
 - Conditions 2 and 3 were taken from other fish (damselfish, cichlids). For grammas only the order of size and the chasing over feeding places are reported, and both are seen here.
+
+The owner accepted the fighting as it is on 2027-01-02, with these two conditions recorded as missed.
+
+## A group of grammas among the others, 30 days (step 2)
+
+**Written 2027-01-02 before any run of it.** `a_group_of_grammas` in `crates/reef/tests/fish_check.rs`.
+
+- Tanks: the three half tanks of the gramma's 30-day check as they stood on day 30 without a fish (seeds 10, 11, 12: crabs, corals, anemones, copepods, amphipods, bristle worms, snails). Each for 30 days twice: with three grammas and
+  with six, as a keeper buys them: all of one size, set in together. Fed as the page advises.
+- **Living together:** on day 30 at least two of three and four of six are alive, in every tank.
+- **No quarrel without end:** on no day a fish spends more than one step in twenty threatening or attacking.
+- **Prey:** on day 30 no species they hunt (copepods, amphipods, bristle worms) is below a tenth of its number at the start.
+- Recorded without a condition: deaths and the state before them, attacks by pair and day, bites, who is without a hole, growth, water.
+- A failed condition goes to the owner before anything is changed. The shop's advice is written from the result.

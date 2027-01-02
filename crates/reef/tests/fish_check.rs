@@ -180,3 +180,69 @@ fn fish_among_the_others() {
     }
     assert!(w.drift_since(start) < 1e-6, "the books close");
 }
+
+/// The 30-day check of a group (`docs/gates-fighting.md`): into the saved tank `TANK` the shop sets `FISH` grammas of its one
+/// size in one go, fed as the page advises, for `DAYS`; one JSON line a day into `OUT`, and the tank itself every fifth day beside it. `FROM`: that
+/// many days are done already, and `TANK` is the tank saved then.
+#[test]
+#[ignore = "the 30-day check of a group: runs whole tank days"]
+fn a_group_of_grammas() {
+    use reef_core::animal::contest::Stance;
+    use std::collections::BTreeMap;
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+    let (days, n, from, day_steps) = (number("DAYS", 30), number("FISH", 3), number("FROM", 0), number("DAY_STEPS", STEPS_PER_DAY));
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(var("OUT")).expect("a file to write");
+    let (mut w, _) = reef_core::save::load_any(Path::new(&var("TANK"))).expect("a tank");
+    let (fw, fh) = (2 * w.grid.w, 2 * w.grid.h);
+    if from == 0 {
+        for k in 0..n as usize {
+            assert!(buy(&mut w, "gramma", false, (2 * k + 1) * fw / (2 * n as usize), fh / 3), "a gramma");
+        }
+        writeln!(out, "{}", json!({ "day": 0, "fish": n, "holes": gramma::holes(&w).len(), "species": species(&w) })).expect("written");
+    }
+    let (start, own) = (w.inventory(), Feeder { times_s: Vec::new(), grams: 0.0 });
+    for day in from + 1..=days {
+        let begun = std::time::Instant::now();
+        evaluation_meal(&mut w, &own);
+        let grams = w.equip.feeder.grams * w.equip.feeder.times_s.len() as f64;
+        // attacks begun, by who on whom; steps of each stance by fish; steps without a hole; who died, its harm and reserve before
+        let (mut pairs, mut stances, mut homeless) = (BTreeMap::<String, u32>::new(), BTreeMap::<u64, [u32; 4]>::new(), 0u32);
+        let (mut before, mut alive, mut died) = (BTreeMap::new(), BTreeMap::<u64, (f32, f64)>::new(), Vec::new());
+        let (mut bites, mut steps) = (0u32, 0u32);
+        for _ in 0..day_steps {
+            w.step();
+            let mut now = BTreeMap::new();
+            for (f, c) in w.animals.foragers.iter().filter_map(|f| Some((f, f.fish.as_ref()?))) {
+                now.insert(f.a.id, (f.a.harm, f.a.reserve / f.a.c));
+                steps += 1;
+                homeless += u32::from(c.home.is_none());
+                let doing = (c.contest.with, c.contest.stance);
+                stances.entry(f.a.id).or_default()[doing.1 as usize] += 1;
+                if before.insert(f.a.id, doing) != Some(doing) && doing.1 == Stance::Attack {
+                    *pairs.entry(format!("{}>{}", f.a.id, doing.0.unwrap_or(0))).or_default() += 1;
+                }
+                bites += u32::from(c.contest.pain > 0.0 && alive.get(&f.a.id).is_some_and(|a| f.a.harm - a.0 > 1e-5));
+            }
+            for (id, a) in alive.iter().filter(|(id, _)| !now.contains_key(id)) {
+                died.push(json!({ "id": id, "harm": a.0, "reserve": a.1, "step": w.step }));
+            }
+            alive = now;
+        }
+        w.drain_events();
+        let conc = w.conc_pool();
+        let of = |f: Field| conc[f as usize];
+        let fish: Vec<_> = w.animals.foragers.iter().filter_map(|f| Some((f, f.fish.as_ref()?))).map(|(f, c)| json!({
+            "id": f.a.id, "c": f.a.c, "reserve": f.a.reserve / f.a.c, "harm": f.a.harm, "home": c.home, "known": c.contest.known, "of_itself": c.contest.of_itself,
+        })).collect();
+        let line = json!({
+            "day": day, "fish": n, "grams": grams, "drift": w.drift_since(start), "wall_s": begun.elapsed().as_secs_f64(), "attacks": pairs, "stances": stances,
+            "bites": bites, "homeless": f64::from(homeless) / f64::from(steps.max(1)), "died": died, "each": fish, "species": species(&w),
+            "water": { "tan": of(Field::Tan), "no2": of(Field::No2), "no3": of(Field::No3), "po4": of(Field::Po4), "o2": of(Field::O2) },
+        });
+        writeln!(out, "{line}").expect("written");
+        if day % 5 == 0 {
+            reef_core::save::save(&w, Path::new(&format!("{}.day{day}.reef", var("OUT")))).expect("saved");
+        }
+    }
+    assert!(w.drift_since(start) < 1e-6, "the books close");
+}
