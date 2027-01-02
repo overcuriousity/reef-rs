@@ -1,12 +1,13 @@
-//! Whether a frag fits a place: whether it can stand there, and how the place's light and
-//! current compare with what its species needs (`Needs`). The light is judged at the
-//! brightest step of the tank's own lamp schedule, whatever the hour now; the stress light of
-//! a species sheet holds for its stated conditions, and the fit is judged at the place.
+//! Whether a frag fits a place: whether it can stand there, and whether it would live in the
+//! light and the current of the place. That is judged by what a day there leaves the whole frag
+//! (`FragDay`), in its own shade and by the tank's own lamp schedule, whatever the hour now.
 
 use crate::config::{FINE, HEIGHT_FINE, Layer};
-use crate::coral::Corals;
-use crate::coral::frag::Frag;
-use crate::coral::needs::Needs;
+use crate::coral::day::{FragDay, LitFrag};
+use crate::coral::frag::{Frag, FragShape};
+use crate::coral::needs::{FLOW_M_S, Needs};
+use crate::coral::species::BodyPlan;
+use crate::coral::{Corals, soft};
 use crate::flow::Flow;
 use crate::grid::CellKind;
 use crate::light::{LightField, N_BANDS, light_from_profile, row_profile_under};
@@ -20,6 +21,20 @@ use crate::world::World;
 pub struct NoonLight {
     /// Per layer (`Layer as usize`), photon flux per band in every fine cell.
     pub light: [LightField; 2],
+    /// Per fine row, the PAR that reaches also what stands in shade.
+    scattered: Vec<f64>,
+    /// Per species, what a day under this lamp leaves its frags; `None` for an anemone.
+    days: Vec<Option<FragDay>>,
+}
+
+/// The steps the lit day is read in, s, and how many make a day.
+const STEP_S: u32 = 600;
+const DAY_STEPS: u32 = 144;
+
+/// The mean PAR on a frag's tissue; `None` for no cells.
+fn mean_par(frag: &LitFrag) -> Option<f64> {
+    let cells = &frag.cells;
+    (!cells.is_empty()).then(|| cells.iter().flatten().map(|c| c.0).sum::<f64>() / cells.len() as f64)
 }
 
 /// PAR of a lamp output: the bands from 400 nm.
@@ -32,15 +47,16 @@ impl NoonLight {
     /// them. Reads only.
     pub fn of(world: &World) -> NoonLight {
         let e = &world.equip;
+        let lamp = |second: u32| {
+            let levels: Vec<f64> =
+                e.schedule.levels(second).iter().zip(&e.lamp_caps).map(|(level, cap)| level * cap).collect();
+            e.lamp.output(&levels)
+        };
         let top = e
             .schedule
             .points
             .iter()
-            .map(|(second, _)| {
-                let levels: Vec<f64> =
-                    e.schedule.levels(*second).iter().zip(&e.lamp_caps).map(|(level, cap)| level * cap).collect();
-                e.lamp.output(&levels)
-            })
+            .map(|(second, _)| lamp(*second))
             .max_by(|a, b| par(a).total_cmp(&par(b)))
             .unwrap_or([0.0; N_BANDS]);
         let profile = row_profile_under(HEIGHT_FINE, &top, &world.conc_pool(), &world.params, world.cfg.top_m());
@@ -54,7 +70,24 @@ impl NoonLight {
                 *cell = std::array::from_fn(|b| cell[b].min(face[b]));
             }
         }
-        NoonLight { light: [light_from_profile(&world.fine(Layer::Rock), &profile, scatter), front] }
+        // the lit day in steps of ten minutes, equal ones in a row together
+        let mut hours: Vec<(f64, f64)> = Vec::new();
+        for k in 0..DAY_STEPS {
+            let share = par(&lamp(k * STEP_S + STEP_S / 2)) / par(&top);
+            match hours.last_mut() {
+                _ if share.is_nan() || share <= 0.0 => {}
+                Some((last, s)) if (*last - share).abs() < 1e-9 => *s += STEP_S as f64,
+                _ => hours.push((share, STEP_S as f64)),
+            }
+        }
+        let days = world.corals.species.iter();
+        NoonLight {
+            light: [light_from_profile(&world.fine(Layer::Rock), &profile, scatter), front],
+            scattered: profile.iter().map(|row| scatter * LightField::par(row)).collect(),
+            days: days
+                .map(|sp| (sp.plan != BodyPlan::Anemone).then(|| FragDay::of(world, sp, &top, &hours)))
+                .collect(),
+        }
     }
 
     /// The largest PAR (µmol photons per m² per s, from 400 nm) over the fine cells a frag of
@@ -66,6 +99,61 @@ impl NoonLight {
         let behind = (layer == Layer::Front).then_some(&world.grid);
         let cells = Corals::shape_of(&fine, behind, sp, x, y, Frag::Shop).ok()?.cells;
         self.par_of(layer, fine.occ.w, &cells)
+    }
+
+    /// The noon PAR on every cell of a frag of `species` of this shape: a cell under another of the
+    /// frag gets the scattered light only, as `LightField::at_face` has it once the frag stands.
+    pub fn on_frag(&self, world: &World, species: usize, layer: Layer, shape: &FragShape) -> LitFrag {
+        let fine = world.fine(layer);
+        let (w, h) = (fine.occ.w, fine.occ.h);
+        let polyps = match world.corals.species.get(species).and_then(|sp| sp.soft.as_ref()) {
+            Some(so) => soft::crown_polyps(shape.cells.iter().copied(), &shape.stalks, so),
+            None => vec![0; shape.cells.len()],
+        };
+        // the frag's cells on a grid of their own, one wider on each side
+        let lo = shape.cells.iter().fold((w, h), |a, c| (a.0.min(c.0), a.1.min(c.1)));
+        let hi = shape.cells.iter().fold((0, 0), |a, c| (a.0.max(c.0), a.1.max(c.1)));
+        let wide = (hi.0 + 3).saturating_sub(lo.0);
+        let mut own = vec![false; wide * (hi.1 + 3).saturating_sub(lo.1)];
+        let at = |x: usize, y: usize| (y + 1 - lo.1) * wide + x + 1 - lo.0;
+        shape.cells.iter().for_each(|(x, y)| own[at(*x, *y)] = true);
+        let open = |x: usize, y: usize| x < w && y < h && !own[at(x, y)] && fine.is_water(x, y);
+        let field = &self.light[layer as usize];
+        let lit = |(&(x, y), &n): (&(usize, usize), &usize)| {
+            let par = LightField::par(&field.cell[y * w + x]);
+            if y > 0 && open(x, y - 1) {
+                Some((par, n))
+            } else if (x > 0 && open(x - 1, y)) || open(x + 1, y) || open(x, y + 1) {
+                Some((par.min(self.scattered[y]), n))
+            } else {
+                None
+            }
+        };
+        LitFrag { cells: shape.cells.iter().zip(&polyps).map(lit).collect(), width: (hi.0 + 1).saturating_sub(lo.0) }
+    }
+
+    /// Whether a frag lit like this lives in a current of `flow_m_s`: the levels of its light and
+    /// its current. Light is enough if the frag lives in it in a good current; then a current is
+    /// enough if it lives in that one. In too little light, the current is held against `needs`.
+    fn judge(&self, species: usize, frag: &LitFrag, flow_m_s: f64, needs: &Needs) -> (Level, Level) {
+        let Some(Some(day)) = self.days.get(species) else { return (Level::TooLittle, Level::TooLittle) };
+        let lives = |flow: f64| !frag.cells.is_empty() && day.leaves(frag, flow) >= 0.0;
+        let here = lives(flow_m_s);
+        let enough = here || lives(flow_m_s.max(FLOW_M_S));
+        let most = frag.cells.iter().flatten().map(|c| c.0).fold(0.0, f64::max);
+        let light = if needs.par_stress.is_some_and(|stress| most > stress) {
+            Level::TooMuch
+        } else if enough {
+            Level::Ok
+        } else {
+            Level::TooLittle
+        };
+        let flow = match (here, enough) {
+            (true, _) => Level::Ok,
+            (false, true) => Level::TooLittle,
+            (false, false) => flow_level(flow_m_s, needs),
+        };
+        (light, flow)
     }
 
     /// The largest PAR over `cells`, fine cells of `layer` (a fine grid `w` wide); `None` for
@@ -139,9 +227,16 @@ pub fn fit(
     y: usize,
 ) -> Fit {
     let can_place = world.corals.can_place_shop([&world.grid, &world.front], species, layer, x, y, &world.params);
-    let par_noon = noon.par_at(world, species, layer, x, y);
+    let behind = (layer == Layer::Front).then_some(&world.grid);
+    let shape = world
+        .corals
+        .species
+        .get(species)
+        .and_then(|sp| Corals::shape_of(&world.fine(layer), behind, sp, x, y, Frag::Shop).ok());
+    let frag = shape.map_or(LitFrag::default(), |shape| noon.on_frag(world, species, layer, &shape));
     let flow_m_s = speed(world, speeds, layer, x, y);
-    Fit { can_place, par_noon, flow_m_s, light: light_level(par_noon, needs), flow: flow_level(flow_m_s, needs) }
+    let (light, flow) = noon.judge(species, &frag, flow_m_s, needs);
+    Fit { can_place, par_noon: mean_par(&frag), flow_m_s, light, flow }
 }
 
 /// How many places of both layers can take a frag of a species (`standable`), and of those,
@@ -222,8 +317,7 @@ pub fn places_and_spots(
                 };
                 let par = noon.par_of(layer, w, &shape.cells);
                 let flow_m_s = speed(world, speeds, layer, x, y);
-                let light = light_level(par, needs);
-                let flow = flow_level(flow_m_s, needs);
+                let (light, flow) = noon.judge(species, &noon.on_frag(world, species, layer, &shape), flow_m_s, needs);
                 let over_rock = layer == Layer::Front
                     && shape.cells.iter().any(|(cx, cy)| world.grid.kind(cx / FINE, cy / FINE) == CellKind::Rock);
                 spots.push(Spot { layer, x: x as u16, y: y as u16, light, flow, over_rock });
@@ -345,25 +439,50 @@ mod tests {
     }
 
     #[test]
-    fn a_place_between_is_ok() {
+    fn a_bright_place_in_a_good_current_is_ok() {
         let w = coral_world(3);
         let (x, y) = standable(&w);
+        let mut speeds = w.speeds();
         let noon = NoonLight::of(&w);
-        let par = noon.par_at(&w, 1, Layer::Rock, x, y).unwrap();
-        // both ends are inclusive
-        for (least, most) in [(Some(1.0), None), (Some(par), Some(par)), (Some(1.0), Some(1e6))] {
-            let f = fit(&w, &noon, &w.speeds(), &needs(least, most, Some(0.0)), 1, Layer::Rock, x, y);
-            assert_eq!((f.light, f.flow), (Level::Ok, Level::Ok), "{least:?} {most:?}");
-        }
-        // no light is enough for a species without a least light; more current is not too much
-        let f = fit(&w, &noon, &w.speeds(), &needs(None, None, Some(1e6)), 1, Layer::Rock, x, y);
-        assert_eq!((f.light, f.flow), (Level::TooLittle, Level::TooLittle));
-        let ex = (x / FINE, y / FINE);
-        assert_eq!(f.flow_m_s, w.speed_rock(ex.0, ex.1) as f64);
-        // a front place's current is the front layer's own
+        let n = needs(None, None, Some(0.02));
+        speeds[0].speed.iter_mut().for_each(|v| *v = 0.2);
+        let f = fit(&w, &noon, &speeds, &n, 1, Layer::Rock, x, y);
+        assert_eq!((f.light, f.flow), (Level::Ok, Level::Ok));
+        // in still water the same light does not feed it
+        speeds[0].speed.iter_mut().for_each(|v| *v = 0.0);
+        let f = fit(&w, &noon, &speeds, &n, 1, Layer::Rock, x, y);
+        assert_eq!((f.light, f.flow), (Level::Ok, Level::TooLittle));
+        // a place's current is its own layer's
         let (fx, fy) = frag_site(&w, 1, Layer::Front, 0, 0);
-        let f = fit(&w, &noon, &w.speeds(), &needs(None, None, None), 1, Layer::Front, fx, fy);
+        let f = fit(&w, &noon, &w.speeds(), &n, 1, Layer::Front, fx, fy);
         assert_eq!(f.flow_m_s, w.speed_front(fx / FINE, fy / FINE) as f64);
+        let f = fit(&w, &noon, &w.speeds(), &n, 1, Layer::Rock, x, y);
+        assert_eq!(f.flow_m_s, w.speed_rock(x / FINE, y / FINE) as f64);
+    }
+
+    #[test]
+    fn a_bright_tip_does_not_feed_a_frag_in_shade() {
+        let w = coral_world(3);
+        let (x, y) = standable(&w);
+        let shape = Corals::shape_of(&w.fine(Layer::Rock), None, &w.corals.species[1], x, y, Frag::Shop).unwrap();
+        let noon = NoonLight::of(&w);
+        let lit = noon.on_frag(&w, 1, Layer::Rock, &shape);
+        assert_eq!(lit.cells.len(), shape.cells.len());
+        let brightest = noon.par_at(&w, 1, Layer::Rock, x, y).unwrap();
+        assert!(mean_par(&lit).unwrap() < brightest, "it stands in its own shade");
+        // a cell under another of the frag gets the scattered light at most
+        for (cell, (cx, cy)) in lit.cells.iter().zip(&shape.cells) {
+            if shape.cells.contains(&(*cx, cy - 1)) {
+                assert!(cell.is_none_or(|(par, _)| par <= noon.scattered[*cy]));
+            }
+        }
+        // one cell as bright as the whole place, the rest as good as dark: judged by all of it
+        let mut shaded = lit.clone();
+        shaded.cells.iter_mut().skip(1).flatten().for_each(|c| c.0 = 5.0);
+        shaded.cells[0] = Some((brightest, 0));
+        let n = needs(Some(1.0), None, Some(0.02));
+        assert_eq!(noon.judge(1, &lit, 0.2, &n).0, Level::Ok);
+        assert_eq!(noon.judge(1, &shaded, 0.2, &n), (Level::TooLittle, Level::Ok));
     }
 
     #[test]
@@ -393,7 +512,7 @@ mod tests {
                     if w.corals.can_place_shop([&w.grid, &w.front], species, layer, x, y, &w.params).is_ok() {
                         standable += 1;
                         let f = fit(&w, &noon, &w.speeds(), &n, species, layer, x, y);
-                        par_most = par_most.max(f.par_noon.unwrap());
+                        par_most = par_most.max(noon.par_at(&w, species, layer, x, y).unwrap());
                         flow_most = flow_most.max(f.flow_m_s);
                     }
                 }

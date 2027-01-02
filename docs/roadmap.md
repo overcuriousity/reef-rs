@@ -36,11 +36,8 @@ phosphate now, not 0.005, so the microbes' rules need no variable phosphorus quo
 current (mostly 0.04 m/s), and the oxygen its algae make cannot leave; in water moving four times that, 0.9 to
 1.6 %. Details: `docs/gates-stage4.md`.
 
-**Open: the page's light for a place is that of the brightest single cell a frag takes.** A frag against the
-rock's face shades itself: places the page calls good for xenia (395 PAR) gave its tissue 47 in the mean, and it
-starved there. The mean on the tissue against `par_min` is not the answer for every coral (Pocillopora grows at
-such places, by its food), so the verdict wants the frag's own daily balance there: light with its own shade,
-current and food (**build**).
+**Done 2027-01-02:** the page judged a place's light by the brightest single cell a frag takes, and called
+places good where xenia starved. It now asks what a day there leaves the whole frag (`coral/day.rs`).
 
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
 below are untested and unranked. Report findings to the owner before changing the model. For

@@ -411,3 +411,18 @@ Carbon gained in ten days in the tank, 1e-3 mol (Pocillopora and Montipora where
   networks already did nearly as well with copepods and crabs about.
 - **Xenia 1 % a day: not met** in any tank: 0.00, 0.86 and 0.89 % on days 5 to 10 (earlier stock 0.00, 0.71, 0.90). The cause is the place, as above.
 - The books close within 4e-13. Data: `corals/compare` in the project's files.
+
+### Where the page lets a coral stand (2027-01-02)
+
+A place is now judged by what a day there leaves the whole frag: each cell's light in the frag's own shade, the current, and the food in the water, less what it
+burns (`coral/day.rs`). Against the ten-day runs above, 1e-3 mol C in ten days, new networks:
+
+| species, place | seed 10 reckoned / grown | seed 11 | seed 12 |
+|---|---|---|---|
+| xenia, in front of the rock | -3.2 / -3.2 | -0.4 / 0.2 | -3.0 / -3.0 |
+| xenia, on top of the rock | 0.9 / 1.3 | 2.6 / 4.3 | 2.1 / 4.9 |
+| Pocillopora, in front | 10 / 23 | 11 / 24 | 9.5 / 25 |
+| Montipora, in front | 4.4 / 4.8 | 5.4 / 5.0 | 1.8 / 2.4 |
+
+(Grown without the skeleton, which the reckoning leaves out.) The verdict is right at eleven places of twelve; the twelfth is at break-even. Good places for xenia
+fall from about 4,000 to about 1,900 in each tank; Pocillopora and Montipora have a few more than before (seed 12: 5,261 to 6,026 and 3,863 to 4,056). These are the runs the rule was tried on, not new ones.
