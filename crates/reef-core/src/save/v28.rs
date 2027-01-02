@@ -240,6 +240,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         }
     }

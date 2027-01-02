@@ -1136,6 +1136,11 @@ impl<C: WallClock> Sim<C> {
             self.save_commands();
         }
         let answer = match request {
+            // not worth a write of the live file: it is told several times a minute, and the log has it
+            Request::Command(cmd @ Command::Presence { .. }) => self.command(cmd).map(|mut answer| {
+                answer["saved"] = json!(false);
+                answer
+            }),
             Request::Command(cmd) => match self.command(cmd) {
                 // answered once the live file holds it, after the batch it came in
                 Ok(answer) => {
@@ -1298,6 +1303,7 @@ impl<C: WallClock> Sim<C> {
         // The tank after the last whole day run; a fast forward that is stopped goes back to it.
         let mut whole = self.world.clone();
         let saved = maintenance::fast_forward_rules(&mut self.world, plan);
+        self.world.keeper = None; // nobody stands before a tank that runs through days
         let total = days as u64 * STEPS_PER_DAY;
         let from_step = self.world.step;
         self.note(&format!("fast forward of {days} days started"));
@@ -2270,6 +2276,20 @@ mod tests {
             .collect();
         assert_eq!(texts.len(), 3, "{texts:?}");
         assert!(texts[0].starts_with("SetWaterChanger") && texts[1].starts_with("SetFeeder"), "{texts:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn who_stands_at_the_glass_is_logged_but_not_saved_at_once() {
+        let dir = temp_dir("presence");
+        let clock = TestClock::new(0);
+        let (store, h) = start(&dir, small_world(), &clock, opts());
+        assert_eq!(ask(&h, Request::Command(Command::Presence { x: 3, y: 4 })), Ok(json!({ "step": 0, "saved": false })));
+        clock.advance(10);
+        wait_step(&h, 1);
+        stop(h);
+        let logged = |r: &Value| r["event"]["Command"]["text"].as_str().is_some_and(|t| t.starts_with("Presence"));
+        assert!(log_rows(&store).iter().any(logged));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

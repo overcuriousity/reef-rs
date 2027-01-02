@@ -115,6 +115,8 @@ pub const MAGIC: [u8; 8] = *b"REEFWRLD";
 /// 2026-12-27-stage4-royal-gramma-design.md). It grows in place until the release of stage 4.
 /// 30: a slug's network, memory and what it is doing (`Forager::slug`) (2026-12-30, design
 /// 2026-12-30-berghia-design.md).
+/// And who stands before the glass (`World::keeper`) and what a gramma knows of them (`FishState::keeper`)
+/// (2026-12-30, same design, section 6).
 /// This program reads formats 9 to 30; format 9 is carried to
 /// 10 by `v9`, 10 to 11 by `v10`, 11 to 12 by `v11`, 12 to 13 by `v12`, 13 to 14 by `v13`, 14 to
 /// 15 by `v14`, 15 to 16 by `v15`, 16 to 17 by `v16`, 17 to 18 by `v17`, 18 to 19 by `v18`, 19 to
@@ -374,10 +376,11 @@ fn upgrade_v27_to_v28(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveErro
 /// Format 28 to 29: the tank gets a feeding ring; see `v28`.
 fn upgrade_v28_to_v29(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v28::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
-    Ok((postcard::to_allocvec(&v29::World::from_world(old.upgrade())).expect("a world always serialises"), vec![v28::NOTE.to_string()]))
+    let world = v29::World::from_world(old.upgrade());
+    Ok((postcard::to_allocvec(&world).expect("a world always serialises"), vec![v28::NOTE.to_string()]))
 }
 
-/// Format 29 to 30: a forager can be a slug; see `v29`.
+/// Format 29 to 30: a forager can be a slug, and the fish can come to know who stands before the glass; see `v29`.
 fn upgrade_v29_to_v30(payload: &[u8]) -> Result<(Vec<u8>, Vec<String>), SaveError> {
     let old: v29::World = postcard::from_bytes(payload).map_err(|_| SaveError::Corrupt)?;
     Ok((old.into_world().to_bytes(), vec![v29::NOTE.to_string()]))
@@ -733,6 +736,26 @@ mod tests {
         }
         let out = &back.animals.list;
         assert!(out.len() == w.animals.list.len() && out[0].hiding != out[1].hiding && out[0].hiding != Hiding([0.5, 3.0]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_format_29_fish_has_met_nobody_and_what_it_learns_is_saved() {
+        let dir = temp_dir("format29keeper");
+        let path = dir.join("w.reef");
+        let mut w = small_world(3);
+        let hole = crate::animal::gramma::holes(&w)[0].0;
+        crate::animal::gramma::add(&mut w, hole).unwrap();
+        let fish = |w: &World| w.animals.foragers.last().unwrap().fish.clone().unwrap();
+        write_as(&path, 29, &postcard::to_allocvec(&v29::World::from_world(w.clone())).unwrap());
+        let (back, from, notes) = load_noted(&path).unwrap();
+        assert_eq!((from, notes), (29, vec![v29::NOTE.to_string()]));
+        assert!(back.to_bytes() == w.to_bytes(), "nothing else changes");
+        w.apply(crate::equipment::Command::Presence { x: 40, y: 20 }).unwrap();
+        w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap().keeper.trust = 0.4;
+        save(&w, &path).unwrap();
+        let back = load(&path).unwrap();
+        assert!(back.keeper == w.keeper && back.keeper.is_some() && fish(&back) == fish(&w));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

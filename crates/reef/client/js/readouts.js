@@ -292,7 +292,8 @@ export function eventText(event, polypOf = new Map()) {
       return `strain ${e.id}: removed (strain limit)`;
     case "Command":
       // (a key holder's command, or the server's own: a rollback, a fast forward's start)
-      return commandText(e.text);
+      // (that somebody stands at the glass is told several times a minute, and is no news)
+      return String(e.text).startsWith("Presence") ? null : commandText(e.text);
     case "FlowRefreshed":
       return e.converged ? `flow refreshed (${e.iterations} steps)` : `flow refreshed (unsettled)`;
     case "CoralDied":

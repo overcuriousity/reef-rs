@@ -249,6 +249,12 @@ pub enum Command {
         y: usize,
         radius_cells: u8,
     },
+    /// The key holder stands before the front glass at fine cell (x, y), for a minute unless told again
+    /// (`animal::keeper`): the fish see someone there.
+    Presence {
+        x: usize,
+        y: usize,
+    },
     /// Cut one stalk off a soft colony (the index into its stalks): what the stalk is made of
     /// leaves the tank. Cutting a colony's last stalk takes the colony out.
     CutStalk {
@@ -428,7 +434,7 @@ pub fn validate(cmd: &Command, cfg: &WorldConfig, n_channels: usize) -> Result<(
         Command::SetTurbine { turnover_per_h, .. } => {
             check("turbine turnover per hour", *turnover_per_h, 0.0, MAX_TURBINE_TURNOVER, false)
         }
-        Command::AddCoral { x, y, .. } => in_fine_grid(cfg, *x, *y),
+        Command::AddCoral { x, y, .. } | Command::Presence { x, y } => in_fine_grid(cfg, *x, *y),
         Command::RemoveCoral { .. } | Command::CutStalk { .. } | Command::WipeGlass {} => Ok(()),
         // (where the animal can stand, and whether the tank takes it, the world says)
         Command::AddAnimal { .. } | Command::RemoveAnimal { .. } => Ok(()),
@@ -774,6 +780,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&BrainChoice::Naive).unwrap(), r#""Naive""#);
         // the places must lie in the tank's fine grid, the radius between 1 and 20
         let cfg = WorldConfig { length_cells: 75, depth_m: 0.3, seed: 1 };
+        assert!(validate(&Command::Presence { x: 149, y: 179 }, &cfg, 4).is_ok());
+        assert!(validate(&Command::Presence { x: 150, y: 0 }, &cfg, 4).is_err());
         let disturb = |x, y, radius_cells| Command::Disturb { layer: Layer::Rock, x, y, radius_cells };
         assert!(validate(&disturb(149, 179, 20), &cfg, 4).is_ok());
         assert!(validate(&disturb(150, 0, 1), &cfg, 4).is_err());

@@ -10,6 +10,7 @@ pub mod crab;
 pub mod food_memory;
 pub mod gramma;
 pub mod gramma_fit;
+pub mod keeper;
 pub mod crab_fit;
 pub mod crab_life;
 pub mod crab_net;
