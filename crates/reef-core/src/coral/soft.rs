@@ -63,22 +63,19 @@ pub fn stalk_cells(stalk: &Stalk, so: &Soft) -> Vec<(usize, usize)> {
 /// The tissue area the polyps add to every cell of the colony, m²: each polyp adds
 /// `polyp_area_m2`, shared evenly by the cells of its stalk's far end; 0 for all other cells.
 pub fn crown_areas(colony: &Colony, so: &Soft) -> Vec<f64> {
+    let cells = colony.cells.iter().map(|c| (c.x as usize, c.y as usize));
+    crown_polyps(cells, &colony.stalks, so).iter().map(|n| *n as f64 * so.polyp_area_m2 / width(so) as f64).collect()
+}
+
+/// The polyps whose area every one of `cells` shares: those of the stalks that end there.
+pub fn crown_polyps(cells: impl Iterator<Item = (usize, usize)>, stalks: &[Stalk], so: &Soft) -> Vec<usize> {
     let w = width(so);
-    let ends: Vec<(Vec<(i64, i64)>, f64)> = colony
-        .stalks
+    let ends: Vec<(Vec<(i64, i64)>, usize)> = stalks
         .iter()
-        .filter_map(|s| s.steps.last().map(|end| (step_cells(end, w).collect(), polyps(s, so) as f64)))
+        .filter_map(|s| s.steps.last().map(|end| (step_cells(end, w).collect(), polyps(s, so) as usize)))
         .collect();
-    colony
-        .cells
-        .iter()
-        .map(|cell| {
-            let at = (cell.x as i64, cell.y as i64);
-            ends.iter()
-                .filter(|(cells, _)| cells.contains(&at))
-                .map(|(_, n)| n * so.polyp_area_m2 / w as f64)
-                .sum()
-        })
+    cells
+        .map(|(x, y)| ends.iter().filter(|(cells, _)| cells.contains(&(x as i64, y as i64))).map(|(_, n)| n).sum())
         .collect()
 }
 

@@ -33,7 +33,7 @@ pub struct Needs {
 /// The current the light is searched in, m/s: the slower end of the reference tank's
 /// current over its rock (0.18 to 0.37 m/s, changelog of 2026-12-05). At 0.1 m/s the oxygen
 /// that can leave the tissue caps Pocillopora's fixation below its upkeep in any light.
-const FLOW_M_S: f64 = 0.18;
+pub(crate) const FLOW_M_S: f64 = 0.18;
 /// The brightest light and the fastest current the searches try.
 const PAR_MOST: f64 = 5000.0;
 const FLOW_MOST: f64 = 1.0;
@@ -66,7 +66,7 @@ fn reef_water() -> [f64; N_FIELDS] {
 /// the tissue area and crown area of each of its cells. A stony coral: one patch. A soft
 /// coral: one column of a frag's stalk, four cells with the polyps on the top one (a crown
 /// does not live without its stalk).
-fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
+pub(crate) fn piece(sp: &SpeciesDef) -> (Colony, Vec<(f64, f64)>) {
     let depth_m = sp.body.depth_min_m;
     let blank = |y: usize| CoralCell {
         x: 0,
