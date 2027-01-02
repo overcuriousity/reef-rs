@@ -44,3 +44,16 @@ times on the many. Without corpses ammonia peaked at 1.9 to 2.4. Books within 1e
 **Likely reasons, not tested.** 4: a corpse has no bacteria of its own. Most of what rots goes into the open water, and only crumbs feed the film of the rock under it, which
 grazers, more of them by then, also eat. 5: the estimate in the design let all nitrogen out at once with nothing using it. In fact about an eighth of the tissue rots in a day, and the
 grown-in rock takes the ammonia up about as fast. Nothing was changed after the run.
+
+## The early check, second time: corpses with their own bacteria
+
+**Conditions, written 2027-01-02 before any run of it.** The owner chose to give corpses their own bacteria (`params-changelog.md`) and to only report the ammonia of six dead fish. Tanks, cases, feeding and length as the first time.
+**Passed** if in all three tanks:
+
+1. to 3. as the first time (few: at most 10 % of the soft tissue left after day 10; no stress; ammonia of day 10 within 20 % of none);
+4. with few, the bacteria at each of the two corpses are at some hour at least twice as many as at the same place and hour with none. They are now those on the body and those of the film under it. **Measured otherwise than the first time:** a slot's
+   film goes through the whole depth of the rock layer, far beyond the body, so only the share of it is counted that the body covers (7.5 cm² of fish, 1 cm² of crab). The first time's ratios would be the same by this measure, as
+   the bodies had none of their own. The ratio with the whole film is reported beside it;
+5. ammonia's peak with many is lower when they are removed.
+
+Reported, no condition: ammonia's peak with many; whether decay starts slowly and speeds up; the scavengers' numbers.

@@ -2,8 +2,8 @@
 //! forager lies, how its soft tissue rots and is eaten, and how bones and shells wear away.
 //!
 //! Nothing here decides whether a tank copes with its dead. The tissue leaks by its own enzymes and, much
-//! faster, by the bacteria at the spot; what it gives off feeds them, and what the water does with it is
-//! the nitrogen cycle's business.
+//! faster, by the bacteria that grow on it; what they give off goes into the water and onto what lies under
+//! it, and what the tank does with that is the nitrogen cycle's business.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,15 +22,21 @@ use crate::world::{Cache, World};
 const LEAST_C: f64 = 1.0e-3 / 12.0;
 /// What its own enzymes set free in a day at 25 degrees, share (assumption).
 const OWN_PER_DAY: f64 = 0.05;
-/// What bacteria add to that where they are as many as can be, share a day at 25 degrees. Assumption: a
-/// lamprey lost 0.055 a day in a stream (27 % left after 24 days, pubs.usgs.gov/publication/70187292; its
-/// temperature is not given), 0.14 at 25 degrees if the stream had 15 and `Q10` holds; with the
-/// bacteria half way, this comes to 0.15.
-const BACTERIA_PER_DAY: f64 = 0.2;
-/// The bacteria at which they do half of that, mol C per m³ of the film's water: about three times what the
-/// middle one of a grown-in tank's surfaces holds (13, in three saved tanks, docs/gates-corpses.md), as on a
-/// body they have spread over.
-const BACTERIA_HALF: f64 = 40.0;
+/// The bacteria on a body when it dies, a share of its carbon: 4e5 cells per g, so that by this growth they are 1e7
+/// to 1e8 after a day at 25 degrees, as on stored fish (fao.org/4/v7180e; 30 fg C a cell and 0.11 g C per g
+/// wet are assumptions).
+const GERMS_FIRST: f64 = 1.0e-7;
+/// What they take of it in a day at 25 degrees with all the oxygen they want, mol C per mol C: as the tank's own
+/// (`microbe.kin.aerobic_het.vmax`), and the share of it they build themselves of, as those do (479 kJ
+/// from a mol burnt, 432 to build one).
+const GERMS_TAKE: f64 = 10.0;
+const GERMS_BUILD: f64 = 0.5;
+/// What they burn of themselves in a day at 25 degrees, share (`microbe.maint`, 4.5 kJ per mol C an hour).
+const GERMS_UPKEEP: f64 = 0.225;
+/// The most that find room, mol C on a body of a mol C; on others by its surface, the two thirds power of its
+/// carbon. 2 % of the carbon of a fish of 5 cm: a film of 0.1 mm at 50 kg of dry matter per m³ on its 13 cm²
+/// is 1.7 % (assumptions). What grows beyond is shed.
+const GERMS_MOST: f64 = 4.8e-3;
 const Q10: f64 = 2.5;
 /// Without oxygen bacteria rot it at this share of their speed, and at so much oxygen half way to the
 /// full one, mol O2 per m³ (assumptions).
@@ -73,6 +79,8 @@ pub struct Corpse {
     /// Carbon, nitrogen and phosphorus of its soft tissue, mol, and the carbon it died with.
     pub tissue: [f64; 3],
     pub first_c: f64,
+    /// The bacteria on it, mol C.
+    pub germs: f64,
     /// Bone, mol apatite, and shell, mol CaCO3.
     pub bone_mol: f64,
     pub shell_mol: f64,
@@ -86,6 +94,7 @@ pub fn bone_elements(mol: f64) -> Elements {
 impl Corpse {
     pub fn elements(&self) -> Elements {
         let mut e = food_elements(self.tissue);
+        e.add(food_elements(tissue_of(self.germs)));
         e.add(bone_elements(self.bone_mol));
         e.add(shell_elements(self.shell_mol));
         e
@@ -98,7 +107,7 @@ impl Corpse {
 
     /// Names a number of it that is none.
     pub fn check(&self) -> Result<(), String> {
-        let amounts = [self.age_s, self.first_c, self.bone_mol, self.shell_mol];
+        let amounts = [self.age_s, self.first_c, self.germs, self.bone_mol, self.shell_mol];
         let sound = amounts.iter().chain(&self.tissue).all(|v| v.is_finite() && *v >= -1e-15) && self.x.is_finite() && self.y.is_finite();
         if sound { Ok(()) } else { Err(format!("the corpse of animal {} has a number that is no quantity", self.id)) }
     }
@@ -201,6 +210,7 @@ impl World {
             age_s: 0.0,
             tissue,
             first_c: tissue[0],
+            germs: 0.0,
             bone_mol: f.bone_mol,
             shell_mol: f.shell_mol,
         };
@@ -208,6 +218,12 @@ impl World {
         if tissue[0] < LEAST_C {
             self.crumble(&c.slots, tissue);
             c.tissue = [0.0; 3];
+        } else {
+            // (they were on it in life, too, where they are not counted)
+            c.germs = GERMS_FIRST * tissue[0];
+            for (have, v) in c.tissue.iter_mut().zip(tissue_of(c.germs)) {
+                *have -= v;
+            }
         }
         self.animals.corpses.push(c);
         self.strip_bare();
@@ -235,6 +251,7 @@ impl World {
                 return true;
             }
             self.crumble(&c.slots, std::mem::take(&mut c.tissue));
+            self.crumble(&c.slots, tissue_of(std::mem::take(&mut c.germs)));
             if c.shell_mol > 0.0 {
                 let shell_mol = std::mem::take(&mut c.shell_mol);
                 self.animals.shells.push(EmptyShell { species: c.species, layer: c.layer, x: c.x, y: c.y, shell_mol });
@@ -281,23 +298,57 @@ impl World {
         self.rotters(&self.build_cache(), slots)
     }
 
-    /// `dt_d` days of the decay of `c`.
+    /// `dt_d` days of the decay of `c`: what its own enzymes set free, and what the bacteria on it eat.
     fn rot(&mut self, cache: &Cache, c: &mut Corpse, dt_d: f64) {
-        let (bacteria, o2) = self.rotters(cache, &c.slots);
-        let air = AIRLESS + (1.0 - AIRLESS) * o2 / (o2 + O2_HALF);
-        let per_day = (OWN_PER_DAY + BACTERIA_PER_DAY * bacteria / (bacteria + BACTERIA_HALF) * air) * Q10.powf((self.temp_c - 25.0) / 10.0);
-        let free = c.tissue.map(|v| v * (1.0 - (-per_day * dt_d).exp()));
+        let days = dt_d * Q10.powf((self.temp_c - 25.0) / 10.0);
+        let free = c.tissue.map(|v| v * (1.0 - (-OWN_PER_DAY * days).exp()));
         for (have, v) in c.tissue.iter_mut().zip(free) {
             *have -= v;
         }
-        let [dc, dn, dp] = free.map(|v| v * DISSOLVED);
-        self.pool[Field::DomLC as usize] += dc;
-        self.pool[Field::DomLN as usize] += dn * (1.0 - AS_AMMONIA);
-        self.pool[Field::Tan as usize] += dn * AS_AMMONIA;
-        self.pool[Field::Po4 as usize] += dp;
-        // (as where microbes set them free: ammonium brings alkalinity, phosphate takes it)
-        self.pool[Field::Alk as usize] += dn * AS_AMMONIA - dp;
+        self.dissolve(free.map(|v| v * DISSOLVED));
         self.crumble(&c.slots, free.map(|v| v * (1.0 - DISSOLVED)));
+
+        let (_, o2) = self.rotters(cache, &c.slots);
+        let aired = o2 / (o2 + O2_HALF);
+        let share = (c.germs * GERMS_TAKE * (AIRLESS + (1.0 - AIRLESS) * aired) * days / c.tissue[0]).min(0.5);
+        let ate = c.tissue.map(|v| v * share);
+        for (have, v) in c.tissue.iter_mut().zip(ate) {
+            *have -= v;
+        }
+        let built = GERMS_BUILD * ate[0];
+        let mut rest = ate;
+        for (v, b) in rest.iter_mut().zip(tissue_of(built)) {
+            *v -= b;
+        }
+        // what they do not build of they burn, as far as there is oxygen; else it leaves half broken down
+        self.burn(rest.map(|v| v * aired));
+        self.dissolve(rest.map(|v| v * (1.0 - aired)));
+        let upkeep = (c.germs * GERMS_UPKEEP * days * aired).min(c.germs);
+        self.burn(tissue_of(upkeep));
+        c.germs += built - upkeep;
+        let shed = (c.germs - GERMS_MOST * c.tissue[0].max(0.0).powf(2.0 / 3.0)).max(0.0);
+        c.germs -= shed;
+        self.crumble(&c.slots, tissue_of(shed));
+    }
+
+    /// `free` carbon, nitrogen and phosphorus goes into the open water dissolved.
+    fn dissolve(&mut self, [c, n, p]: [f64; 3]) {
+        self.pool[Field::DomLC as usize] += c;
+        self.pool[Field::DomLN as usize] += n * (1.0 - AS_AMMONIA);
+        self.pool[Field::Tan as usize] += n * AS_AMMONIA;
+        self.pool[Field::Po4 as usize] += p;
+        // (as where microbes set them free: ammonium brings alkalinity, phosphate takes it)
+        self.pool[Field::Alk as usize] += n * AS_AMMONIA - p;
+    }
+
+    /// Bacteria breathe `c` away with the open water's oxygen and give off its nitrogen and phosphorus.
+    fn burn(&mut self, [c, n, p]: [f64; 3]) {
+        self.pool[Field::O2 as usize] -= c;
+        self.pool[Field::Dic as usize] += c;
+        self.pool[Field::Tan as usize] += n;
+        self.pool[Field::Po4 as usize] += p;
+        self.pool[Field::Alk as usize] += n - p;
+        self.ledger.water_o += c;
     }
 
     /// `dt_d` days of the boring microbes on bare bones and empty shells, which water short of carbonate
@@ -353,8 +404,11 @@ impl World {
 pub(crate) fn eat_of(corpses: &mut [Corpse], ate: &[(u64, [f64; 3])]) {
     for (id, amount) in ate {
         if let Some(c) = corpses.iter_mut().find(|c| c.id == *id) {
-            for (have, v) in c.tissue.iter_mut().zip(amount) {
-                *have = (*have - v).max(0.0);
+            // its bacteria go along with it
+            let germs = c.germs * amount[0] / (c.tissue[0] + c.germs);
+            c.germs -= germs;
+            for ((have, v), g) in c.tissue.iter_mut().zip(amount).zip(tissue_of(germs)) {
+                *have = (*have - (v - g)).max(0.0);
             }
         }
     }
@@ -363,10 +417,16 @@ pub(crate) fn eat_of(corpses: &mut [Corpse], ate: &[(u64, [f64; 3])]) {
 /// Alkalinity of a mol of apatite: ten charges of calcium, less one for each phosphate.
 const BONE_ALK: f64 = 7.0;
 
-/// The tissue of corpses in reach at `slot`: whose, and [C, N, P], mol.
+/// The tissue of corpses in reach at `slot`, with the bacteria on it: whose, and [C, N, P], mol.
 pub(crate) fn at_slot(w: &World, slot: usize) -> impl Iterator<Item = (u64, [f64; 3])> + '_ {
     let here = move |c: &&Corpse| c.tissue[0] > 0.0 && c.slots.iter().any(|&s| s as usize == slot);
-    w.animals.corpses.iter().filter(here).map(|c| (c.id, c.tissue.map(|v| v / c.slots.len() as f64)))
+    w.animals.corpses.iter().filter(here).map(|c| {
+        let mut all = tissue_of(c.germs);
+        for (v, t) in all.iter_mut().zip(c.tissue) {
+            *v = (*v + t) / c.slots.len() as f64;
+        }
+        (c.id, all)
+    })
 }
 
 /// The nearest corpse with tissue on it that an animal at `a` smells from `reach` fine cells.
@@ -408,19 +468,12 @@ mod tests {
         (w, start)
     }
 
-    fn rot_a_day(w: &mut World) -> f64 {
-        let cache = w.build_cache();
-        let mut c = w.animals.corpses[0].clone();
-        w.rot(&cache, &mut c, 1.0);
-        1.0 - c.left()
-    }
-
     #[test]
     fn a_dead_fish_lies_on_the_surface_below_and_the_books_close() {
         let (mut w, start) = with_dead("gramma", 1.4e-2);
         let c = &w.animals.corpses[0];
         assert!(matches!(where_is(&w, c.layer, c.x as usize, c.y as usize), Spot::Surface { .. }), "{c:?}");
-        assert!(!c.slots.is_empty() && c.tissue[0] == 1.4e-2 && c.bone_mol > 0.0);
+        assert!(!c.slots.is_empty() && (c.tissue[0] + c.germs - 1.4e-2).abs() < 1e-15 && c.germs > 0.0 && c.bone_mol > 0.0);
         assert!(w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
         for _ in 0..12 {
             w.step();
@@ -467,27 +520,32 @@ mod tests {
     }
 
     #[test]
-    fn it_rots_faster_with_warmth_bacteria_and_oxygen() {
+    fn bacteria_multiply_on_it_and_rot_it_by_warmth_and_oxygen() {
         let (w, _) = with_dead("gramma", 1.4e-2);
-        let slots = w.animals.corpses[0].slots.clone();
-        let with = |bacteria: f64, o2: f64, temp_c: f64| {
+        let cache = w.build_cache();
+        // after `days` in quarter hours: what is left of it and its bacteria, as shares
+        let after = |days: f64, o2: f64, temp_c: f64| {
             let mut w = w.clone();
-            let cache = w.build_cache();
             w.temp_c = temp_c;
-            for &s in &slots {
+            let mut c = w.animals.corpses.remove(0);
+            for &s in &c.slots {
                 w.pore.f[Field::O2 as usize][s as usize] = o2 * cache.vol.pore_water_m3[s as usize];
-                for st in &mut w.reg.strains {
-                    st.pore_c[s as usize] = 0.0;
-                }
-                let eater = w.reg.strains.iter_mut().find(|s| s.has(Ability::AerobicHet)).unwrap();
-                eater.pore_c[s as usize] = bacteria * cache.vol.crowd_m3[s as usize];
             }
-            rot_a_day(&mut w)
+            w.animals.corpses.push(c.clone());
+            let start = w.inventory();
+            for _ in 0..(days * 96.0) as usize {
+                w.rot(&cache, &mut c, 1.0 / 96.0);
+            }
+            w.animals.corpses[0] = c.clone();
+            assert!(c.check().is_ok() && w.drift_since(start) < 1e-12, "{}", w.drift_since(start));
+            (c.left(), c.germs / 1.4e-2)
         };
-        let (none, some, many) = (with(0.0, 0.2, 25.0), with(40.0, 0.2, 25.0), with(400.0, 0.2, 25.0));
-        assert!((none - (1.0 - (-0.05f64).exp())).abs() < 1e-9, "{none}");
-        assert!(none < some && some < many && many < 0.25, "{none} {some} {many}");
-        assert!(with(40.0, 0.0, 25.0) < some && with(40.0, 0.2, 20.0) < some);
+        let (one, three, five) = (after(1.0, 0.2, 25.0), after(3.0, 0.2, 25.0), after(5.0, 0.2, 25.0));
+        // (1e7 to 1e8 cells per g after a day are 2.7e-6 to 2.7e-5 of its carbon)
+        assert!((2.7e-6..2.7e-5).contains(&one.1), "{one:?}");
+        assert!((one.0 - (-0.05f64).exp()).abs() < 1e-3, "the first day only its own enzymes: {one:?}");
+        assert!(three.1 > 5e-3 && three.1 < 0.02 && (0.15..0.25).contains(&(1.0 - (five.0 / three.0).sqrt())), "{three:?} {five:?}");
+        assert!(after(3.0, 0.0, 25.0).0 > three.0 && after(3.0, 0.2, 20.0).0 > three.0);
     }
 
     #[test]
@@ -504,7 +562,7 @@ mod tests {
         let ate = graze_heads(&w, &cache, &def, slot, 1.0, 60.0, 50.0, 0.5);
         let eaten = ate.corpses[0].1[0];
         eat_of(&mut w.animals.corpses, &ate.corpses);
-        assert!(eaten > 0.0 && (w.animals.corpses[0].tissue[0] - (1.4e-2 - eaten)).abs() < 1e-15);
+        assert!(eaten > 0.0 && (w.animals.corpses[0].tissue[0] + w.animals.corpses[0].germs - (1.4e-2 - eaten)).abs() < 1e-15);
         // amphipods hidden beside it in whole steps
         let mut p = crate::animal::pool::Pool::new(species(&w, "elasmopus"), slot as u32, crate::animal::Forager::of(&def, 3, 1).a.dials);
         (p.adult.n, p.adult.c, p.adult.reserve) = (40.0, 40.0 * def.body.c_adult, 4.0 * def.body.c_adult);
@@ -554,7 +612,7 @@ mod tests {
     fn bare_they_leave_shells_bones_or_nothing() {
         for (name, shells, corpses) in [("trochus", 1, 0), ("crab", 1, 0), ("gramma", 0, 1), ("berghia", 0, 0)] {
             let (mut w, _) = with_dead(name, 6e-4);
-            w.animals.corpses[0].tissue = [0.0; 3];
+            (w.animals.corpses[0].tissue, w.animals.corpses[0].germs) = ([0.0; 3], 0.0);
             let start = w.inventory();
             w.strip_bare();
             assert_eq!((w.animals.shells.len(), w.animals.corpses.len()), (shells, corpses), "{name}");
@@ -568,7 +626,7 @@ mod tests {
     #[test]
     fn bones_and_shells_wear_away_by_halves() {
         let (mut w, _) = with_dead("gramma", 1.4e-2);
-        w.animals.corpses[0].tissue = [0.0; 3];
+        (w.animals.corpses[0].tissue, w.animals.corpses[0].germs) = ([0.0; 3], 0.0);
         let shell = |sp| EmptyShell { species: sp, layer: Layer3::Rock, x: 1.0, y: 1.0, shell_mol: 0.01 };
         w.animals.shells = vec![shell(species(&w, "crab")), shell(species(&w, "trochus"))];
         let (start, bone) = (w.inventory(), w.animals.corpses[0].bone_mol);

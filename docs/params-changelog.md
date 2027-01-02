@@ -3717,3 +3717,14 @@ Written before any multi-day run. The numbers stand in `animal/corpse.rs`, those
 - The crab smells a corpse from 30 cm and goes at most 60 cm to it (assumptions).
 - Changed: shells now wear away in any water. Half is gone after 120 days of bones, 180 days of crab shell and 3 years of snail shell (assumptions; most
   crab shell was gone within two years in the Bahamas). Acidic water adds to that as before.
+
+## 2027-01-02: corpses get bacteria of their own
+
+**Changed after an outcome was seen** (the early check, `docs/gates-corpses.md`): the bacteria of the rock under a corpse hardly answered to it. Real bodies carry their own. Written before any multi-day run of it.
+
+- Gone: the speed of decay by the bacteria of the rock (0.2 a day, half at 40 mol C per m³). The rock's film only says how much oxygen there is.
+- New: `GERMS_FIRST` 1e-7 of its carbon at death. By the growth below they are 1e7 to 1e8 per g after a day at 25 degrees, as on stored fish (fao.org/4/v7180e, section 5.3; 30 fg C a cell, 0.11 g C per g wet: assumptions).
+- New: they take 10 mol C per mol C a day and build themselves of half of it (`GERMS_TAKE`, `GERMS_BUILD`) and burn 0.225 a day of themselves (`GERMS_UPKEEP`): the numbers of the tank's own bacteria. The rest they burn, which takes oxygen and
+  gives ammonia; without oxygen they take 30 % as much and what they do not build of dissolves.
+- New: `GERMS_MOST`, room for 2 % of the carbon of a fish of 5 cm, on others by their surface (power two thirds), from a film of 0.1 mm (assumption). What grows beyond is shed as crumbs. So a small body rots faster than a large one.
+- Unchanged: its own enzymes at 0.05 a day, Q10 2.5, who eats it. Who eats it eats its bacteria along with it.

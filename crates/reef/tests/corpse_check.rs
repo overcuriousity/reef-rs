@@ -6,7 +6,7 @@ use std::path::Path;
 use reef::serve::maintenance::evaluation_meal;
 use reef_core::animal::Layer3;
 use reef_core::animal::body::{o2_stress, tan_stress};
-use reef_core::config::STEPS_PER_DAY;
+use reef_core::config::{Layer, STEPS_PER_DAY};
 use reef_core::equipment::{BrainChoice, Command, Feeder};
 use reef_core::fields::Field;
 use reef_core::world::World;
@@ -65,10 +65,18 @@ fn the_dead() {
     let mut log = std::fs::File::create(&out).expect("a file to write");
     let mut w = tank();
     // where the few lie, also looked at in the tank without them
-    let places: Vec<Vec<u32>> = {
+    // (with the share of their surface, which goes through the whole depth of its layer, that the body covers:
+    // 5 by 1.5 cm of fish, 1.2 by 0.8 cm of crab)
+    let places: Vec<(Vec<u32>, f64)> = {
         let mut t = w.clone();
         let (a, b) = (dead(&mut t, "gramma", None, 0, 2), dead(&mut t, "crab", None, 1, 2));
-        t.animals.corpses.iter().filter(|c| [a, b].contains(&c.id)).map(|c| c.slots.clone()).collect()
+        [(a, 7.5e-4), (b, 0.96e-4)]
+            .map(|(id, m2)| {
+                let c = t.animals.corpses.iter().find(|c| c.id == id).expect("it lies there");
+                let layer = if c.layer == Layer3::Front { Layer::Front } else { Layer::Rock };
+                (c.slots.clone(), (m2 / (c.slots.len() as f64 * t.cfg.face_m2_of(layer))).min(1.0))
+            })
+            .into()
     };
     let grown = w.animals.defs.iter().find(|d| d.gramma.is_some()).expect("the species").body.c_adult;
     let ids: Vec<u64> = match case.as_str() {
@@ -105,11 +113,14 @@ fn the_dead() {
         let of = |id: &u64| w.animals.corpses.iter().find(|c| c.id == *id);
         let left: Vec<f64> = ids.iter().map(|id| of(id).map_or(0.0, |c| c.left())).collect();
         let bones: Vec<f64> = ids.iter().map(|id| of(id).map_or(0.0, |c| c.bone_mol)).collect();
-        let at: Vec<(f64, f64)> = places.iter().map(|s| w.bacteria_and_oxygen(s)).collect();
+        // at each place: the bacteria of the film there and of it under the body alone, mol C
+        let crowd = |slots: &[u32]| slots.iter().map(|&s| w.volumes().crowd_m3[s as usize]).sum::<f64>();
+        let at: Vec<(f64, f64)> = places.iter().map(|(s, share)| (w.bacteria_and_oxygen(s).0 * crowd(s), *share)).map(|(c, q)| (c, c * q)).collect();
+        let germs: Vec<f64> = ids.iter().map(|id| of(id).map_or(0.0, |c| c.germs)).collect();
         let conc = w.conc_pool();
         let water: serde_json::Map<_, _> =
             [("tan", Field::Tan), ("no2", Field::No2), ("no3", Field::No3), ("po4", Field::Po4), ("o2", Field::O2)].map(|(n, f)| (n.to_string(), json!(conc[f as usize]))).into_iter().collect();
-        let line = json!({ "hour": hour, "left": left, "bones": bones, "shells": w.animals.shells.len(), "places": at, "water": water, "tan_most": tan_most,
+        let line = json!({ "hour": hour, "left": left, "bones": bones, "shells": w.animals.shells.len(), "places": at, "germs": germs, "water": water, "tan_most": tan_most,
             "o2_least": o2_least, "stress_tan": by_tan, "stress_o2": by_o2, "heads": heads(&w), "drift": w.drift_since(start) });
         writeln!(log, "{line}").expect("written");
     }
