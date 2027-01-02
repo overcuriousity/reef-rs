@@ -29,7 +29,7 @@ import { spread } from "./animalplace.js";
 const STEP_SAMPLES = 5;
 // The share of an animal's way within which it turns, and the latest share at which it begins.
 const TURN_SHARE = 0.5;
-// How long a startled fish's dart is, ms (a display choice).
+// How long the dart of a startled or fighting fish is, ms (a display choice).
 const STARTLE_MS = 700;
 
 // The heading turned from `a` to `b` the short way round by the share `u`.
@@ -104,8 +104,9 @@ export class AnimalMotion {
       const gait = ANIMAL_GAIT[names[animals.species[i]]] ?? ANIMAL_GAIT_DEFAULT;
       const turnAt = spread(id ^ seed, 6) * TURN_SHARE;
       const way = { x0: now.x, y0: now.y, x1, y1, d0, d1, h0: now.heading, h1, turnAt, darts: null, len: gait.dart_ms ?? 0, t0: nowMs, dur };
-      // a startled fish shoots home at once
-      if (animals.fish?.get(id)?.startled) [way.darts, way.len] = [[0], STARTLE_MS];
+      // a startled fish shoots home at once, and so does one at a rival or away from it
+      const fish = animals.fish?.get(id);
+      if (fish?.startled || fish?.stance === "attack" || fish?.stance === "flee") [way.darts, way.len] = [[0], STARTLE_MS];
       else if (gait.kind === "dart") way.darts = this.darts(gait, id ^ seed, Math.hypot(x1 - now.x, y1 - now.y), dur);
       ways[i] = way;
     }

@@ -76,6 +76,8 @@ const FISH_DOING = {
   explore: "exploring",
 };
 
+const FISH_RIVAL = { threaten: "threatening", attack: "attacking", giveway: "fleeing from" };
+
 // The same for a slug (animals.js SLUG_DOING).
 const SLUG_DOING = {
   rest: "going to its shelter", search: "crawling about", follow: "following the smell of an anemone", attack: "eating an anemone",
@@ -275,6 +277,11 @@ export class Inspector {
         this.facts(a.crab.choices.map((c) => [CRAB_CHOICE[c.name] ?? c.name, `${share(c.now)} (first ${share(c.at_first)})`])));
     }
     if (a.fish) parts.push(this.el("h3", "Expected food by hour and place"), ...this.memoryMap(a.fish.expects));
+    if (a.fish?.rivals?.length > 0) {
+      const words = (odds) => odds > 0.2 ? "weaker" : odds < -0.2 ? "stronger" : "its equal";
+      parts.push(this.el("h3", "Rivals, as it sees them"),
+        this.facts(a.fish.rivals.map((r) => [`gramma ${r.id}, ${(r.length_mm / 10).toFixed(1)} cm`, words(r.odds)])));
+    }
     if (a.slug) {
       const words = (e) => e.known < 0.1 ? "unknown" : e.hurt < 0.1 ? "harmless" : e.hurt < 0.5 ? "sting a little" : "sting a lot";
       parts.push(this.el("h3", "Anemones it remembers"), this.facts(a.slug.expects.map((e) => [e.size, words(e)])));
@@ -295,7 +302,7 @@ export class Inspector {
   // What a fish does and how it is, in plain words.
   fishFacts(f) {
     return [
-      ["doing", f.hidden ? (f.startled ? "hidden, startled" : "hidden in its hole") : f.startled ? "darting to its hole" : FISH_DOING[f.doing] ?? f.doing],
+      ["doing", f.hidden ? (f.startled ? "hidden, startled" : "hidden in its hole") : f.startled ? "darting to its hole" : f.rival ? `${FISH_RIVAL[f.rival.does]} gramma ${f.rival.id}` : FISH_DOING[f.doing] ?? f.doing],
       ["length", `${(f.length_mm / 10).toFixed(1)} cm`],
       ["full", `${Math.round(100 * f.gut)} %`],
       ["shy of you", `${Math.round(100 * f.shy)} %`],

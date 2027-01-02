@@ -220,10 +220,10 @@ test("sprite_hit_testing_picks_clicks_anywhere_on_the_sprite_and_drawSprite_occl
 });
 
 test("fish_say_what_they_do_and_which_is_in_its_hole", () => {
-  const bytes = picture([[7, 100, 100, 6, ROCK, 0, 0], [8, 100, 100, 6, ROCK, 0, 0]], [], [[7, 8, 50], [8, 3 | 16, 80]]);
+  const bytes = picture([[7, 100, 100, 6, ROCK, 0, 0], [8, 100, 100, 6, ROCK, 0, 0]], [], [[7, 8, 50], [8, 3 | 16 | 2 << 5, 80]]);
   const a = parseAnimals(bytes);
-  assert.deepEqual(a.fish.get(7), { doing: "hide", hidden: true, startled: false, lengthMm: 50 });
-  assert.deepEqual(a.fish.get(8), { doing: "wait", hidden: false, startled: true, lengthMm: 80 });
+  assert.deepEqual(a.fish.get(7), { doing: "hide", hidden: true, startled: false, stance: "none", lengthMm: 50 });
+  assert.deepEqual(a.fish.get(8), { doing: "wait", hidden: false, startled: true, stance: "attack", lengthMm: 80 });
   assert.deepEqual([inHole(a, 0), inHole(a, 1)], [true, false]);
   assert.equal(parseAnimals(bytes.subarray(0, bytes.length - 1)), null, "cut short");
 });

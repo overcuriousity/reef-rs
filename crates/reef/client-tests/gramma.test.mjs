@@ -61,6 +61,26 @@ test("it hangs under a ledge, a whole cell over it", () => {
   assert.ok(!rockAbove(world, 0, 3, 3) && !rockAbove(world, 1, 1, 3) && !rockAbove(world, 0, 1, 1));
 });
 
+test("it gapes at a rival, its fins up", () => {
+  for (const lengthMm of [30, 50, 80]) {
+    const r = grammaSprite({ lengthMm }), g = grammaSprite({ lengthMm, gape: true });
+    assert.ok(g.w === r.w && g.h > r.h);
+    const mouth = g.ay * g.w + g.w - 1;
+    assert.deepEqual([g.px[mouth], r.px[r.ay * r.w + r.w - 1] > 0], [0, true], "open in front");
+    assert.ok(g.px.subarray(mouth - 12, mouth).includes(DARK));
+  }
+});
+
+test("at a rival and away from it, it darts", () => {
+  for (const [stance, darts] of [["attack", true], ["flee", true], ["threaten", false], ["none", false]]) {
+    const fish = (x) => ({ n: 1, id: [8], species: [0], x: [x], y: [2], layer: [1], fish: new Map([[8, { hidden: false, startled: false, stance }]]) });
+    const m = new AnimalMotion();
+    m.take(fish(0), 1n, 0, ["gramma"]);
+    m.take(fish(20), 2n, 1000, ["gramma"]);
+    assert.equal(m.at(0, 1701).x === 20, darts, stance);
+  }
+});
+
 test("startled it darts home", () => {
   const fish = (x, hidden, startled) => ({ n: 1, id: [8], species: [0], x: [x], y: [2], layer: [1], fish: new Map([[8, { hidden, startled }]]) });
   const m = new AnimalMotion();

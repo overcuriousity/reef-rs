@@ -106,7 +106,8 @@ const FOOD_REFLECTANCE = Array.from({ length: 16 }, (_, k) => 0.12 + 0.045 * k);
 function fishOf(animals, i, headingRad, world) {
   const fish = animals.fish?.get(animals.id[i]);
   const over = fish?.doing === "hover" && rockAbove(world, animals.layer[i], animals.x[i], animals.y[i]);
-  return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over });
+  const gape = fish?.stance === "threaten" || fish?.stance === "attack";
+  return grammaSprite({ lengthMm: fish?.lengthMm, headingRad, over: over && !gape, gape });
 }
 
 // The sprite of the slug at index `i` of the animals picture (one in a hole sits on its floor), and of the egg

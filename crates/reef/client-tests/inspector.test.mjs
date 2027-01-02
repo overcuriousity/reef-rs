@@ -534,6 +534,10 @@ test("a_fishs_card_reads_plainly_and_shows_what_it_expects", () => {
   assert.match(body(), /hidden, startled/);
   assert.match(body(), /most at10:00/);
   assert.match(body(), /place from left3 of 4/);
+  assert.doesNotMatch(body(), /Rivals/);
+  const rivals = [{ id: 9, length_mm: 61, odds: -0.8 }, { id: 12, length_mm: 51, odds: 0.1 }, { id: 14, length_mm: 42, odds: 0.7 }];
+  inspector.renderAnimal({ ...a, fish: { ...fish, rival: { id: 9, does: "giveway" }, rivals } });
+  for (const said of [/doingfleeing from gramma 9/, /gramma 9, 6\.1 cmstronger/, /gramma 12, 5\.1 cmits equal/, /gramma 14, 4\.2 cmweaker/]) assert.match(body(), said);
 });
 
 test("a_slugs_card_reads_plainly_and_shows_what_it_expects_of_anemones", () => {

@@ -827,7 +827,10 @@ fn rival_turn(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, d: &Fig
                 way(w, at, |k| k == away)
             })
         }
-        _ => None,
+        _ => {
+            f.a.heading = if o.a.x >= f.a.x { 0.0 } else { std::f32::consts::PI };
+            None
+        }
     };
     if stance != Stance::Threaten {
         (c.hidden, c.done, c.to) = (false, true, None);

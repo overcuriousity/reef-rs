@@ -855,6 +855,8 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
                 "expects": c.memory.map(),
                 "trust": c.keeper.trust,
                 "shy": c.keeper.shy,
+                "rival": rival(c),
+                "rivals": rivals(world, def, f, c),
             });
         }
         if let (Some(bd), Some(c)) = (&def.berghia, &f.slug) {
@@ -862,6 +864,28 @@ fn animal(world: &World, id: u32) -> Result<Value, InspectError> {
         }
     }
     Ok(v)
+}
+
+/// The rival a fish does something about now, and what.
+fn rival(c: &reef_core::animal::gramma::FishState) -> Value {
+    use reef_core::animal::contest::Stance;
+    match c.contest.with.filter(|_| c.contest.stance != Stance::LetBe) {
+        Some(id) => json!({ "id": id as u32, "does": format!("{:?}", c.contest.stance).to_lowercase() }),
+        None => Value::Null,
+    }
+}
+
+/// The rivals a fish remembers that still live, the largest first, and how sure it is to beat each, -1 to 1.
+fn rivals(world: &World, def: &reef_core::animal::species::AnimalDef, f: &reef_core::animal::Forager, c: &reef_core::animal::gramma::FishState) -> Value {
+    use reef_core::animal::{contest, gramma};
+    let knows = |o: &&reef_core::animal::Forager| c.contest.known.iter().any(|k| k.0 == o.a.id);
+    let mut all: Vec<_> = world.animals.foragers.iter().filter(knows).collect();
+    all.sort_by(|a, b| b.a.c.total_cmp(&a.a.c));
+    let row = |o: &reef_core::animal::Forager| json!({
+        "id": o.a.id as u32, "length_mm": gramma::length_mm(def, o.a.c),
+        "odds": c.contest.belief(o.a.id, contest::heavier(f.a.c, o.a.c)),
+    });
+    all.into_iter().map(row).collect()
 }
 
 /// What a crab does, how its body is, and what it tends to choose for what it senses now, by its
@@ -2728,6 +2752,16 @@ mod tests {
         assert_eq!((v["doing"].as_str(), v["hidden"].as_bool(), v["startled"].as_bool()), (Some("hide"), Some(true), Some(false)));
         assert!((v["length_mm"].as_f64().unwrap() - 50.0).abs() < 1.0 && v["gut"].as_f64() == Some(0.0));
         assert_eq!((v["trust"].as_f64(), v["shy"].as_f64()), (Some(0.0), Some(1.0)), "a new fish knows nobody");
+        assert!(v["rival"].is_null() && v["rivals"] == json!([]));
+        let other = reef_core::animal::gramma::add(&mut w, hole).unwrap();
+        w.animals.foragers.last_mut().unwrap().a.c *= 0.5;
+        let c = w.animals.foragers.iter_mut().find(|f| f.a.id as u32 == id).unwrap().fish.as_mut().unwrap();
+        (c.contest.with, c.contest.stance) = (Some(other), reef_core::animal::contest::Stance::GiveWay);
+        c.contest.known = vec![(other, 0.1), (999, 0.3)];
+        let fight = answer(&w, &Question::Animal { id }, false).unwrap()["fish"].clone();
+        assert_eq!(fight["rival"], json!({ "id": other, "does": "giveway" }));
+        let known = fight["rivals"].as_array().unwrap();
+        assert!(known.len() == 1 && known[0]["id"] == other && known[0]["odds"].as_f64() == Some(1.0), "{known:?}");
         let map = v["expects"].as_array().unwrap();
         assert!(map.iter().all(|c| c.as_array().unwrap().len() == 24));
         assert!(map[0][10].as_f64().unwrap() > 0.1 && map[0][20].as_f64().unwrap() < 1e-3);

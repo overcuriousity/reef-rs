@@ -17,6 +17,8 @@ export const DOING = ["shelter", "graze", "hunt", "nip", "explore", "mate"];
 // The same for a fish.
 export const FISH_BYTES = 6;
 export const FISH_DOING = ["hide", "hover", "forage", "wait", "explore"];
+// What a fish does about a rival.
+export const FISH_STANCE = ["none", "threaten", "attack", "flee"];
 // The same for a slug, and bytes per egg spiral.
 export const SLUG_BYTES = 7;
 export const SLUG_DOING = ["rest", "search", "follow", "attack", "mate", "lay"];
@@ -36,7 +38,7 @@ export const PICK_PX = 2;
 // The animals picture as arrays: `n`, and per animal `id`, `x` and `y` (fine cells, not
 // rounded), `species`, `layer`, `stage`, `flags` and `heading` (radians, from the flags' bits
 // 1 to 4 in 16 steps), `crab`, a map from a crab's id to `{ doing, hidden, soft, brood }`, and `fish`,
-// one from a fish's id to `{ doing, hidden, startled, lengthMm }`, `slug`, one from a slug's id to
+// one from a fish's id to `{ doing, hidden, startled, stance, lengthMm }`, `slug`, one from a slug's id to
 // `{ doing, hidden, lengthMm, brown }` (0 to 1), and `spirals`, the egg spirals in the same arrays as the
 // animals (`n`, `id`, `x`, `y`, `layer`, `flags`, `heading`) with `across`, mm.
 // Null when the length does not fit.
@@ -102,7 +104,7 @@ export function parseAnimals(bytes) {
     const at = fishAt + 4 + i * FISH_BYTES;
     const s = bytes[at + 4];
     out.fish.set(dv.getUint32(at, true),
-      { doing: FISH_DOING[s & 7] ?? "hide", hidden: (s & 8) !== 0, startled: (s & 16) !== 0, lengthMm: bytes[at + 5] });
+      { doing: FISH_DOING[s & 7] ?? "hide", hidden: (s & 8) !== 0, startled: (s & 16) !== 0, stance: FISH_STANCE[(s >> 5) & 3], lengthMm: bytes[at + 5] });
   }
   for (let i = 0; i < crabs; i++) {
     const at = end + 4 + i * CRAB_BYTES;

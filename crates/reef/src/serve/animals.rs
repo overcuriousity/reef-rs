@@ -82,9 +82,9 @@ fn crab_state(c: &reef_core::animal::crab::CrabState) -> u8 {
 }
 
 /// What a fish does: bits 0 to 2 its choice (`gramma::Doing`'s order), bit 3 hidden in its hole, bit 4
-/// startled.
+/// startled, bits 5 and 6 what it does about a rival (`contest::Stance`'s order).
 fn fish_state(c: &reef_core::animal::gramma::FishState) -> u8 {
-    c.doing as u8 | u8::from(c.hidden) << 3 | u8::from(c.startled_s > 0.0) << 4
+    c.doing as u8 | u8::from(c.hidden) << 3 | u8::from(c.startled_s > 0.0) << 4 | (c.contest.stance as u8) << 5
 }
 
 /// What a slug does: bits 0 to 2 its choice (`berghia::Doing`'s order), bit 3 hidden in its shelter.
@@ -218,7 +218,10 @@ mod tests {
         assert_eq!(tail(&w), [want.clone(), vec![8, 50]].concat(), "in its hole, 5 cm long");
         let c = w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap();
         (c.doing, c.hidden, c.startled_s) = (Doing::Wait, false, 10.0);
-        assert_eq!(tail(&w), [want, vec![3 | 16, 50]].concat());
+        assert_eq!(tail(&w), [want.clone(), vec![3 | 16, 50]].concat());
+        let c = w.animals.foragers.last_mut().unwrap().fish.as_mut().unwrap();
+        (c.startled_s, c.contest.stance) = (0.0, reef_core::animal::contest::Stance::Attack);
+        assert_eq!(tail(&w), [want, vec![3 | 2 << 5, 50]].concat());
         assert_eq!(food_picture(&w)[2..], [0; 4]);
         w.food.ring = 40;
         w.food.morsels.push(reef_core::food::Morsel { x: 1.5, y: 30.0, afloat_s: 0.0, left: [1e-6; 3] });

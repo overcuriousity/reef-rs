@@ -45,9 +45,11 @@ function halfDepth(u) {
   return Math.max(body || 0, u > 0.5 ? 0.045 : 0);
 }
 
-function draw(len) {
-  const up = Math.round(0.15 * len) + Math.max(2, Math.round(0.07 * len));
-  const down = Math.round(0.15 * len) + Math.max(2, Math.round(0.09 * len));
+function draw(len, gape) {
+  // its fins stand up as it threatens
+  const fin = gape ? 1.5 : 1;
+  const up = Math.round(0.15 * len) + Math.max(2, Math.round(0.07 * fin * len));
+  const down = Math.round(0.15 * len) + Math.max(2, Math.round(0.09 * fin * len));
   const w = len, h = up + down + 1;
   const px = new Uint8Array(w * h);
   const put = (x, y, p) => {
@@ -71,11 +73,11 @@ function draw(len) {
       if (Math.abs(v) <= body) {
         const back = v < -0.45 * body;
         put(x, y, r ? (back ? GOLD : YELLOW) : back ? DEEP : VIOLET);
-      } else if (v < 0 && u > 0.24 && u < 0.78 && -v <= body + 0.07 * len) {
+      } else if (v < 0 && u > 0.24 && u < 0.78 && -v <= body + 0.07 * fin * len) {
         put(x, y, r ? FIN_YELLOW : FIN_VIOLET); // the back fin
-      } else if (v > 0 && u > 0.56 && u < 0.77 && v <= body + 0.06 * len) {
+      } else if (v > 0 && u > 0.56 && u < 0.77 && v <= body + 0.06 * fin * len) {
         put(x, y, FIN_YELLOW); // the fin behind the belly
-      } else if (v > 0 && u > 0.32 && u < 0.5 && v <= body + 0.09 * len * (1 - (u - 0.32) / 0.18)) {
+      } else if (v > 0 && u > 0.32 && u < 0.5 && v <= body + 0.09 * fin * len * (1 - (u - 0.32) / 0.18)) {
         put(x, y, FIN_VIOLET); // the belly fins
       }
     }
@@ -93,6 +95,17 @@ function draw(len) {
   const [sx, sy] = at(0.28, 0);
   const top = up - Math.floor(halfDepth(0.28) * len) - 1;
   for (let y = 0; y < big; y++) for (let x = 0; x <= big; x++) if (sy > top) put(sx - x, top - y, DARK);
+  if (gape) {
+    // the mouth wide open: two jaws, dark between them
+    const deep = Math.max(3, Math.round(0.11 * len));
+    for (let d = 0; d < deep; d++) {
+      const x = w - 1 - d, open = Math.round((deep - d) * 0.45);
+      const jaw = open + big + (d > 0 ? 1 : 0);
+      for (let v = -jaw; v <= jaw; v++) {
+        put(x, up + v, Math.abs(v) > open ? VIOLET : d < deep / 2 ? 0 : DARK);
+      }
+    }
+  }
   return { w, h, px, ax: w >> 1, ay: up };
 }
 
@@ -107,16 +120,16 @@ function flipped(s, leftward, over) {
 const made = new Map();
 
 // The gramma's sprite: `lengthMm` from nose to tail, its heading in radians (0 along +x) and whether it
-// hangs upside down (`over`). `{ w, h, px, ax, ay }`: palette indices (0 clear) row by row, and the
+// hangs upside down (`over`) or gapes at a rival (`gape`). `{ w, h, px, ax, ay }`: palette indices (0 clear) row by row, and the
 // anchor, its middle.
-export function grammaSprite({ lengthMm = 50, headingRad = 0, over = false } = {}) {
+export function grammaSprite({ lengthMm = 50, headingRad = 0, over = false, gape = false } = {}) {
   const mm = Number.isFinite(lengthMm) ? lengthMm : 50;
   const len = Math.min(80, Math.max(12, Math.round(mm / ART_PX_MM)));
   const left = Number.isFinite(headingRad) && Math.cos(headingRad) < -1e-9;
-  const key = `${len}${left}${over}`;
+  const key = `${len}${left}${over}${gape}`;
   let s = made.get(key);
   if (!s) {
-    s = flipped(draw(len), left, over);
+    s = flipped(draw(len, gape), left, over);
     made.set(key, s);
   }
   return s;

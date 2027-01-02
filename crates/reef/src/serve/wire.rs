@@ -21,13 +21,16 @@
 //! What changed from protocol 14 (the royal gramma; stage 4):
 //! - The animals picture ends with the fish, after the crabs: `u32 k`, then per fish, in the order of the
 //!   foragers, `id: u32` (its low 32 bits), `state: u8` (bits 0 to 2 what it is doing: 0 hide, 1 hover, 2
-//!   forage, 3 wait for food, 4 explore; bit 3 hidden in its hole; bit 4 startled) and `length: u8`, mm. A page of
+//!   forage, 3 wait for food, 4 explore; bit 3 hidden in its hole; bit 4 startled; bits 5 and 6 what it does
+//!   about a rival: 0 nothing, 1 threaten, 2 attack, 3 flee) and `length: u8`, mm. A page of
 //!   protocol 14 would refuse the picture.
 //! - Picture 10 is the falling food (see the tags below).
 //! - `GET /api/animal/{id}` of a fish gains `"fish"`: `{"doing","hidden","startled","gut" (how full its gut
 //!   is, 0 to 1),"length_mm","expects":[[...]]}`: the food it expects to see, 0 to 1, for each stretch of the tank
 //!   from the left in each hour of the day from midnight; `"shy"` and `"trust"`, 0 to 1: how likely the sight of the
 //!   key holder at the glass sends it to its hole, and how surely it expects food from them.
+//!   Also `"rival"`: `{"id","does" ("threaten", "attack", "giveway")}`, null while it lets all be, and `"rivals"`:
+//!   `[{"id","length_mm","odds"}]`, the living ones it has fought with and how sure it is to beat each, -1 to 1.
 //! - `GET /api/species/{name}` of an animal gains `"swims"`: it is let into open water, not set on a surface.
 //!
 //! What changed from protocol 13 (the rubble crab; stage 3, patch 5):
