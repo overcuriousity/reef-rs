@@ -169,7 +169,7 @@ Visitors without the key are not seen, and evaluation runs have no keeper.
 
 Built 2026-12-30, after the stage (`animal/keeper.rs`; numbers in `docs/params-changelog.md`). Settled there: the fish senses where
 the person stands, not how they move; there is one place, the last one told, for all key holders; a finger's last place holds for a minute;
-a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit.
+a fast forward has nobody at the glass. A new gramma is shy of the person and gets used to them visit by visit. Whether it hides from them is its network's choice.
 
 ### 7. The page
 

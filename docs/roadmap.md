@@ -36,11 +36,8 @@ phosphate now, not 0.005, so the microbes' rules need no variable phosphorus quo
 current (mostly 0.04 m/s), and the oxygen its algae make cannot leave; in water moving four times that, 0.9 to
 1.6 %. Details: `docs/gates-stage4.md`.
 
-**Open: the page's light for a place is that of the brightest single cell a frag takes.** A frag against the
-rock's face shades itself: places the page calls good for xenia (395 PAR) gave its tissue 47 in the mean, and it
-starved there. The mean on the tissue against `par_min` is not the answer for every coral (Pocillopora grows at
-such places, by its food), so the verdict wants the frag's own daily balance there: light with its own shade,
-current and food (**build**).
+**Done 2027-01-02:** the page judged a place's light by the brightest single cell a frag takes, and called
+places good where xenia starved. It now asks what a day there leaves the whole frag (`coral/day.rs`).
 
 The owner calls these the core problems. Look at them without assumptions; the candidate causes
 below are untested and unranked. Report findings to the owner before changing the model. For
@@ -344,7 +341,7 @@ As listed in the spec, section 12, in this order:
 - **Stage 4:** the royal gramma (owner, 2026-12-27, in place of the ocellaris clownfish; design
   `docs/superpowers/specs/2026-12-27-stage4-royal-gramma-design.md`), learning during life; built and checked 2026-12-30 (`docs/gates-stage4.md`); its two proofs (copepods that
   live with the fish inherit more hiding, by the owner's choice of 2026-12-30 in place of surviving it better; the fish comes to the feeding spot
-  before the food). The keeper at the glass (spec section 6.6) was built after it, 2026-12-30 (format 30); how a fish comes to know
+  before the food). The keeper at the glass (spec section 6.6) was built after it (format 31); how a fish comes to know
   its keeper over weeks was not simulated.
 - **Montipora capricornis (plating), added 2026-12-12** ahead of this order at the owner's
   request (`docs/superpowers/specs/2026-12-12-montipora-design.md`, save format 26). Its stock

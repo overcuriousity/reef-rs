@@ -160,7 +160,7 @@ const LEANING: [[f32; 3]; N_IN] = [
     [ 0.0,  0.0,  6.0],  // tired, and threatened or attacked
 ];
 
-/// What an animal knows of its rivals, what it does about one now, and its network. Format 30.
+/// What an animal knows of its rivals, what it does about one now, and its network. Format 32.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Contest {
     /// Its network, a column per stance after another, and the credit its recent choices still hold; empty while it is as

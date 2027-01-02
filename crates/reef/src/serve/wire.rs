@@ -485,8 +485,10 @@
 //!   (`places.lit`) or current enough (`places.swept`), met when there is one; `value` is the
 //!   brightest noon PAR (light) or the fastest current in m/s (current) over all the places
 //!   where a frag can stand, whether or not they meet the need (0 where there is none). The
-//!   light at a place is the largest over the fine cells the frag would take, at the brightest
-//!   step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
+//!   light and current of a place are enough when a day there leaves the whole frag more than it
+//!   burns, in its own shade, by the tank's lamp and with what the water now feeds it; too little
+//!   current where a better one would do. The PAR of `value` is the largest over the fine cells
+//!   the frag would take, at the brightest step of the tank's own lamp schedule (caps applied, no moonlight), through the open water
 //!   as it was when the needs and places were last made; the current is the speed at its cell
 //!   (front layer: its row's). `places` counts every fine cell of both layers where a frag can
 //!   stand. The noon light, needs and places are made anew when the tank day, the shapes, the
@@ -503,11 +505,12 @@
 //!   stalks there, `[{"steps":[[x, y], ...],"angle"}]`, as the shapes picture gives them but
 //!   with `angle` in radians),"tips" (a stony frag's tips there, `[{"x","y","dir"}]`, as the
 //!   shapes picture gives them),"can_place","reason" (why it cannot stand there, or null),
-//!   "par_noon" (the place's light as for `places`, null where the frag has no shape),
-//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; ok from `par_min` to
-//!   `par_stress` inclusive),"flow_m_s","flow_min","flow_grow","flow" ("too little" or "ok"; ok at or above
-//!   `flow_min`)}`. The verdict (`can_place` to `flow`) is the snapped place's, or (X, Y)'s
-//!   without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
+//!   "par_noon" (the mean noon PAR on the frag's tissue, in its own shade, null where the frag has
+//!   no shape),
+//!   "par_min","par_stress","light" ("too little", "ok" or "too much"; judged as for
+//!   `places`, too much where its brightest cell gets more than `par_stress`),"flow_m_s",
+//!   "flow_min","flow_grow","flow" ("too little" or "ok")}`. The verdict (`can_place` to `flow`)
+//!   is the snapped place's, or (X, Y)'s without a snap; `AddCoral` at the snapped place sets exactly `cells`. 404 for an unknown
 //!   species or outside the tank, 400 for a missing or malformed number or layer.
 //! - `GET /api/layer/{name}` (public): a layer of the tank for the overlay; `name` is `light`
 //!   (µmol photons/m²/s from 400 nm: the water's, and on rock and sand what their films

@@ -11,6 +11,7 @@ pub mod controller;
 pub mod rule;
 pub mod breed;
 pub mod drift;
+pub mod day;
 pub mod frag;
 pub mod needs;
 pub mod place;

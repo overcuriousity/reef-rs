@@ -201,6 +201,9 @@ enum Cmd {
         fish: usize,
         #[arg(long, default_value_t = 1000)]
         epochs: usize,
+        /// Keep the shipped network; fit only what it makes of a person at the glass
+        #[arg(long)]
+        person_only: bool,
     },
     /// Fit the first slugs' (Berghia) network to the written behaviour, watched in two small tanks, offline
     SeedBerghia {
@@ -404,8 +407,8 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("{}", reef::seed_crab::run(&out, &s)?);
             Ok(())
         }
-        Cmd::SeedGramma { out, days, fish, epochs } => {
-            println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs })?);
+        Cmd::SeedGramma { out, days, fish, epochs, person_only } => {
+            println!("{}", reef::seed_gramma::run(&out, &reef::seed_gramma::Settings { days, fish, epochs, person_only })?);
             Ok(())
         }
         Cmd::SeedBerghia { out, days, slugs, epochs } => {

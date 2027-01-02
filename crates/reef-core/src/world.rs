@@ -2842,6 +2842,12 @@ impl World {
         (conc, drifting / pool_m3, omega)
     }
 
+    /// The open water now and its drifting cells, mol C per m³, as the corals feed from it.
+    pub(crate) fn food_in_water(&self) -> ([f64; N_FIELDS], f64) {
+        let (conc, drift_c, _) = self.coral_water(self.volumes().pool_m3, None);
+        (conc, drift_c)
+    }
+
     /// What every cell of colony `i` meets, given the light on its faces and `coral_water`.
     fn patch_envs(
         &self,
