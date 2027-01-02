@@ -298,6 +298,8 @@ export class Inspector {
       ["doing", f.hidden ? (f.startled ? "hidden, startled" : "hidden in its hole") : f.startled ? "darting to its hole" : FISH_DOING[f.doing] ?? f.doing],
       ["length", `${(f.length_mm / 10).toFixed(1)} cm`],
       ["full", `${Math.round(100 * f.gut)} %`],
+      ["shy of you", `${Math.round(100 * f.shy)} %`],
+      ["expects food from you", `${Math.round(100 * f.trust)} %`],
     ];
   }
 

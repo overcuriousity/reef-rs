@@ -471,6 +471,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: Default::default(),
+            keeper: None,
             cache: None,
         };
         let (current, _, _) = crate::hydro::solve_flow(&world.flow_input(), &world.params.hydro, None);

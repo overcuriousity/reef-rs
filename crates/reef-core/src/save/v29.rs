@@ -7,7 +7,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::animal::crab::CrabState;
-use crate::animal::gramma::FishState;
 use crate::animal::polyp::Polyp;
 use crate::animal::pool::Pool;
 use crate::animal::rule::RuleState;
@@ -25,6 +24,8 @@ use crate::light::{N_BANDS, TankClock};
 use crate::params::Params;
 use crate::plume::{Plume, PlumeDay};
 use crate::strain::Registry;
+
+use super::v30::FishState;
 
 pub const NOTE: &str = "format 29 upgraded to 30: the program knows the nudibranch Berghia; nothing in the tank changes";
 
@@ -63,7 +64,7 @@ impl Animals {
             blocked: f.blocked,
             shell_mol: f.shell_mol,
             crab: f.crab,
-            fish: f.fish,
+            fish: f.fish.map(|c| Box::new((*c).into())),
             slug: None, prey: Default::default(),
         };
         crate::animal::Animals {
@@ -81,7 +82,7 @@ impl Animals {
     }
 
     fn from_current(a: crate::animal::Animals) -> Animals {
-        let forager = |f: crate::animal::Forager| Forager { a: f.a, state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab, fish: f.fish };
+        let forager = |f: crate::animal::Forager| Forager { a: f.a, state: f.state, blocked: f.blocked, shell_mol: f.shell_mol, crab: f.crab, fish: f.fish.map(|c| Box::new((*c).into())) };
         Animals {
             list: a.list,
             foragers: a.foragers.into_iter().filter(|f| f.slug.is_none()).map(forager).collect(),
@@ -163,6 +164,7 @@ impl World {
             plume: self.plume,
             plume_day: self.plume_day,
             food: self.food,
+            keeper: None,
             cache: None,
         }
     }

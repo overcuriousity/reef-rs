@@ -1,7 +1,8 @@
 //! The royal gramma (stage 4, design 2026-12-27-stage4-royal-gramma-design.md): a fish that keeps
 //! a hole in the rock (`rock_holes`) it finds by sight, sees falling food, remembers where and when it came (`food_memory`) and
 //! chooses what to do by a network of the crab's kind (`crab_net`). It catches small animals outside
-//! the rock, and darts to its hole when startled.
+//! the rock, and darts to its hole when startled. It sees the person at the glass, is shy of them at first,
+//! and comes to them once it has learned that they bring food (`keeper`).
 
 use std::collections::{HashMap, VecDeque};
 
@@ -12,6 +13,7 @@ use crate::animal::crab::{SEED_DAY_LIGHT, open_holes, shelter, shelter_for, unfe
 use crate::animal::crab_life::shelter_of;
 use crate::animal::crab_net::{self, Genome, Learning, Mind, N_CIN, Opt, Weights};
 use crate::animal::food_memory::FoodMemory;
+use crate::animal::keeper::KeeperMemory;
 use crate::animal::senses::{Spot, fine_cell, front_light, water_conc, where_is};
 use crate::animal::species::{AnimalDef, GrammaDef};
 use crate::animal::{Animal, Forager, Layer3};
@@ -82,6 +84,8 @@ pub struct FishState {
     /// twins of the learning test.
     pub learning: bool,
     pub remembers: bool,
+    /// What it knows of the person at the glass. Format 30.
+    pub keeper: KeeperMemory,
     /// Whether it chooses by the written behaviour (`seed_rule`): only while its first network is
     /// fitted (`gramma_fit`).
     #[serde(skip)]
@@ -110,6 +114,7 @@ impl FishState {
             gut: [0.0; 3],
             learning: true,
             remembers: true,
+            keeper: KeeperMemory::default(),
             written: false,
         }
     }
@@ -117,6 +122,7 @@ impl FishState {
     /// Checks its numbers, a fish of a species with `foods` foods; names the first fault.
     pub fn check(&self, foods: usize) -> Result<(), String> {
         crab_net::check(&self.genome, &self.mind, foods)?;
+        self.keeper.check()?;
         let amounts = [self.doing_s, self.lack_s, self.unseen_s, self.seen_s, self.startled_s, self.gut[0], self.gut[1], self.gut[2]];
         if !amounts.iter().all(|v| v.is_finite() && *v >= 0.0) || !self.harm_before.is_finite() || self.light_before.is_some_and(|l| !l.is_finite()) {
             return Err("a fish's times, gut or harm hold a number that is no quantity".into());
@@ -126,12 +132,16 @@ impl FishState {
 }
 
 /// The network the first grammas start with, fitted to `seed_rule` (`gramma_fit`).
-pub fn starting_genome(def: &AnimalDef, learn: Learning) -> Genome {
+pub(crate) fn first_network() -> &'static Weights {
     static START: std::sync::OnceLock<Weights> = std::sync::OnceLock::new();
-    let start = START.get_or_init(|| {
+    START.get_or_init(|| {
         postcard::from_bytes(include_bytes!("../../animals/gramma/stock.bin")).expect("animals/gramma/stock.bin is a network")
-    });
-    Genome { start: start.clone(), learn, diet: def.diet.foods.iter().map(|(_, w)| *w as f32).collect() }
+    })
+}
+
+/// What the first grammas inherit.
+pub fn starting_genome(def: &AnimalDef, learn: Learning) -> Genome {
+    Genome { start: first_network().clone(), learn, diet: def.diet.foods.iter().map(|(_, w)| *w as f32).collect() }
 }
 
 /// What the network reads, each from -1 to 1. Distances are in shares of how far it sees.
@@ -150,7 +160,7 @@ pub const GIN_HOME_DISTANCE: usize = 10;
 /// The food in its sight (`much`) and how far the nearest is.
 pub const GIN_FOOD: usize = 11;
 pub const GIN_FOOD_DISTANCE: usize = 12;
-/// The strongest expectation of the next half hour (`read_expected`), and the way to its place.
+/// The strongest expectation (`Goal`), and the way to its place.
 pub const GIN_EXPECT: usize = 13;
 pub const GIN_EXPECT_DISTANCE: usize = 14;
 pub const GIN_EXPECT_X: usize = 15;
@@ -160,6 +170,9 @@ pub const GIN_ONE: usize = 17;
 pub const GIN_DOING: usize = 18;
 /// The prey in its sight (`PREY_MUCH_C`).
 pub const GIN_PREY: usize = 23;
+
+/// How shy it is of the person at the glass while they are there (`keeper`), 0 with nobody there.
+pub const GIN_SHY: usize = 24;
 
 /// Food in sight that counts as much, mol C (`much`; author's call: half a day's need of a 5 cm
 /// fish).
@@ -176,6 +189,8 @@ pub const SEED_EXPECT: f32 = 0.3;
 pub const SEED_WAIT_GUT: f32 = 0.6;
 pub const SEED_FORAGE_GUT: f32 = 0.9;
 pub const SEED_UNFED: f32 = 0.25;
+/// Shyness of the person there from which on the written behaviour hides (author's call).
+pub const SEED_SHY: f32 = 0.3;
 /// Food in sight worth going for (`GIN_FOOD`; author's call: about half a morsel).
 pub const SEED_FOOD: f32 = 0.05;
 /// A choice that finds no food for so long is over, and one that is not to forage is kept so long
@@ -215,11 +230,11 @@ pub fn read_expected(v: f32) -> f32 {
 }
 
 /// The known behaviour of a gramma as a plain rule of its choices, which its first network is
-/// fitted to: in the hole in the dark; to food it sees while it has room; to where food is
+/// fitted to: in the hole in the dark, and while someone it is shy of is at the glass; to food it sees while it has room; to where food is
 /// expected soon while it is hungry, else to prey it sees; after a quarter of a day unfed, exploring every second time;
 /// else hovering by its hole.
 pub fn seed_rule(x: &[f32; N_CIN]) -> Doing {
-    if x[GIN_LIGHT] <= SEED_DAY_LIGHT {
+    if x[GIN_LIGHT] <= SEED_DAY_LIGHT || x[GIN_SHY] > SEED_SHY {
         Doing::Hide
     } else if x[GIN_FOOD] > SEED_FOOD && x[GIN_GUT] < SEED_FORAGE_GUT {
         Doing::Forage
@@ -346,12 +361,13 @@ pub(crate) fn startle(w: &mut World, x: f32, y: f32, radius: f32) {
     for (f, s) in w.animals.foragers.iter_mut().zip(startled) {
         if let (Some(c), Some(s)) = (f.fish.as_deref_mut(), s) {
             c.startled_s = s;
+            c.keeper.hand();
         }
     }
 }
 
 /// What a fish sees and remembers: the carbon of the food in its sight, mol, the nearest morsel
-/// (its place and how far), and the place with the strongest expectation of the next half hour.
+/// (its place and how far), and where it expects food most.
 #[derive(Default)]
 struct Around {
     food_c: f64,
@@ -359,7 +375,20 @@ struct Around {
     /// The carbon of the prey in its sight, mol, and the nearest: its cell and how far.
     prey_c: f64,
     prey: Option<(Cell, f32)>,
-    best: Option<(usize, f32)>,
+    goal: Option<Goal>,
+    /// Whether food came into its sight just now, after a while without.
+    new_food: bool,
+}
+
+/// Where a fish expects food: at a place of its memory in the next half hour, or before the person at the
+/// glass (`by_keeper`), whichever is the stronger.
+#[derive(Clone, Copy)]
+struct Goal {
+    x: f32,
+    y: f32,
+    /// How strongly, as the network reads it, 0 to 1.
+    much: f32,
+    by_keeper: bool,
 }
 
 /// The local hour, 0 to 24.
@@ -402,7 +431,8 @@ fn look(w: &World, def: &AnimalDef, gd: &GrammaDef, c: &mut FishState, at: Cell,
             }
         }
         if much(around.food_c) > SEED_FOOD {
-            c.seen_s = if c.unseen_s > QUIET_S { 0.0 } else { c.seen_s } + dt_s;
+            around.new_food = c.unseen_s > QUIET_S;
+            c.seen_s = if around.new_food { 0.0 } else { c.seen_s } + dt_s;
             c.unseen_s = 0.0;
         }
         let counts_s = if c.unseen_s > QUIET_S {
@@ -423,8 +453,25 @@ fn look(w: &World, def: &AnimalDef, gd: &GrammaDef, c: &mut FishState, at: Cell,
             }
         }
     }
-    around.best = c.memory.best(hour(w));
     around
+}
+
+/// Where the fish expects food most.
+fn goal(w: &World, c: &FishState) -> Option<Goal> {
+    let remembered = c.memory.best(hour(w)).map(|(place, v)| {
+        let (x, y) = c.memory.middle(place);
+        Goal { x, y, much: read_expected(v), by_keeper: false }
+    });
+    let keeper = c.keeper.expects().map(|((x, y), much)| Goal { x, y, much, by_keeper: true });
+    keeper.into_iter().chain(remembered).max_by(|a, b| a.much.total_cmp(&b.much))
+}
+
+/// Where a fish at `at` sees the person at the glass: in the light, out of its hole, and with nothing between
+/// it and the front glass. How far along the glass they stand does not matter: a person is large.
+fn sees_keeper(w: &World, c: &FishState, at: Cell) -> Option<(f32, f32)> {
+    let k = w.keeper.filter(|k| w.step <= k.until)?;
+    let looks = !c.hidden && light_before(w, at) > SEED_DAY_LIGHT && open(w, (Layer3::Front, at.1, at.2));
+    looks.then_some((f32::from(k.x) + 0.5, f32::from(k.y) + 0.5))
 }
 
 /// What the fish's network reads (`GIN_*`).
@@ -449,12 +496,13 @@ fn inputs(w: &World, cache: &Cache, def: &AnimalDef, gd: &GrammaDef, f: &Forager
     x[GIN_PREY] = share_of(around.prey_c, PREY_MUCH_C);
     x[GIN_FOOD_DISTANCE] = around.nearest.map_or(1.0, |n| share(n.2));
     x[GIN_EXPECT_DISTANCE] = 1.0;
-    if let Some((place, v)) = around.best {
-        let ((px, py), (cx, cy)) = (c.memory.middle(place), middle(at));
-        x[GIN_EXPECT] = read_expected(v);
+    if let Some(Goal { x: px, y: py, much, .. }) = around.goal {
+        let (cx, cy) = middle(at);
+        x[GIN_EXPECT] = much;
         x[GIN_EXPECT_DISTANCE] = share((px - cx).hypot(py - cy));
         (x[GIN_EXPECT_X], x[GIN_EXPECT_Y]) = (share(px - cx), share(py - cy));
     }
+    x[GIN_SHY] = c.keeper.alarm();
     x[GIN_ONE] = 1.0;
     x[GIN_DOING + c.doing as usize] = 1.0;
     x.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
@@ -467,7 +515,8 @@ pub(crate) fn sense(w: &World, cache: &Cache, f: &Forager) -> Option<[f32; N_CIN
     let mut c = f.fish.as_deref()?.clone();
     let at = cell_of(w, f);
     c.remembers = false;
-    let around = look(w, def, gd, &mut c, at, 0.0);
+    let mut around = look(w, def, gd, &mut c, at, 0.0);
+    around.goal = goal(w, &c);
     Some(inputs(w, cache, def, gd, f, at, &around))
 }
 
@@ -539,7 +588,7 @@ fn aim(w: &World, cache: &Cache, gd: &GrammaDef, f: &Forager, c: &FishState, at:
         }
         Doing::Forage => None, // it follows the food or the prey (`swim`)
         Doing::Wait => {
-            let (x, y) = c.memory.middle(around.best?.0);
+            let (x, y) = around.goal.map(|g| (g.x, g.y))?;
             let (gw, gh) = (w.grid.w as u16, w.grid.h as u16);
             let front = (0..gh).flat_map(|y| (0..gw).map(move |x| (Layer3::Front, x, y))).filter(|k| open(w, *k));
             front.min_by(|a, b| far(*a, x, y).total_cmp(&far(*b, x, y)))
@@ -564,7 +613,14 @@ pub(crate) fn fish_turn(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forag
         c.home = nearest_hole(w, cache, def, gd, f, at);
         c.done |= c.home.is_some() && c.doing == Doing::Hide;
     }
-    let around = look(w, def, gd, &mut c, at, dt_s);
+    let mut around = look(w, def, gd, &mut c, at, dt_s);
+    let visited = c.keeper.visit.is_some();
+    let seen = sees_keeper(w, &c, at).filter(|_| c.remembers);
+    c.keeper.pass(seen, around.new_food, dt_s);
+    around.goal = goal(w, &c);
+    // someone has come to the glass, or is gone and it hid from them or waited for them: it chooses anew
+    let there = c.keeper.visit.is_some();
+    c.done |= (there && !visited) || (visited && !there && matches!(c.doing, Doing::Hide | Doing::Wait));
     f.fish = Some(c);
     let x = inputs(w, cache, def, gd, f, at, &around);
     let Some(mut c) = f.fish.take() else { return };
@@ -579,9 +635,11 @@ pub(crate) fn fish_turn(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forag
     c.light_before = Some(lamp);
     let must_hide = dark || c.startled_s > 0.0;
     let room = x[GIN_GUT] < SEED_FORAGE_GUT;
+    // the person is what it expects food from most, and it does something else
+    let called = |c: &FishState| !matches!(c.doing, Doing::Wait | Doing::Hide) && around.goal.is_some_and(|g| g.by_keeper);
     let over = match c.doing {
         Doing::Forage => c.lack_s >= LACK_S || x[GIN_GUT] >= 1.0,
-        _ => !dark && room && x[GIN_FOOD] > SEED_FOOD && c.doing_s >= LOOK_AGAIN_S,
+        _ => !dark && c.doing_s >= LOOK_AGAIN_S && ((room && x[GIN_FOOD] > SEED_FOOD) || called(&c)),
     };
     if hurt || over || c.done || (must_hide && c.doing != Doing::Hide) || c.doing_s >= gd.option_max_s || c.doing_s == 0.0 {
         let days = c.doing_s / 86_400.0;
@@ -598,6 +656,8 @@ pub(crate) fn fish_turn(w: &World, cache: &Cache, def: &AnimalDef, f: &mut Forag
         crab_net::note_choice(&c.genome, &mut c.mind, &x, opt, days);
         (c.doing_s, c.lack_s, c.done) = (0.0, 0.0, false);
         c.to = aim(w, cache, gd, f, &c, at, &around);
+    } else if c.doing == Doing::Wait && around.goal.is_some_and(|g| g.by_keeper) {
+        c.to = aim(w, cache, gd, f, &c, at, &around); // it follows them along the glass
     }
     c.doing_s += dt_s;
     swim(w, def, f, &mut c, at, &around, dt_s);
@@ -657,9 +717,9 @@ fn swim(w: &World, def: &AnimalDef, f: &mut Forager, c: &mut FishState, at: Cell
     if let Some(to) = c.to.filter(|to| *to != at) {
         c.hidden = false;
         let mut left = def.body.speed_swim * speed_scale(f.a.c, def.body.c_adult) * dt_s / CELL_M;
-        if c.startled_s > 0.0 {
-            left *= def.gramma.as_ref().map_or(1.0, |gd| gd.dart);
-        }
+        // startled it darts, and the faster the shyer it is of who it hides from
+        let haste = if c.startled_s > 0.0 { 1.0 } else if c.doing == Doing::Hide { f64::from(c.keeper.alarm()) } else { 0.0 };
+        left *= 1.0 + haste * (def.gramma.as_ref().map_or(1.0, |gd| gd.dart) - 1.0);
         let found = way(w, at, |k| k == to);
         if found.is_none() {
             // no way leads there any more: it stays, and one shut out of its hole looks for another
@@ -1110,6 +1170,80 @@ pub(crate) mod tests {
         fish(&mut w).hidden = false;
         startle(&mut w, x, y, 2.0);
         assert_eq!(fish(&mut w).startled_s, 180.0);
+    }
+
+    /// The keeper stands before the fine cell (x, y) for `n` steps.
+    fn stand(w: &mut World, x: usize, y: usize, n: usize) {
+        for _ in 0..n {
+            w.apply(Command::Presence { x, y }).unwrap();
+            steps(w, 1);
+        }
+    }
+
+    #[test]
+    fn a_new_fish_hides_from_the_person_at_the_glass_and_one_used_to_them_does_not() {
+        let mut w = with_fish(12);
+        steps(&mut w, 3);
+        stand(&mut w, 40, 20, 4);
+        assert!(fish(&mut w).hidden && fish(&mut w).startled_s == 0.0, "its choice, not a reflex");
+        let mut w = with_fish(12);
+        fish(&mut w).keeper.shy = 0.0;
+        steps(&mut w, 3);
+        stand(&mut w, 40, 20, 4);
+        assert!(!fish(&mut w).hidden);
+    }
+
+    #[test]
+    fn it_learns_that_food_follows_the_person() {
+        let mut w = with_fish(12);
+        fish(&mut w).keeper.shy = 0.0;
+        steps(&mut w, 65);
+        stand(&mut w, 40, 20, 2);
+        w.apply(Command::Feed { grams: 0.03 }).unwrap();
+        steps(&mut w, 4);
+        assert!(fish(&mut w).keeper.trust > 0.05, "{:?}", fish(&mut w).keeper);
+    }
+
+    #[test]
+    fn hungry_it_comes_to_who_feeds_it_follows_them_and_leaves_when_they_go() {
+        let mut w = with_fish(12);
+        fish(&mut w).keeper = KeeperMemory { trust: 0.5, shy: 0.0, visit: None };
+        steps(&mut w, 3);
+        let ends = [2 * FINE, w.grid.w * FINE - 2 * FINE];
+        for x in ends {
+            stand(&mut w, x, 3 * FINE, 14);
+            let f = w.animals.foragers.last().unwrap();
+            assert_eq!(f.fish.as_ref().unwrap().doing, Doing::Wait);
+            assert!(f.a.layer == Layer3::Front && (f.a.x - x as f32).abs() <= 2.0 * FINE as f32, "{} at {x}", f.a.x);
+        }
+        steps(&mut w, 16);
+        assert!(fish(&mut w).keeper.visit.is_none() && fish(&mut w).doing != Doing::Wait, "they are gone");
+        // full, it does not come
+        let mut w = with_fish(12);
+        fish(&mut w).keeper = KeeperMemory { trust: 0.5, shy: 0.0, visit: None };
+        steps(&mut w, 3);
+        fish(&mut w).gut[0] = 0.02 * w.animals.foragers.last().unwrap().a.c;
+        stand(&mut w, ends[0], 3 * FINE, 10);
+        assert_ne!(fish(&mut w).doing, Doing::Wait);
+    }
+
+    #[test]
+    fn it_sees_nobody_from_its_hole_or_in_the_dark_or_once_they_left() {
+        let mut w = with_fish(12);
+        steps(&mut w, 3);
+        w.apply(Command::Presence { x: 40, y: 20 }).unwrap();
+        let at = cell_of(&w, w.animals.foragers.last().unwrap());
+        let mut c = fish(&mut w).clone();
+        assert_eq!(sees_keeper(&w, &c, at), Some((40.5, 20.5)));
+        c.hidden = true;
+        assert!(sees_keeper(&w, &c, at).is_none(), "in its hole");
+        c.hidden = false;
+        w.keeper.as_mut().unwrap().until = w.step - 1;
+        assert!(sees_keeper(&w, &c, at).is_none(), "they left");
+        w.shift_clock(10 * 3600);
+        steps(&mut w, 8);
+        w.apply(Command::Presence { x: 40, y: 20 }).unwrap();
+        assert!(sees_keeper(&w, &c, at).is_none(), "in the dark");
     }
 
     #[test]
